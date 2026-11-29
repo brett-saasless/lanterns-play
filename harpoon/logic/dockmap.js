@@ -172,7 +172,8 @@ export function dockProps() {
 export const PLACES = f({
   spawn: { x: 0, z: 16, yaw: 0 },
   gangwayFoot: { x: 5, z: 1 }, // Elijah
-  gangwayHead: { x: 6, z: -5 }, // Peleg's wigwam, on deck
+  gangwayHead: { x: 6, z: -5 }, // Peleg's wigwam, on deck (the gangway logic's mark)
+  pelegSeat: { x: 7, z: -5 }, // where Captain Peleg is drawn and so what the rules protect and speak to: one metre in from the gangway mark (sea-2 fix P3)
   mast: { x: 9, z: -15 },
   tryworks: { x: 9, z: -22 },
   tiller: { x: 9, z: -3 },

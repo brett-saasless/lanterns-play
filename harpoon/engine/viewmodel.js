@@ -11,9 +11,10 @@ import { createHalberd } from './halberd.js';
 import { createTinCup } from './tincup.js';
 import { createBraid } from './braid.js';
 import { createHandLamp } from './handlamp.js'; // the castle's hand lantern (logic/lantern.js)
+import { createHarpoonTool } from './harpoonview.js'; // sea-2 R11: Melville's iron, the seventh tool
 import { drawnTool } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
 
-const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern']; // the tools with a model of their own; anything else is the carbine
+const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon']; // the tools with a model of their own; anything else is the carbine
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -163,7 +164,10 @@ export function createViewmodel(aspect, worldCamera) {
   const lantern = createHandLamp();
   lantern.group.visible = false;
   rig.add(lantern.group);
-  const tools = { bore, crossbow, halberd, cup, garlic, lantern };
+  const harpoon = createHarpoonTool(worldCamera);
+  harpoon.group.visible = false;
+  rig.add(harpoon.group);
+  const tools = { bore, crossbow, halberd, cup, garlic, lantern, harpoon };
   let weaponName = 'carbine';
   let lighting = 'yard'; // which light group the tools are seen by: yard, cave or court
   let specs = null; // the room's weapons table (court only) and its swap time
@@ -224,14 +228,14 @@ export function createViewmodel(aspect, worldCamera) {
     const isBore = name === 'bore';
     gun.visible = !tools[name];
     for (const [k, t] of Object.entries(tools)) t.group.visible = k === name;
-    yardLights.visible = lighting === 'yard';
+    yardLights.visible = lighting === 'yard' || lighting === 'dock';
     caveLights.visible = lighting === 'cave';
     courtLights.visible = lighting === 'court';
     castleLights.visible = lighting === 'castle';
     if (tools[name]) tools[name].setConfig(weaponCfg || (specs && specs[name]));
     // The salt gun's pilot light is the cave's; in daylight it would only add a light to the world.
     bore.setActive(isBore && lighting === 'cave');
-    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern']) tools[k].setActive(k === name);
+    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon']) tools[k].setActive(k === name);
   }
 
   /** The court's weapons table and swap time, so a `swap` event can seat either tool. */
@@ -274,7 +278,7 @@ export function createViewmodel(aspect, worldCamera) {
     if (!rig.visible) return;
     rig.scale.setScalar(seatScale); // D9: the short-viewport seat shrink, every tool alike
     const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : null;
-    if (held && (lighting === 'court' || lighting === 'castle')) {
+    if (held && (lighting === 'court' || lighting === 'castle' || lighting === 'dock')) {
       const d = drawnTool(held, weaponName, swapLeft, swapTo);
       swapTo = d.swapTo;
       if (d.apply) {
@@ -339,6 +343,27 @@ export function createViewmodel(aspect, worldCamera) {
   return {
     scene, camera, onEvent, update, cancel, setWeapon,
     get weapon() { return weaponName; },
+    /**
+     * sea-2 R2: the drawn tool's projected rectangle in CSS pixels { x, y, w, h } (plain numbers), or
+     * null when the hand is empty. The touch smoke measures its gap to the weapon plate (D9).
+     */
+    bounds() {
+      if (!rig.visible) return null;
+      const root = tools[weaponName] ? tools[weaponName].group : gun;
+      if (!root.visible) return null;
+      scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(root);
+      if (box.isEmpty()) return null;
+      const W = typeof innerWidth === 'number' ? innerWidth : 1; const H = typeof innerHeight === 'number' ? innerHeight : 1;
+      const v = new THREE.Vector3();
+      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+      for (const cx of [box.min.x, box.max.x]) for (const cy of [box.min.y, box.max.y]) for (const cz of [box.min.z, box.max.z]) {
+        v.set(cx, cy, cz).project(camera);
+        const px = (v.x * 0.5 + 0.5) * W; const py = (1 - (v.y * 0.5 + 0.5)) * H;
+        x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+      }
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    },
     setSpecs,
     /**
      * Builds the programs for tools by name (each shown for one draw into a pixel, under the room's lights,

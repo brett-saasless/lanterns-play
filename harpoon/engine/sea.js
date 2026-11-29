@@ -1,0 +1,223 @@
+// sea-2 R9, R10 (02-design.md, Components, wave 1): the water and the three contest barrels.
+// The water is ONE plane on one onBeforeCompile material (it replaces three planes and the backdrop): bottle
+// green, no reflection, no texture. Swell: two crossing sines of 0.03 m (dockart.js SWELL; wavelengths 7 and
+// 11 m, periods 3.1 and 4.3 s, so the crest moves at about 2.3 m/s). Desktop also moves the vertices; the
+// phone tier is flat and takes the same swell as a shaded normal only, plus a ripple that scrolls at 0.05 m/s.
+// Foam is plate paper at half strength in a line 0.12 m wide, sampled from a baked mask in world space (one
+// channel for piles and the quay edge, which slide away with the harbour at cast-off; one for the hull, which
+// stays on the ship). The three barrels: pale heads facing the mark, two pale hoops each, a foam ring, 4 draws.
+
+import * as THREE from 'three';
+import { SWELL, SCARE, ringAt, sprayCard, sprayAt } from './dockart.js';
+import { barrelAt } from '../logic/contest.js';
+import { PLACES, DECK, UNDER_PIER } from '../logic/dockmap.js';
+
+const BOTTLE_GREEN = 0x0e2a26;
+const PLATE_PAPER = 0xd9cfb8;
+const WHALEBONE = 0xe6ddc6;
+const FOAM = { x0: -40, x1: 40, z0: -64, z1: 4 }; // the mask's world rectangle
+const TILT = (10 * Math.PI) / 180; // the head faces the mark and is tilted 10 degrees up so it takes the lantern
+const HEAD_LIFT = 0.6; // the head's emissive lift: the first dial when fog costs the 4.5 to 1 contrast (the design's 0.15 left it at 3 to 1 in arrival fog)
+
+function foamMask(size) {
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, size, size);
+  const px = (x) => ((x - FOAM.x0) / (FOAM.x1 - FOAM.x0)) * size;
+  const pz = (z) => ((z - FOAM.z0) / (FOAM.z1 - FOAM.z0)) * size;
+  const w = Math.max(1.2, (SWELL.foamWidth / (FOAM.x1 - FOAM.x0)) * size);
+  g.lineWidth = w; g.lineCap = 'round';
+  const line = (col, x0, z0, x1, z1) => { g.strokeStyle = col; g.beginPath(); g.moveTo(px(x0), pz(z0)); g.lineTo(px(x1), pz(z1)); g.stroke(); };
+  // R: the pier's end and its pile feet, the quay's edge (they slide away with the harbour)
+  line('#f00', -3, -34, 3, -34);
+  for (const x of [-2.7, -0.9, 0.9, 2.7]) { g.fillStyle = '#f00'; g.beginPath(); g.arc(px(x), pz(-34.3), Math.max(1.5, w * 1.6), 0, Math.PI * 2); g.fill(); }
+  line('#f00', 16, -2, 16, 18);
+  // G: the hull's waterline (the Pequod's rectangle) - the line stays on the ship
+  const r = DECK.rect;
+  g.globalCompositeOperation = 'lighter';
+  line('#0f0', r.minX, r.minZ, r.maxX, r.minZ); line('#0f0', r.minX, r.maxZ, r.maxX, r.maxZ);
+  line('#0f0', r.minX, r.minZ, r.minX, r.maxZ); line('#0f0', r.maxX, r.minZ, r.maxX, r.maxZ);
+  return c;
+}
+
+export function createSea(tier, parent) {
+  const desktop = !!tier.waterVertexMotion;
+  const SIZE = 800;
+  const seg = desktop ? 256 : 1;
+  const geo = new THREE.PlaneGeometry(SIZE, SIZE, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const uniforms = {
+    uTime: { value: 0 }, uHarbourZ: { value: 0 }, uFoam: { value: null }, uVertex: { value: desktop ? 1 : 0 }, uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
+  };
+  let mask = null;
+  try {
+    const tex = new THREE.CanvasTexture(foamMask(desktop ? 1024 : 512));
+    tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+    uniforms.uFoam.value = tex; mask = tex;
+  } catch (err) { console.warn('the foam line is not baked:', err && err.message); }
+  const mat = new THREE.MeshStandardMaterial({ color: BOTTLE_GREEN, roughness: 0.2, metalness: 0.05 });
+  const [A, B] = SWELL.waves;
+  const rad = (d) => (d * Math.PI) / 180;
+  const wave = (w, k) => `vec2(${Math.sin(rad(w.dirDeg)).toFixed(4)}, ${Math.cos(rad(w.dirDeg)).toFixed(4)}) * ${((2 * Math.PI) / w.len).toFixed(5)} * ${k}`;
+  const swellFn = `
+    uniform float uTime; uniform float uHarbourZ; uniform float uVertex; uniform sampler2D uFoam; uniform vec4 uRing;
+    // height and its slope in x, z from the two crossing sines (amplitude SWELL.amp each)
+    vec3 swellAt(vec2 p) {
+      vec2 ka = ${wave(A, '1.0')}; vec2 kb = ${wave(B, '1.0')};
+      float pa = dot(ka, p) - ${((2 * Math.PI) / A.period).toFixed(5)} * uTime;
+      float pb = dot(kb, p) - ${((2 * Math.PI) / B.period).toFixed(5)} * uTime;
+      float h = ${SWELL.amp} * (sin(pa) + sin(pb));
+      vec2 d = ${SWELL.amp} * (cos(pa) * ka + cos(pb) * kb);
+      // the ripple: a finer pair that scrolls at ${SWELL.ripple} m/s
+      vec2 q = p + vec2(1.0, 0.6) * ${SWELL.ripple} * uTime;
+      d += 0.004 * vec2(cos(q.x * 3.1 + q.y * 1.7), cos(q.y * 2.6 - q.x * 1.3)) * 3.0;
+      return vec3(h, d);
+    }`;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\n varying vec2 vWP;\n${swellFn}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec4 wp4 = modelMatrix * vec4(transformed, 1.0); vWP = wp4.xz;
+        transformed.y += uVertex * swellAt(wp4.xz).x;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n varying vec2 vWP;\n${swellFn}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 lp = vWP - vec2(0.0, uHarbourZ);
+        vec2 fr = vec2((lp.x - (${FOAM.x0.toFixed(1)})) / ${(FOAM.x1 - FOAM.x0).toFixed(1)}, (lp.y - (${FOAM.z0.toFixed(1)})) / ${(FOAM.z1 - FOAM.z0).toFixed(1)});
+        vec2 fg = vec2((vWP.x - (${FOAM.x0.toFixed(1)})) / ${(FOAM.x1 - FOAM.x0).toFixed(1)}, (vWP.y - (${FOAM.z0.toFixed(1)})) / ${(FOAM.z1 - FOAM.z0).toFixed(1)});
+        float inR = step(0.0, fr.x) * step(fr.x, 1.0) * step(0.0, fr.y) * step(fr.y, 1.0);
+        float inG = step(0.0, fg.x) * step(fg.x, 1.0) * step(0.0, fg.y) * step(fg.y, 1.0);
+        float foam = max(texture2D(uFoam, fr).r * inR, texture2D(uFoam, fg).g * inG);
+        // the scare's wake ring: one ring in the water's own surface (centre, radius, strength), half strength like all foam
+        float rd = abs(distance(vWP, uRing.xy) - uRing.z);
+        foam = max(foam, uRing.w * (1.0 - smoothstep(0.08, 0.3, rd)) * step(0.001, uRing.w));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(PLATE_PAPER).toArray().map((v) => v.toFixed(3)).join(',')}), 0.5 * foam);
+        // the last ${SWELL.fadeLast} m of the plane lighten toward fog grey so no edge shows (plane: x +-400, z -600 to 200)
+        vec2 ee = min(vWP - vec2(-400.0, -600.0), vec2(400.0, 200.0) - vWP);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(0x8a908c).toArray().map((v) => v.toFixed(3)).join(',')}), 1.0 - smoothstep(0.0, ${SWELL.fadeLast.toFixed(1)}, min(ee.x, ee.y)));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 sw = swellAt(vWP);
+        normal = normalize(mat3(viewMatrix) * normalize(vec3(-sw.y * 6.0, 1.0, -sw.z * 6.0)));`);
+  };
+  const water = new THREE.Mesh(geo, mat);
+  water.name = 'dock:sea';
+  water.position.set(0, -0.08, -200);
+  water.frustumCulled = false;
+  parent.add(water);
+
+  // ---- the three barrels (R10): 4 draws ----------------------------------------------------------
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.9 });
+  const headMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, emissive: WHALEBONE, emissiveIntensity: HEAD_LIFT, roughness: 0.7, fog: false }); // fog: false so the lit head keeps its value at 16 m, as a lantern-lit face would
+  const hoopMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
+  const ringMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  const R = 0.33; const H = 0.9;
+  const body = new THREE.InstancedMesh(new THREE.CylinderGeometry(R, R * 0.92, H, 12, 1, true), woodMat, 3);
+  const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R, 12).rotateX(-Math.PI / 2).translate(0, H / 2 + 0.005, 0), headMat, 3);
+  const hoops = new THREE.InstancedMesh(new THREE.TorusGeometry(R + 0.005, 0.022, 5, 14).rotateX(Math.PI / 2), hoopMat, 6);
+  const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.5, 0.66, 20).rotateX(-Math.PI / 2), ringMat, 3);
+  for (const m of [body, heads, hoops, rings]) { m.frustumCulled = false; m.name = 'dock:barrels'; parent.add(m); }
+  const o = new THREE.Object3D(); const part = new THREE.Object3D(); const mtx = new THREE.Matrix4();
+  const cfgOf = (cfg) => cfg;
+  let t = 0;
+  let farHead = { x: 0, y: 0, z: 0 };
+  function poseBarrels(cfg) {
+    for (let i = 0; i < 3; i++) {
+      const b = barrelAt(i, t, cfg); // the logic's own bob and drift: 0.08 m every 2.4 s, 0, 0.3 and 0.6 m each way over 6 s
+      o.position.set(b.x, 0.14 + b.y, b.z);
+      o.rotation.set(Math.PI / 2 - TILT, 0, 0); // the axis toward the mark (+z), the head tilted 10 degrees up
+      o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
+      body.setMatrixAt(i, o.matrixWorld); heads.setMatrixAt(i, o.matrixWorld);
+      for (const [j, dy] of [-0.24, 0.24].entries()) {
+        part.position.set(0, dy, 0); part.updateMatrix();
+        hoops.setMatrixAt(i * 2 + j, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      }
+      part.position.set(0, 0, 0);
+      o.position.set(b.x, -0.075, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
+      rings.setMatrixAt(i, o.matrix);
+      if (i === 2) { // the far barrel's head centre, for the contrast read
+        const ax = new THREE.Vector3(0, H / 2, 0);
+        o.position.set(b.x, 0.14 + b.y, b.z); o.rotation.set(Math.PI / 2 - TILT, 0, 0); o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
+        ax.applyMatrix4(o.matrixWorld); farHead = { x: ax.x, y: ax.y, z: ax.z };
+      }
+    }
+    for (const m of [body, heads, hoops, rings]) m.instanceMatrix.needsUpdate = true;
+  }
+  // ---- spray and splash cards, and the wake ring on the stage (R12) -----------------------------------
+  // One instanced mesh of plate-paper cards at half strength: the first `nBurst` (24 desktop, 10 phone) are the
+  // scare's spray, the rest one splash at a time (a barrel hit throws a taller jet; a landing in water, a short one).
+  // Each card stands in the air and falls (g 4.5 m/s^2, up speeds 1.6 to 3.0 m/s) and shrinks away as it lands.
+  const nBurst = tier.sprayCards || 10; const nSplash = desktop ? 8 : 4;
+  const cardMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  const cards = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 8).scale(0.8, 1.2, 1), cardMat, nBurst + nSplash);
+  cards.frustumCulled = false; cards.name = 'dock:spray'; parent.add(cards);
+  const plans = Array.from({ length: nBurst + nSplash }, (_, i) => sprayCard(i));
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (let i = 0; i < nBurst + nSplash; i++) cards.setMatrixAt(i, zero);
+  // the wake ring where the burst is inside the stage (its floor is the visible water there; the shader ring shows in the open harbour)
+  const SEG = 96; const wakeGeo = new THREE.BufferGeometry();
+  const wakePos = new Float32Array(SEG * 6 * 3); wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
+  const wakeMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const wakeMesh = new THREE.Mesh(wakeGeo, wakeMat); wakeMesh.frustumCulled = false; wakeMesh.visible = false; wakeMesh.name = 'dock:wake'; parent.add(wakeMesh);
+  const inStage = (x, z) => x > UNDER_PIER.rect.minX + 0.05 && x < UNDER_PIER.rect.maxX - 0.05 && z > UNDER_PIER.rect.minZ + 0.05 && z < UNDER_PIER.rect.maxZ - 0.05;
+  function drawRing(cx, cz, r, a) {
+    const y = UNDER_PIER.floor + 0.03; const w = SCARE.ringWidth * 0.5;
+    let live = 0;
+    for (let i = 0; i < SEG; i++) {
+      const a0 = (i / SEG) * Math.PI * 2; const a1 = ((i + 1) / SEG) * Math.PI * 2;
+      const q = [[r - w, a0], [r + w, a0], [r + w, a1], [r - w, a0], [r + w, a1], [r - w, a1]].map(([rr, aa]) => [cx + Math.sin(aa) * rr, cz + Math.cos(aa) * rr]);
+      const ok = q.every(([x, z]) => inStage(x, z));
+      if (ok) live++;
+      for (let k = 0; k < 6; k++) { const o = (i * 6 + k) * 3; wakePos[o] = ok ? q[k][0] : cx; wakePos[o + 1] = y; wakePos[o + 2] = ok ? q[k][1] : cz; }
+    }
+    wakeGeo.attributes.position.needsUpdate = true;
+    wakeMat.opacity = a * 0.5; wakeMesh.visible = live > 0 && a > 0;
+  }
+  let splash = null; let lastStand = null; let splashT = 0;
+  const so = new THREE.Object3D();
+  let cfgRef = null;
+  function update(sim, dt, harbourZ, scare) {
+    t += Math.max(0, dt || 0);
+    uniforms.uTime.value = t;
+    uniforms.uHarbourZ.value = harbourZ || 0;
+    if (sim && sim.cfg) cfgRef = sim.cfg;
+    if (cfgRef) poseBarrels(cfgOf(cfgRef));
+    const pl = sim && sim.player; const px = pl ? pl.x : 0; const pz = pl ? pl.z : 0;
+    // the burst: spray from the creature's back, the ring from its place
+    const on = scare && scare.on; const T = on ? scare.T : -1;
+    const ring = on ? ringAt(T) : { r: 0, a: 0 };
+    uniforms.uRing.value.set(on ? scare.x : 0, on ? scare.z : 0, ring.r, ring.a);
+    if (on && ring.a > 0 && inStage(scare.x, scare.z)) drawRing(scare.x, scare.z, ring.r, ring.a); else wakeMesh.visible = false;
+    const baseY = on && inStage(scare.x, scare.z) ? UNDER_PIER.floor : -0.08;
+    for (let i = 0; i < nBurst; i++) {
+      const c = plans[i]; const p = on ? sprayAt(c, T) : null;
+      if (!p) { cards.setMatrixAt(i, zero); continue; }
+      const x = scare.x + scare.ax * c.u * 2.4 - scare.az * (c.lat + p.side); const z = scare.z + scare.az * c.u * 2.4 + scare.ax * (c.lat + p.side);
+      so.position.set(x, baseY + 1.2 + p.dy, z); so.rotation.set(0, Math.atan2(px - x, pz - z), 0); so.scale.setScalar(c.size * p.k); so.updateMatrix();
+      cards.setMatrixAt(i, so.matrix);
+    }
+    // splashes: a new standing iron in water (or on a barrel) starts one
+    const h = sim && sim.waves && sim.waves.harpoon; const st = h && h.stands;
+    if (st && st !== lastStand && !h.haul && (st.target === 'ground' || st.target === 'barrel' || st.target === 'boat') && st.y < 0.4) { splash = { x: st.x, z: st.z, y: Math.max(-0.08, st.y), jet: st.target === 'barrel' ? 1.5 : 1 }; splashT = 0; }
+    if (st !== lastStand) lastStand = st || null;
+    if (splash) splashT += Math.max(0, dt || 0);
+    for (let j = 0; j < nSplash; j++) {
+      const c = plans[nBurst + j]; const age = splashT; const q = splash ? sprayAt({ ...c, born: c.born * 0.2, vy: c.vy * 0.55 * splash.jet }, age, 0.4) : null;
+      if (!q) { cards.setMatrixAt(nBurst + j, zero); continue; }
+      const x = splash.x + c.u * 0.25 + c.vlat * 0.3 * age; const z = splash.z + c.lat * 0.25;
+      so.position.set(x, splash.y + 0.4 + q.dy, z); so.rotation.set(0, Math.atan2(px - x, pz - z), 0); so.scale.setScalar(c.size * 0.7 * q.k); so.updateMatrix();
+      cards.setMatrixAt(nBurst + j, so.matrix);
+    }
+    if (splash && splashT > 1.6) splash = null;
+    cards.instanceMatrix.needsUpdate = true;
+  }
+
+  return {
+    group: water, update,
+    setReducedFlash() { /* the swell is slow and has no flash */ },
+    setHarbour(dz) { uniforms.uHarbourZ.value = dz; },
+    probe: () => ({ farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t }),
+    dispose() { cards.geometry.dispose(); cardMat.dispose(); wakeGeo.dispose(); wakeMat.dispose(); geo.dispose(); mat.dispose(); if (mask) mask.dispose(); for (const m of [body, heads, hoops, rings]) { m.geometry.dispose(); m.material.dispose(); } },
+  };
+}

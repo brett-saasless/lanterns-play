@@ -229,7 +229,7 @@ async function boot() {
     } else if (cfg.room === 'dock') {
       // sea-1-dock R3: carried slung from arrival (the carbine, shown - no harpoon hand model
       // built this pass, REDUCED FIDELITY); the correct spec either way, never the harpoon's.
-      vm.setWeapon('carbine', (cfg.weapons && cfg.weapons.carbine) || cfg.weapon);
+      vm.setWeapon('carbine', (cfg.weapons && cfg.weapons.carbine) || cfg.weapon, 'dock'); // sea-2 R11: the harpoon tool is drawn once sim.weapon names it
     } else {
       vm.setWeapon(cfg.room === 'cave' ? 'bore' : 'carbine', cfg.weapon);
     }
@@ -1059,7 +1059,7 @@ async function boot() {
       ear.x = sim.player.x;
       ear.z = sim.player.z;
       ear.yaw = sim.player.yaw;
-      audio.update(sim, ear); // after the fan-out; moves what is sounding, starts nothing
+      audio.update(sim, ear); // after the fan-out; moves what is sounding. The dock's bed events (sea-2 R5) start here, scheduled on the AudioContext clock, which freezes on pause (Security A7), so none is owed on resume.
     }
     // the werewolf cutaway's dip to black at its end, and the fade back in from it (CUTAWAY.fade)
     const playing = sim.waves && sim.waves.scene;
@@ -1163,6 +1163,8 @@ async function boot() {
       get sim() { return snapshot(); },
       get draw() { return { calls: drawStats.calls, triangles: drawStats.triangles }; }, // a fresh pair of numbers
       get audio() { return audio.stats(); }, // a fresh stats snapshot on every read
+      // sea-2 R1/R2 (Security A5): a fresh by-value read of the dock's plain-number probe and the drawn tool's projected rectangle.
+      get art() { return JSON.parse(JSON.stringify({ dock: world.dockProbe ? world.dockProbe() : null, tool: vm.bounds ? vm.bounds() : null })); },
       // QA-only action surface: the one member of this object that does something. It plays a
       // catalogue cue for the listening check, with every option clamped inside audio.js; it
       // goes through the mute gate and touches no game state. Everything else here is read-only.

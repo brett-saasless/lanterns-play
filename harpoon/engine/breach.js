@@ -7,20 +7,15 @@
 
 import * as THREE from 'three';
 import { WAYOUT } from '../logic/wayout.js';
-import { makeRng } from '../logic/rng.js';
-import { glowAt } from './dockart.js';
+import { glowAt, tumblePlan, dustOpacityAt, DUST_COLOR, dockTier } from './dockart.js';
 
 const STRIKE = WAYOUT.breach.beat + WAYOUT.breach.flight; // 1.75 s: the blast itself
 const TUMBLE_S = WAYOUT.breach.flight; // 1.15 s: pieces land by STRIKE + TUMBLE_S = 2.9 s (design)
 const DUST_S = WAYOUT.breach.dust; // 3.0 s: the dust clears
 const SEED = 20261124; // fixed: the same seed always cuts the same debris field
 
-// Pieces per footprint (the two debris boxes either side of the lane), fixed regardless of
-// device: 4 boards + the dressing's own cask/crate pair = 12 total across both footprints on
-// the full count; a phone-tier split (the design's "7 on the phone") is left for a device that
-// actually reaches a tier decision into the yard's own builder - noted in the build report as a
-// scoped-down deviation, since the yard has no tier concept today (unlike the dock room).
-const PER_FOOTPRINT_BOARDS = 4;
+// Pieces thrown: the tier row's tumblePieces (dockart.js): 12 on desktop, 7 on the phone tier (sea-2 R4).
+// Boards plus one cask per footprint; the landing plan is dockart.js tumblePlan (pure, seeded, tested).
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const smooth = (k) => { const t = clamp01(k); return t * t * (3 - 2 * t); };
@@ -31,7 +26,7 @@ const smooth = (k) => { const t = clamp01(k); return t * t * (3 - 2 * t); };
  * shared UV-mapping helper world.js's own walls use, so the stack keeps one texture family with
  * the rest of the east wall.
  */
-export function buildBreach(yard, CONFIG, { boxUV } = {}) {
+export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: 'desktop' }) } = {}) {
   const stack = CONFIG.boxes.find((b) => b.kind === 'stack');
   const stackMat = new THREE.MeshStandardMaterial({ color: 0x6b2f22, roughness: 0.65, metalness: 0.35 });
   let stackMesh = null;
@@ -66,7 +61,7 @@ export function buildBreach(yard, CONFIG, { boxUV } = {}) {
   }
 
   // ---- the dust fade plane (lifted unchanged; WAYOUT.breach.dust replaces the old local copy) ---
-  const fadeMat = new THREE.MeshBasicMaterial({ color: 0x8a908c, transparent: true, opacity: 0 });
+  const fadeMat = new THREE.MeshBasicMaterial({ color: DUST_COLOR, transparent: true, opacity: 0 });
   const dustFade = new THREE.Mesh(new THREE.PlaneGeometry(7, 5.2), fadeMat);
   dustFade.rotation.y = -Math.PI / 2;
   dustFade.position.set(gapX + 0.3, 2.8, 0);
@@ -83,37 +78,10 @@ export function buildBreach(yard, CONFIG, { boxUV } = {}) {
   // wall and falling toward the lane" (UI direction, The breach): each footprint's pieces step
   // down in height as they approach the lane's own z edge.
   const footprints = CONFIG.breachDebris || [];
-  const rng = makeRng(SEED);
-  const boxPieces = []; // { startX, startY, startZ, land:{x,y,z,rotX,rotY,rotZ}, scale:{x,y,z}, arcH, delay }
-  const caskPieces = [];
-  for (const fp of footprints) {
-    const towardLane = fp.z > 0 ? -1 : 1; // the lane sits at |z| < lane/2, nearer z=0
-    for (let i = 0; i < PER_FOOTPRINT_BOARDS; i++) {
-      const t = (i + 0.5) / PER_FOOTPRINT_BOARDS; // 0 at the wall's far edge, 1 toward the lane
-      const z = fp.z - towardLane * (fp.d / 2) * (1 - 2 * t) * -1; // far edge at t=0, lane edge at t=1
-      const h = Math.max(0.25, fp.h * (1 - 0.55 * t) * (0.7 + rng() * 0.3));
-      const x = fp.minX + rng() * fp.w * 0.7 + fp.w * 0.15;
-      boxPieces.push({
-        startX: (stack && stack.x) || fp.x, startY: (stack && stack.h) || fp.h, startZ: (stack && stack.z) || fp.z,
-        land: { x, y: h / 2, z, rotX: (rng() - 0.5) * 0.5, rotY: rng() * Math.PI * 2, rotZ: (rng() - 0.5) * 0.6 },
-        scale: { x: 0.55 + rng() * 0.5, y: h, z: 0.55 + rng() * 0.5 },
-        arcH: 1.2 + rng() * 1.6,
-        delay: rng() * 0.15,
-      });
-    }
-    // the dressing's own cask (critique A5): once part of a fixed decoration at the stack's own
-    // height ("floating" once the stack hid, backlog "A1 polish"), now a tumble piece that lands
-    // and stays, inside this footprint, never in the lane.
-    const cx = fp.minX + rng() * fp.w * 0.6 + fp.w * 0.2;
-    const cz = fp.z + towardLane * (fp.d * 0.3);
-    caskPieces.push({
-      startX: (stack && stack.x) || fp.x, startY: (stack && stack.h) || fp.h, startZ: (stack && stack.z) || fp.z,
-      land: { x: cx, y: 0.3, z: cz, rotX: Math.PI / 2 + (rng() - 0.5) * 0.4, rotY: rng() * Math.PI * 2, rotZ: 0 },
-      scale: { x: 1, y: 1, z: 1 },
-      arcH: 1.6 + rng() * 1.2,
-      delay: rng() * 0.1,
-    });
-  }
+  const plan = tumblePlan(tier.tumblePieces, footprints, SEED);
+  const startOf = (p) => { const fp = footprints[p.fi]; return { startX: (stack && stack.x) || fp.x, startY: (stack && stack.h) || fp.h, startZ: (stack && stack.z) || fp.z }; };
+  const boxPieces = plan.boxes.map((p) => ({ ...startOf(p), ...p })); // { startX, startY, startZ, land, scale, arcH, delay }
+  const caskPieces = plan.kegs.map((p) => ({ ...startOf(p), ...p }));
 
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   const boxMat = new THREE.MeshStandardMaterial({ color: 0x5a4330, roughness: 0.9 });
@@ -200,7 +168,7 @@ export function buildBreach(yard, CONFIG, { boxUV } = {}) {
     if (!inBreachScene && !open) dustT = null; // a fresh run: start clear again
     if (dustT !== null) {
       dustT += Math.max(0, dt || 0);
-      fadeMat.opacity = Math.max(0, 1 - dustT / DUST_S);
+      fadeMat.opacity = dustOpacityAt(dustT, reduced); // Security A2 / G6: the one curve, eased in when reduced
       if (dustT >= DUST_S) dustT = DUST_S;
     } else {
       fadeMat.opacity = 0;

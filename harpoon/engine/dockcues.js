@@ -5,12 +5,11 @@
 // sea-1-dock-art R8: the bed (water, rigging, gulls, the bell buoy, and in the tavern the murmur,
 // fire, clock and sign), built once at unlock as keepcues.js's own bed is. Each layer's gain comes
 // only from dockart.js's bedGains(zone, hush) - the same numbers tests/dockart.test.js checks -
-// never a literal here. Gulls, the bell buoy and the clock's tick are each the design's own "sparse"
-// or "struck" character simplified to a slow, continuous amplitude-modulated texture rather than
-// discrete scheduled events (no new per-room scheduler added to audio.js for this pass); noted in
-// the build report.
+// never a literal here. sea-2 R5: gulls, the bell buoy and the clock's tick are discrete events,
+// scheduled by dockart.js's createBedClock on the AudioContext clock (Security A7: that clock
+// freezes on pause, so nothing is owed on resume), one oscillator per event, each ended at once.
 
-import { bedGains } from './dockart.js';
+import { bedGains, createBedClock } from './dockart.js';
 
 export function createDockCues(kit) {
   const tone = (...a) => kit.tone(...a);
@@ -79,6 +78,7 @@ export function createDockCues(kit) {
 
   // ---- the bed --------------------------------------------------------------------------------
 
+  let bedClock = null;
   let layers = null; // { water, rigging, gulls, bellBuoy, murmur, fireClockSign }: one gain each
   let zone = 'quay';
   let hush = 0;
@@ -143,28 +143,9 @@ export function createDockCues(kit) {
     noiseInto(knockGain);
     lfo(0.031, 0.18, knockGain.gain, 31);
 
-    // Gulls: sparse falling calls - simplified to a slow, quiet amplitude-modulated tone (no new
-    // per-room scheduler added for this pass; a true one-at-a-time call sequencer is future work).
+    // Gulls, the bell buoy and the clock's tick are events (fireEvent below); each layer is just its gain node.
     made.gulls = gain(0, dest);
-    const gullTone = ctx.createOscillator();
-    gullTone.type = 'sine';
-    gullTone.frequency.value = 1400;
-    const gullSweep = ctx.createGain();
-    gullSweep.gain.value = 0;
-    gullTone.connect(gullSweep).connect(made.gulls);
-    gullTone.start();
-    lfo(0.05, 0.12, gullSweep.gain, 53);
-
-    // Bell buoy: one struck partial every 7 to 11 s - simplified to a slow-pulsed low partial.
     made.bellBuoy = gain(0, dest);
-    const bell = ctx.createOscillator();
-    bell.type = 'sine';
-    bell.frequency.value = 520;
-    const bellSweep = ctx.createGain();
-    bellSweep.gain.value = 0;
-    bell.connect(bellSweep).connect(made.bellBuoy);
-    bell.start();
-    lfo(1 / 9, 0.3, bellSweep.gain, 71);
 
     // Murmur: three band-passed noise voices, swelling at speech rate, detuned so no word forms.
     made.murmur = gain(0, dest);
@@ -181,20 +162,13 @@ export function createDockCues(kit) {
     const fireGain = gain(0, fireLp);
     noiseInto(fireGain);
     lfo(2.2, 0.35, fireGain.gain, 7);
-    const tick = ctx.createOscillator();
-    tick.type = 'square';
-    tick.frequency.value = 1000;
-    const tickGain = ctx.createGain();
-    tickGain.gain.value = 0;
-    tick.connect(tickGain).connect(made.fireClockSign);
-    tick.start();
-    lfo(1, 0.08, tickGain.gain, 13); // once a second
     const sign = filter('bandpass', 220, 3, made.fireClockSign);
     const signGain = gain(0, sign);
     noiseInto(signGain);
     lfo(0.09, 0.2, signGain.gain, 29);
 
     layers = made;
+    bedClock = createBedClock(20261126);
     apply();
   }
 
@@ -203,6 +177,45 @@ export function createDockCues(kit) {
     const t = kit.ctx.currentTime;
     const g = bedGains(zone, hush);
     for (const k of Object.keys(g)) if (layers[k]) layers[k].gain.setTargetAtTime(g[k], t, k === 'murmur' ? 2.0 : 0.3);
+  }
+
+  /** One event as one short voice into its layer's gain: a gull call falling by a fifth, a struck bell partial, a clock tick. */
+  function fireEvent(ev) {
+    const ctx = kit.ctx;
+    const dest = layers && layers[ev.layer === 'clock' ? 'fireClockSign' : ev.layer];
+    if (!ctx || !dest) return;
+    const t = Math.max(ev.at, ctx.currentTime) + 0.003;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.connect(env).connect(dest);
+    env.gain.setValueAtTime(0, t);
+    if (ev.layer === 'gulls') { // 0.6 s, falling about a fifth: 1400 to 1120 Hz
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1400, t);
+      osc.frequency.linearRampToValueAtTime(1120, t + ev.length);
+      env.gain.linearRampToValueAtTime(0.6, t + 0.05);
+      env.gain.exponentialRampToValueAtTime(0.001, t + ev.length);
+    } else if (ev.layer === 'bellBuoy') { // one struck partial near 520 Hz, a 1.8 s tail
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, t);
+      env.gain.linearRampToValueAtTime(1, t + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.001, t + ev.length);
+    } else { // the clock: a 12 ms tick
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1000, t);
+      env.gain.linearRampToValueAtTime(0.5, t + 0.002);
+      env.gain.linearRampToValueAtTime(0, t + ev.length);
+    }
+    osc.start(t);
+    osc.stop(t + ev.length + 0.05);
+    osc.onended = () => { try { osc.disconnect(); env.disconnect(); } catch { /* already gone */ } };
+  }
+
+  /** Called from audio.js's update with the AudioContext clock; starts the events now due (muted or paused: none is scheduled). */
+  function update(now) {
+    if (!layers || !bedClock) return;
+    const g = bedGains(zone, hush);
+    for (const ev of bedClock.update(now)) if (g[ev.layer === 'clock' ? 'fireClockSign' : ev.layer] > 0) fireEvent(ev);
   }
 
   /** 'quay'|'pier'|'underPier'|'deck'|'tavern' (R8). */
@@ -220,5 +233,5 @@ export function createDockCues(kit) {
     apply();
   }
 
-  return { cues, bed: { start, setZone, setHush } };
+  return { cues, bed: { start, setZone, setHush, update } };
 }

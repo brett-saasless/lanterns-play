@@ -143,7 +143,7 @@ export function focusOf(sim) {
     if (w.proofs.clippings.includes(c.key)) continue;
     consider({ kind: 'clipping', verb: 'read', key: c.key }, c.x, c.z, ic.reach);
   }
-  consider({ kind: 'peleg', verb: 'speak' }, PLACES.gangwayHead.x, PLACES.gangwayHead.z, DOCK_SPEAK_REACH);
+  consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
   if (best) return best;
   if (w.stage < 1 && within(pl, PLACES.contestMark.x, PLACES.contestMark.z, DOCK_SPEAK_REACH)) {
     return { kind: 'ned', verb: 'speak', x: PLACES.contestMark.x, z: PLACES.contestMark.z };
@@ -301,7 +301,7 @@ export function fireHarpoon(sim, events) {
 
 function pelegEtAl(sim) {
   const w = sim.waves;
-  const list = [PLACES.gangwayFoot, PLACES.gangwayHead];
+  const list = [PLACES.gangwayFoot, PLACES.pelegSeat];
   if (w.contest.active) list.push({ x: PLACES.contestMark.x, z: PLACES.contestMark.z });
   if (w.mate) list.push({ x: w.mate.x, z: w.mate.z });
   return list;

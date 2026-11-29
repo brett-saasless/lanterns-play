@@ -21,10 +21,16 @@
 // the ship during cast-off, and the open-sea backdrop is large enough that its edge never shows.
 
 import * as THREE from 'three';
-import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, GANGWAY, ZONES, TAVERN_DOOR, LAY_SPOTS } from '../logic/dockmap.js';
+import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt } from './dockart.js';
-import { makeRng } from '../logic/rng.js';
+import { glowAt, copyNumbers, dockTier, reseatGainAt, RESEAT_S } from './dockart.js';
+import { createEngraving, tileBox, tilePlane, TILE } from './engraving.js';
+import { createSea } from './sea.js';
+import { buildCast } from './dockcast.js';
+import { createNautilus } from './nautilus.js';
+import { createIron } from './harpoonview.js';
+import { buildPequod } from './pequod.js';
+import { buildTavern } from './tavern.js';
 
 // Flat palette colours (UI direction, Palette) - no canvas textures this pass.
 const LAMP_BLACK = 0x14110f;
@@ -44,72 +50,19 @@ function box(geom, mat, x, y, z) {
 }
 
 /** One box from dockmap.js's own shape (minX/maxX/minZ/maxZ/h, y offset for a raised floor). */
-function fromAabb(b, mat, yOffset = 0) {
-  return box(new THREE.BoxGeometry(b.w, b.h, b.d), mat, b.x, yOffset + b.h / 2, b.z);
+function fromAabb(b, mat, yOffset = 0, tile = 0) {
+  const g = new THREE.BoxGeometry(b.w, b.h, b.d);
+  if (tile) tileBox(g, b.w, b.h, b.d, tile);
+  return box(g, mat, b.x, yOffset + b.h / 2, b.z);
 }
 
-const LAY_TEXT = { lay90: ['90th', 'lay'], lay300: ['300th', 'lay'], lay777: ['777th', 'lay'] };
-
-/**
- * sea-1-dock-art C2 (UI direction, "Lay tickets"): a plate-paper slip, ruled double border in
- * lamp-black, the approved text, a wavy script line and a punched hole. Seeded (logic/rng.js) so
- * the same key always cuts the same ticket. 256x416 px (the ticket's own 0.16 x 0.26 m aspect).
- */
-function ticketTexture(key, seed) {
-  const W = 256; const H = 416;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const rng = makeRng(seed >>> 0);
-  g.fillStyle = '#d9cfb8'; // plate paper (PLATE_PAPER)
-  g.fillRect(0, 0, W, H);
-  g.strokeStyle = '#14110f'; // lamp-black ink (LAMP_BLACK)
-  const m = 16;
-  g.lineWidth = 4;
-  g.strokeRect(m, m, W - 2 * m, H - 2 * m);
-  g.lineWidth = 1.5;
-  g.strokeRect(m + 7, m + 7, W - 2 * m - 14, H - 2 * m - 14); // the ruled double border
-  g.fillStyle = '#14110f';
-  g.textAlign = 'center';
-  // numerals 0.09 m tall on a 0.26 m plate (H px): about H * 0.09/0.26 =~ 0.346*H
-  const numPx = Math.round(H * (0.09 / 0.26));
-  g.font = `bold ${numPx}px Georgia, serif`;
-  const [num, word] = LAY_TEXT[key] || [key, ''];
-  g.fillText(num, W / 2, H * 0.4);
-  g.font = `${Math.round(numPx * 0.6)}px Georgia, serif`;
-  g.fillText(word, W / 2, H * 0.4 + numPx * 0.75);
-  // one line of script, a wavy stroke (no real text - the house rule: every shown line is owner-approved and this adds none)
-  g.beginPath();
-  const sy = H * 0.62;
-  for (let x = m + 24; x <= W - m - 24; x += 6) {
-    const y = sy + Math.sin((x + seed) * 0.22) * 5 + (rng() - 0.5) * 2;
-    if (x === m + 24) g.moveTo(x, y); else g.lineTo(x, y);
-  }
-  g.lineWidth = 2;
-  g.stroke();
-  // the punched hole, with the brass spike through it (the spike itself is drawn separately)
-  g.save();
-  g.globalCompositeOperation = 'destination-out';
-  g.beginPath();
-  g.arc(W / 2, m + 22, 7, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** A point light plus a small emissive head, so the lantern is a visible object as well as a light (no texture, no sprite). */
-function lantern(group, x, y, z, { intensity = 1.5, range = 8, radius = 0.1, castShadow = false } = {}) {
-  const light = new THREE.PointLight(OIL_AMBER, intensity * Math.PI, range, 2);
-  light.position.set(x, y, z);
-  light.castShadow = castShadow;
-  group.add(light);
+/** A lantern is a visible emissive head only (sea-2 R7): the five-light pool below owns every light, so no lantern adds one. */
+function lantern(group, x, y, z, { radius = 0.1 } = {}) {
   const head = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.4 }));
   head.position.set(x, y, z);
-  head.userData.fixed = true; // never reparented under the harbour (art critique B8): stays with its own light
+  head.userData.fixed = true; // never reparented under the harbour (art critique B8): stays with its own spot
   group.add(head);
-  return light;
+  return head;
 }
 
 /** Art critique C4: a landmark at bearing `azDeg` (the same frame as cfg.glass.marks' az, 0 = north/-z) from the mast, at `dist` metres. */
@@ -120,11 +73,20 @@ function landmark(group, mast, azDeg, dist, build) {
   build(x, z);
 }
 
-export function buildDock(scene, cfg) {
+export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' }) } = {}) {
   const group = new THREE.Group();
   group.name = 'dock';
   group.visible = false;
   scene.add(group);
+
+  // sea-2 R7: the engraved materials, cut once for this tier (512 px desktop, 256 phone); mapsMs is read by the pass.
+  const eng = createEngraving(tier);
+  const M = eng.mats;
+  let mapsMs = eng.ms;
+  let reducedFlash = false;
+  const builders = [];
+  let warned = false;
+  const xz = (r) => [r.maxX - r.minX, r.maxZ - r.minZ];
 
   const fogColor = (cfg.dawn && cfg.dawn.fogColor) || PLATE_PAPER;
   const fog = new THREE.FogExp2(fogColor, (cfg.dawn && cfg.dawn.fog && cfg.dawn.fog.arrive) || 0.03);
@@ -144,11 +106,56 @@ export function buildDock(scene, cfg) {
 
   // art critique B1: five amber pool lights at named flame sites (dockmap.js PLACES), the gangway's
   // own the shadow spot before signing on (Decisions, Numbers: "Light").
-  const gangwayLantern = lantern(group, PLACES.gangwayFoot.x, 3.4, PLACES.gangwayFoot.z, { intensity: 1.6, range: 9, castShadow: true });
-  lantern(group, PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, { intensity: 1.4, range: 7 });
-  lantern(group, 0, 3.2, -18, { intensity: 1.5, range: 9 });
-  lantern(group, PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, { intensity: 1.2, range: 6 });
-  lantern(group, 0, 3.0, 10, { intensity: 1.3, range: 8 });
+  // sea-2 R7: the pool. One gangway spot (the shadow light before signing on) and exactly five point lights,
+  // created once and never added to or removed: each zone re-seats them (0.4 s cross-fade, both flash settings).
+  // The visible lamp heads stay at every named flame site; they are emissive meshes and cost no light.
+  const gangwayLantern = new THREE.SpotLight(OIL_AMBER, 1.6 * Math.PI, 9, 0.9, 0.5, 2);
+  gangwayLantern.position.set(PLACES.gangwayFoot.x, 3.4, PLACES.gangwayFoot.z);
+  gangwayLantern.target.position.set(PLACES.gangwayFoot.x, 0, PLACES.gangwayFoot.z);
+  gangwayLantern.castShadow = true;
+  gangwayLantern.shadow.mapSize.set(tier.shadowMap, tier.shadowMap);
+  group.add(gangwayLantern, gangwayLantern.target);
+  lantern(group, PLACES.gangwayFoot.x, 3.4, PLACES.gangwayFoot.z);
+  lantern(group, PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3);
+  lantern(group, 0, 3.2, -18);
+  lantern(group, PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z);
+  lantern(group, 0, 3.0, 10);
+  const AMB = OIL_AMBER; const ARC = ARC_WHITE;
+  // seats by zone: [x, y, z, intensity (times pi), range, colour]
+  const SEATS = {
+    quay: [[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 3.0, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]],
+    tavern: [[-24, 1.3, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]],
+    underPier: [[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]],
+    deck: [[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [6.2, 4.4, PLACES.gangwayHead.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]],
+  };
+  const slots = SEATS.quay.map((q) => {
+    const light = new THREE.PointLight(q[5], q[3] * Math.PI, q[4], 2);
+    light.position.set(q[0], q[1], q[2]);
+    group.add(light);
+    return { light, from: q.slice(), to: q.slice(), t: RESEAT_S };
+  });
+  let seatKey = 'quay';
+  const lerpC = new THREE.Color(); const toC = new THREE.Color();
+  function reseat(key) {
+    const seats = SEATS[key === 'pier' ? 'quay' : key] || SEATS.quay;
+    if (seatKey === key) return;
+    seatKey = key;
+    slots.forEach((sl, i) => {
+      sl.from = [sl.light.position.x, sl.light.position.y, sl.light.position.z, sl.light.intensity / Math.PI, sl.light.distance, sl.light.color.getHex()];
+      sl.to = seats[i]; sl.t = 0;
+    });
+  }
+  function stepSeats(dt) {
+    for (const sl of slots) {
+      sl.t = Math.min(RESEAT_S, sl.t + dt);
+      const k = reseatGainAt(sl.t);
+      const f = sl.from; const q = sl.to;
+      sl.light.position.set(f[0] + (q[0] - f[0]) * k, f[1] + (q[1] - f[1]) * k, f[2] + (q[2] - f[2]) * k);
+      sl.light.intensity = (f[3] + (q[3] - f[3]) * k) * Math.PI;
+      sl.light.distance = f[4] + (q[4] - f[4]) * k;
+      sl.light.color.copy(lerpC.setHex(f[5])).lerp(toC.setHex(q[5]), k);
+    }
+  }
 
   // P2: Verne's other shop-window piece (R25, the hybrid ledger's own 'helmet' row) - a brass
   // diving helmet resting on the chandler's sill (dockmap.js's 'chandlerSill' box), alongside
@@ -159,11 +166,10 @@ export function buildDock(scene, cfg) {
   group.add(box(new THREE.CylinderGeometry(0.2, 0.24, 0.12, 10), helmetMat, chandlerSill.x, chandlerSill.maxY + 0.06, chandlerSill.z));
 
   // Ground: one plane per zone rect (quay+pier merged, the tavern its own - ZONES, dockmap.js).
-  const groundMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.9 });
-  const tavernMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.85 });
   for (const zn of ZONES) {
     for (const r of zn.rects) {
-      const m = box(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), zn.id === 'tavern' ? tavernMat : groundMat, (r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
+      const kind = zn.id === 'tavern' ? 'plank' : 'cobble';
+      const m = box(tilePlane(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), r.maxX - r.minX, r.maxZ - r.minZ, TILE[kind]), M[kind], (r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
       m.rotation.x = -Math.PI / 2;
       m.receiveShadow = true;
       group.add(m);
@@ -179,20 +185,16 @@ export function buildDock(scene, cfg) {
 
   // art critique B6: the quay/pier plane above is single-sided, so its underside showed fog-grey
   // sky through the stage - an explicit underside plane closes it, and pile rows frame the view.
-  const underCeilMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.9 });
-  const underCeil = box(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), underCeilMat, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
+  const underCeil = box(tilePlane(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ, TILE.plank), M.plank, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
   underCeil.rotation.x = Math.PI / 2; // facing down
   group.add(underCeil);
-  const pileMat = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 0.95 });
+  const pileMat = M.timber;
   for (let z = UNDER_PIER.rect.minZ + 1.5; z < UNDER_PIER.rect.maxZ - 1; z += 2.5) {
     for (const x of [UNDER_PIER.rect.minX + 0.3, UNDER_PIER.rect.maxX - 0.3]) {
       const pile = box(new THREE.CylinderGeometry(0.18, 0.2, UNDER_PIER.top - UNDER_PIER.floor, 8), pileMat, x, (UNDER_PIER.top + UNDER_PIER.floor) / 2, z);
       group.add(pile);
     }
   }
-  const scareLight = new THREE.PointLight(OIL_AMBER, 0.6 * Math.PI, 6, 2);
-  scareLight.position.set(-1, UNDER_PIER.floor + 1.6, -18);
-  group.add(scareLight);
   // R6 item 5: the piles (every 2.5 m) left gaps wide enough for the fog's own bright colour to
   // show through from any angle, and the corridor's two open ends showed it outright. Four flat,
   // unlit (fog-dark, not fog-coloured) backdrop planes just outside the stage's footprint close
@@ -211,46 +213,37 @@ export function buildDock(scene, cfg) {
   }
   for (const z of [UNDER_PIER.rect.minZ - 0.15, UNDER_PIER.rect.maxZ + 0.15]) group.add(box(new THREE.PlaneGeometry(underW, underH), backdropMat, underCenterX, underMidY, z));
 
-  // The Pequod's deck (dockmap.js DECK: floor 0 at the waterline, top DECK_Y, the gangway's ramp
-  // the one way up) - a raised plane, a box hull below it, and the gangway as a ramped box.
-  const deckMat = new THREE.MeshStandardMaterial({ color: 0x8c826e, roughness: 0.8 }); // art critique C6: held back from full whalebone so it stays grey and quiet
-  const hullMat = new THREE.MeshStandardMaterial({ color: HULL_LIFT, roughness: 0.7, metalness: 0.2 });
-  const railMat2 = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
-  const deckPlane = box(new THREE.PlaneGeometry(DECK.rect.maxX - DECK.rect.minX, DECK.rect.maxZ - DECK.rect.minZ), deckMat, (DECK.rect.minX + DECK.rect.maxX) / 2, DECK_Y, (DECK.rect.minZ + DECK.rect.maxZ) / 2);
-  deckPlane.rotation.x = -Math.PI / 2;
-  deckPlane.receiveShadow = true;
-  group.add(deckPlane);
-  // art critique C6: the hull's top held 0.02 m below the deck plane - no longer coplanar (no z-fight), and the hull reads as a hull, not the deck's own underside.
-  group.add(box(new THREE.BoxGeometry(DECK.rect.maxX - DECK.rect.minX, DECK_Y - 0.02, DECK.rect.maxZ - DECK.rect.minZ), hullMat, (DECK.rect.minX + DECK.rect.maxX) / 2, (DECK_Y - 0.02) / 2, (DECK.rect.minZ + DECK.rect.maxZ) / 2));
-  // art critique B2: a whalebone rail strip along both long gunwales, so the hull silhouette reads as a ship.
-  for (const x of [DECK.rect.minX + 0.08, DECK.rect.maxX - 0.08]) {
-    group.add(box(new THREE.BoxGeometry(0.16, 0.22, DECK.rect.maxZ - DECK.rect.minZ), railMat2, x, DECK_Y + 0.11, (DECK.rect.minZ + DECK.rect.maxZ) / 2));
+  // the water is builder 0: world.js's dockProbe reads the far barrel as b0_ (sea.js), so it is guarded first
+  const sea = guarded('water', () => createSea(tier, group));
+
+  // sea-2 R13: pequod.js draws the ship (hull, deck, bulwarks, the gangway ramp on the logic's own stair, mast and yards,
+  // rigging, sails, try-works, binnacle, coin). Inside its own guard: if it fails, the plain deck below stands in so the room still plays.
+  // The binnacle's compass face and depth-gauge face are this file's two materials (P3, R19), handed to the ship that draws the binnacle.
+  const compassFaceMat = new THREE.MeshStandardMaterial({ color: PLATE_PAPER, roughness: 0.5 });
+  const gaugeFaceMat = new THREE.MeshStandardMaterial({ color: ARC_WHITE, emissive: ARC_WHITE, emissiveIntensity: 0.3, roughness: 0.4 });
+  const pequod = guarded('ship', () => buildPequod(group, cfg, tier, { mats: M, sun: low, compassFaceMat, gaugeFaceMat }));
+  const shipLocal = new Set();
+  if (pequod) shipLocal.add(pequod.group);
+  else {
+    const dr = DECK.rect;
+    const deckPlane = box(tilePlane(new THREE.PlaneGeometry(dr.maxX - dr.minX, dr.maxZ - dr.minZ), dr.maxX - dr.minX, dr.maxZ - dr.minZ, TILE.plank), M.plank, (dr.minX + dr.maxX) / 2, DECK_Y, (dr.minZ + dr.maxZ) / 2);
+    deckPlane.rotation.x = -Math.PI / 2;
+    group.add(deckPlane); shipLocal.add(deckPlane);
   }
-  const ramp = box(new THREE.BoxGeometry(GANGWAY.rect.maxX - GANGWAY.rect.minX, 0.2, GANGWAY.rect.maxZ - GANGWAY.rect.minZ), deckMat, (GANGWAY.rect.minX + GANGWAY.rect.maxX) / 2, DECK_Y / 2, (GANGWAY.rect.minZ + GANGWAY.rect.maxZ) / 2);
-  ramp.rotation.x = -0.45; // a visible rise toward the deck; the logic's own stair spec is the real slope
-  group.add(ramp);
-  // The mast: a simple pole, placed on the deck at its base (PLACES.mast).
-  const mastMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.85 });
-  const mast = box(new THREE.CylinderGeometry(0.22, 0.3, 12, 8), mastMat, PLACES.mast.x, DECK_Y + 6, PLACES.mast.z);
-  mast.castShadow = true;
-  group.add(mast);
 
   // Walls and props from dockmap.js's own boxes - one flat-coloured mesh per box, by kind.
-  const wallMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.85 });
-  const railMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
-  for (const b of dockWalls()) group.add(fromAabb(b, b.kind === 'rail' ? railMat : wallMat));
+  for (const b of dockWalls()) { const k = b.kind === 'rail' ? 'bone' : 'brick'; group.add(fromAabb(b, M[k], 0, TILE[k])); }
   // art critique C7: brass held back for the tiller (the binnacle's own part of the hybrid ledger)
   // alone, so it still reads as an intrusion there; everything else is a lifted tar brown.
-  const propMat = new THREE.MeshStandardMaterial({ color: 0x5a4330, roughness: 0.9 });
+  const propMat = M.timber;
   const tillerMat = new THREE.MeshStandardMaterial({ color: VERNE_BRASS, roughness: 0.5, metalness: 0.6 });
   // art critique C3: the try-works box itself carries the flame's own warmth (its light is fixed below).
   const tryworksMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, emissive: OIL_AMBER, emissiveIntensity: 0.9, roughness: 0.7 });
-  let tryworksMesh = null; // R6 item 2: hidden while the glass is up - it covers the telescope's lower third
   for (const b of dockProps()) {
+    if (pequod && (b.kind === 'tiller' || b.kind === 'tryworks' || b.kind === 'mastBase')) continue; // pequod.js draws these three
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     const mat = b.kind === 'tiller' ? tillerMat : b.kind === 'tryworks' ? tryworksMat : propMat;
-    const mesh = fromAabb(b, mat, onDeck ? DECK_Y : 0);
-    if (b.kind === 'tryworks') tryworksMesh = mesh;
+    const mesh = fromAabb(b, mat, onDeck ? DECK_Y : 0, TILE.timber);
     group.add(mesh);
   }
 
@@ -271,35 +264,15 @@ export function buildDock(scene, cfg) {
   const lampPostMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.8 });
   group.add(box(new THREE.BoxGeometry(0.12, 3.0, 0.12), lampPostMat, PLACES.gangwayFoot.x + 1.2, 1.5, PLACES.gangwayFoot.z + 0.6));
 
-  // art critique C1, C2: a ceiling, three lamps and a built bar/spike for the tavern, so the
-  // second proof (R6, the lay ticket) is legible and the room reads as a lit interior, not an
-  // open, roofless box under the dock's own fog sky.
+  // sea-2 R14: tavern.js draws the inside (ceiling, bar, jaw arch, hearth, lamps, tickets, four sailors, smoke); inside its own guard,
+  // with a plain ceiling standing in if it fails so the room still reads as an interior.
   const tavernRect = ZONES.find((z) => z.id === 'tavern').rects[0];
-  const ceilingMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.9 });
-  const ceiling = box(new THREE.PlaneGeometry(tavernRect.maxX - tavernRect.minX, tavernRect.maxZ - tavernRect.minZ), ceilingMat, (tavernRect.minX + tavernRect.maxX) / 2, 3.2, (tavernRect.minZ + tavernRect.maxZ) / 2);
-  ceiling.rotation.x = Math.PI / 2;
-  group.add(ceiling);
-  lantern(group, -24, 1.3, -1, { intensity: 1.3, range: 6 }); // the hearth
-  lantern(group, PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, { intensity: 1.1, range: 6 }); // the bar
-  lantern(group, -18, 2.0, 5, { intensity: 0.9, range: 5 }); // a table
-  const hearthMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, emissive: OIL_AMBER, emissiveIntensity: 0.8 });
-  group.add(box(new THREE.BoxGeometry(0.4, 1.0, 1.6), hearthMat, -24.2, 0.5, -1));
-  const barMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.85 });
-  group.add(box(new THREE.BoxGeometry(3, 1.05, 0.6), barMat, PLACES.layTicketSpike.x, 0.52, PLACES.layTicketSpike.z + 0.6));
-  group.add(box(new THREE.CylinderGeometry(0.03, 0.03, 0.4, 6), tillerMat, PLACES.layTicketSpike.x, 1.25, PLACES.layTicketSpike.z));
-  // sea-1-dock-art C2: ticket proportions and ink (UI direction, "Lay tickets") - 0.16 x 0.26 m,
-  // ink in lamp-black (ruled double border, the approved text, a script line, a punched hole),
-  // skewed a few degrees each way on the spike, at the design's own LAY_SPOTS (dockmap.js), in
-  // place of the three oversized blank grey slabs the critique found.
-  LAY_SPOTS.forEach((spot, i) => {
-    const tex = ticketTexture(spot.key, 1000 + i);
-    const ticketMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide });
-    const ticket = box(new THREE.PlaneGeometry(0.16, 0.26), ticketMat, spot.x, 1.3, spot.z - 0.03);
-    ticket.rotation.z = ((i - 1) * 3 * Math.PI) / 180; // skewed a few degrees each way
-    group.add(ticket);
-  });
-  const jawMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
-  for (const dx of [-1.6, 1.6]) group.add(box(new THREE.BoxGeometry(0.2, 2.4, 0.2), jawMat, PLACES.layTicketSpike.x + dx, 1.2, PLACES.layTicketSpike.z + 0.6));
+  const tavern = guarded('tavern', () => buildTavern(group, cfg, tier, { mats: M }));
+  if (!tavern) {
+    const ceiling = box(tilePlane(new THREE.PlaneGeometry(tavernRect.maxX - tavernRect.minX, tavernRect.maxZ - tavernRect.minZ), tavernRect.maxX - tavernRect.minX, tavernRect.maxZ - tavernRect.minZ, TILE.plank), M.plank, (tavernRect.minX + tavernRect.maxX) / 2, 3.2, (tavernRect.minZ + tavernRect.maxZ) / 2);
+    ceiling.rotation.x = Math.PI / 2;
+    group.add(ceiling);
+  }
 
   // art critique C4: two landmarks at the coin's own bearings (cfg.glass.marks), so the sightline
   // puzzle has something to sight even without the telescope mask. The try-works (built above,
@@ -320,63 +293,19 @@ export function buildDock(scene, cfg) {
     });
   }
 
-  // Water: flat bottle-green planes (WATER rects, dockmap.js) - no shader, no reflection.
-  const waterMat = new THREE.MeshStandardMaterial({ color: BOTTLE_GREEN, roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.85 });
-  for (const r of WATER) {
-    const m = box(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), waterMat, (r.minX + r.maxX) / 2, -0.05, (r.minZ + r.maxZ) / 2);
-    m.rotation.x = -Math.PI / 2;
-    group.add(m);
-  }
-  // art critique B9: the real water rects stop well short of the fog's own reach, so their far
-  // edge showed sky beneath it. One big backdrop plane, visual only (WATER's own rects, used by
-  // inWater, are untouched), well past where fog hides it.
-  const backdropWaterMat = new THREE.MeshStandardMaterial({ color: BOTTLE_GREEN, roughness: 0.2, metalness: 0.1 });
-  const backdropWater = box(new THREE.PlaneGeometry(1200, 1200), backdropWaterMat, 0, -0.08, -300);
-  backdropWater.rotation.x = -Math.PI / 2;
-  group.add(backdropWater);
+  // Water: sea.js is one plane (sea-2 R9) and replaces the three planes and the backdrop; it is added below, guarded.
 
-  // The telescope collar and the try-works' own flame glow (R9), and (P3) the binnacle's other
-  // two named instruments (R19): a compass face set into its top, and a depth-gauge dial on its
-  // forward face, both brass-trimmed, alongside the existing tiller box and electric lamp.
-  // art critique C3: the flame light moved up onto the deck (it was 1.9 m under it, inside the
-  // hull) and recoloured to oil amber, so it actually lights the deck and reads as a mark aloft.
-  const flame = new THREE.PointLight(OIL_AMBER, 1.2 * Math.PI, 12, 2);
-  flame.position.set(PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z);
-  group.add(flame);
-  const binnacleGlow = new THREE.PointLight(ARC_WHITE, 0.5 * Math.PI, 6, 2);
-  binnacleGlow.position.set(PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z);
-  group.add(binnacleGlow);
-  const tillerBox = dockProps().find((p) => p.kind === 'tiller');
-  const tillerTop = DECK_Y + tillerBox.maxY;
-  const compassFaceMat = new THREE.MeshStandardMaterial({ color: PLATE_PAPER, roughness: 0.5 });
-  group.add(box(new THREE.CylinderGeometry(0.28, 0.28, 0.04, 16), tillerMat, tillerBox.x, tillerTop + 0.02, tillerBox.z)); // the compass's brass rim, set into the binnacle's top
-  group.add(box(new THREE.CylinderGeometry(0.24, 0.24, 0.02, 16), compassFaceMat, tillerBox.x, tillerTop + 0.05, tillerBox.z)); // the compass's own pale face
-  const gaugeFaceMat = new THREE.MeshStandardMaterial({ color: ARC_WHITE, emissive: ARC_WHITE, emissiveIntensity: 0.3, roughness: 0.4 });
-  const gaugeRim = box(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 12), tillerMat, tillerBox.x, tillerTop - 0.35, tillerBox.maxZ + 0.03);
-  gaugeRim.rotation.x = Math.PI / 2; // the depth gauge's brass rim, on the binnacle's forward (player-facing) side
-  group.add(gaugeRim);
-  const gaugeFace = box(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 12), gaugeFaceMat, tillerBox.x, tillerTop - 0.35, tillerBox.maxZ + 0.055);
-  gaugeFace.rotation.x = Math.PI / 2; // the depth gauge's own dial face
-  group.add(gaugeFace);
-
-  // art critique B7 (cheap stand-in, not the full-fidelity creature, owner R5 Q3a): a plain
-  // lamp-black spindle that rises, rolls and holds, then sinks, under an arc-white light, timed
-  // off sim.waves.scare exactly as the design's surfaceTime - not a shock built with no subject.
-  const scareMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.4, metalness: 0.3 });
-  const scareBody = box(new THREE.CapsuleGeometry(0.55, 6, 4, 8), scareMat, PLACES.burstSpot.x, -3, PLACES.burstSpot.z);
-  scareBody.rotation.z = Math.PI / 2;
-  scareBody.visible = false;
-  group.add(scareBody);
-  const scareGlow = new THREE.PointLight(ARC_WHITE, 0, 8, 2);
-  scareGlow.position.set(PLACES.burstSpot.x, -1.2, PLACES.burstSpot.z);
-  group.add(scareGlow);
+  // sea-2 wave 1: the builders, each inside its own guard (a failed part is absent and warns once; the room still plays).
+  const cast = guarded('cast', () => buildCast(group));
+  const nautilus = guarded('creature', () => createNautilus(tier, group, { mats: M, light: slots[0].light }));
+  const iron = guarded('iron', () => createIron());
+  if (iron) group.add(iron.group);
 
   // art critique B8, B9: everything the harbour owns (the quay, the wharf street, the tavern, the
   // pier and its rails, the wayfinding lights, the water) is not yet attached directly to `group`
   // above for these three things - reparent them under one node so cast-off can slide the harbour
   // away from the still, level ship without moving the ship itself. Collected by object identity,
   // not rebuilt, so nothing above needs to know about this.
-  const shipLocal = new Set([deckPlane, ramp, mast]);
   const harbour = new THREE.Group();
   harbour.name = 'dock:harbour';
   group.add(harbour);
@@ -393,17 +322,26 @@ export function buildDock(scene, cfg) {
     renderer.shadowMap.enabled = true; // art critique C10: one shadow light (the gangway lantern, then the low sun)
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
-  function hide() { group.visible = false; harbour.position.set(0, 0, 0); scareBody.visible = false; scareGlow.intensity = 0; }
+  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; }
 
   const CASTOFF_RAMP_S = 1.5; // eases 0 to CASTOFF_SPEED over this long, then holds
   const CASTOFF_SPEED = 0.6; // m/s, the design's own castOff.shipSpeed (dockconfig.js)
-  let reducedFlash = false;
 
   // The fog thins and the sky lightens as dawn.js's clock advances (sim.waves.dawn, 0 to 1), read
   // through dawn.js's own skyOf(k, cfg) - the piecewise-linear fog density across all four
   // breakpoints (arrive/signedOn/nailed/castOff), not a cruder two-point blend - plus the low
   // sun's colour and strength easing toward cfg.dawn.firstSun.
+  let lastMs = 0;
   function update(sim) {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
+    lastMs = nowMs;
+    if (sim && sim.player) lastZone = zoneAt(sim.player.x, sim.player.z) || lastZone;
+    reseat(lastZone || 'quay');
+    // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
+    if (tavern) tavern.group.visible = lastZone === 'tavern';
+    if (pequod) pequod.group.visible = !(lastZone === 'tavern' || lastZone === 'underPier');
+    stepSeats(dtS);
     if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') return;
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
     fog.density = fogDensity;
@@ -413,43 +351,18 @@ export function buildDock(scene, cfg) {
     low.color.setHex(sky.color);
     low.intensity = sky.strength * 0.5 * Math.PI;
 
-    // R6 item 2: the orange try-works box sat 7 m ahead on the flame bearing (az 0), right where
-    // the telescope looks by default - close enough, at the glass's narrow 30 deg fov, to cover
-    // the lower third of the view. Hidden only while the glass is actually up.
-    if (tryworksMesh) tryworksMesh.visible = !(sim.waves.glass && sim.waves.glass.up);
-
     // art critique C10/B10: the one shadow light is the gangway lantern before signing on, the
     // low sun after - never both, and never neither while there is light to cast one from.
     const signedOn = sim.waves.stage >= 2;
     gangwayLantern.castShadow = !signedOn;
     low.castShadow = signedOn;
 
-    // art critique B7: the scare's cheap stand-in, timed off sim.waves.scare exactly (the
-    // design's 1.0 s delay then 1.6 s on the surface), not a fixed animation of its own.
-    const sc = sim.waves.scare;
-    const surfaceTime = (cfg.scare && cfg.scare.surfaceTime) || 1.6;
-    if (sc && sc.armed && !sc.played && sc.surfaceT > 0) {
-      const t = Math.max(0, Math.min(surfaceTime, surfaceTime - sc.surfaceT));
-      const riseEnd = 0.3; const rollEnd = surfaceTime - 0.3;
-      let y; let roll;
-      if (t < riseEnd) { y = -3 + (3 - 1.7) * (t / riseEnd); roll = 0; }
-      else if (t < rollEnd) { y = -1.7; roll = ((t - riseEnd) / Math.max(0.001, rollEnd - riseEnd)) * (20 * Math.PI / 180); }
-      else { const u = (t - rollEnd) / Math.max(0.001, surfaceTime - rollEnd); y = -1.7 - (3 - 1.7) * u; roll = 20 * Math.PI / 180; }
-      // P5: the burst's x/z were placed off the warden at arming time (dock.js's stepScare), not dockmap.js's fixed burstSpot.
-      scareBody.position.x = sc.x;
-      scareBody.position.z = sc.z;
-      scareGlow.position.x = sc.x;
-      scareGlow.position.z = sc.z;
-      scareBody.visible = true;
-      scareBody.position.y = y;
-      scareBody.rotation.x = roll;
-      // Security A1/A2/A3 (architect review, 2026-11-24): the peak and its ramp are no longer a
-      // literal here - dockart.js's glowAt is the one place either flash's peak is read from.
-      scareGlow.intensity = glowAt('scare', t, reducedFlash) * Math.PI;
-    } else {
-      scareBody.visible = false;
-      scareGlow.intensity = 0;
-    }
+    // sea-2 R13/R14: the ship's sails, coin and the low sun's rise (through sunGainAt), and the tavern's heads and smoke.
+    try { if (pequod) pequod.update(sim, dtS); if (tavern) tavern.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the ship or tavern stopped updating:', err && err.message); } }
+
+    // sea-2 R12: nautilus.js poses the creature from the sim's scare clock and sets pool light 0 only through glowAt.
+    let scareState = null;
+    try { if (nautilus) scareState = nautilus.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the creature stopped updating:', err && err.message); } }
 
     // art critique B8, B9: the harbour slides away from the still, level ship through the
     // cast-off scene - the design's own 0.6 m/s (dockconfig.js castOff.shipSpeed), eased in over
@@ -466,8 +379,43 @@ export function buildDock(scene, cfg) {
     } else if (sim.waves.stage < 4) {
       harbour.position.z = 0; // a fresh run, or before cast-off starts: the harbour is home
     }
+    const eyeY = ((sim.cfg && sim.cfg.player && sim.cfg.player.eyeHeight) || 1.65);
+    try {
+      if (sea) sea.update(sim, dtS, harbour.position.z, scareState);
+      if (cast) cast.update(sim, dtS);
+      if (iron && sim.player) iron.update(sim, { x: sim.player.x, y: (sim.player.y || 0) + eyeY - 0.3, z: sim.player.z });
+    } catch (err) { if (!warned) { warned = true; console.warn('a dock part stopped updating:', err && err.message); } }
   }
-  function setReducedFlash(v) { reducedFlash = !!v; }
+  // Security A1: the flag is held here and handed to every builder inside that builder's own guard,
+  // right after it is made and again whenever it changes, so one throwing builder cannot drop the rest.
+  function fanFlash(b) {
+    try { if (b && typeof b.setReducedFlash === 'function') b.setReducedFlash(reducedFlash); } catch (err) {
+      if (!warned) { warned = true; console.warn('a part did not take reduced flash:', err && err.message); }
+    }
+  }
+  function guarded(name, make) {
+    try {
+      const b = make();
+      if (b) { builders.push(b); fanFlash(b); }
+      return b || null;
+    } catch (err) { console.warn(`the dock's ${name} is not drawn:`, err && err.message); return null; }
+  }
+  function setReducedFlash(v) { reducedFlash = !!v; for (const b of builders) fanFlash(b); }
 
-  return { group, apply, hide, update, setReducedFlash };
+  // Security A5: plain numbers only, composed by copying. Light counts are a traversal of the group (Security A1).
+  let lastZone = '';
+  function probe() {
+    let points = 0; let spots = 0; let casters = 0;
+    group.traverse((o) => {
+      if (!o.isLight || !(o.intensity > 0)) return;
+      if (o.isPointLight) points++; else if (o.isSpotLight) spots++;
+      if (o.castShadow) casters++;
+    });
+    let poolI = 0; for (const sl of slots) poolI += sl.light.intensity / Math.PI;
+    const out = { poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck'].indexOf(lastZone) };
+    for (const [i, b] of builders.entries()) if (b && typeof b.probe === 'function') { try { copyNumbers(out, `b${i}`, b.probe()); } catch { /* a probe never breaks the room */ } }
+    return out;
+  }
+
+  return { group, apply, hide, update, setReducedFlash, probe };
 }

@@ -1610,6 +1610,7 @@ export function update(sim, at) {
     if (room === 'dock' && dockBed && at) {
       dockVoice.bed.setZone(dockZoneAt(at.x, at.z) || 'quay');
       dockVoice.bed.setHush((sim && sim.waves && sim.waves.hush) || 0);
+      dockVoice.bed.update(ctx.currentTime); // sea-2 R5: gulls, the bell buoy and the clock are events on the AudioContext clock (Security A7)
     }
     spatial.update(sim, at);
     for (let i = hums.length - 1; i >= 0; i--) {

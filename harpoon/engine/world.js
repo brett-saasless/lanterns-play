@@ -13,6 +13,7 @@ import { warmBusts } from './busts.js';
 import { buildForest } from './forest.js';
 import { createCrater, createShaft } from './passages.js'; // issue #29: the ways on between the levels
 import { createRockfall } from './rockfall.js'; // the Cantor's song: the stalactites it brings down
+import { dockTier } from './dockart.js'; // sea-2 R4: the one tier rule the dock and the yard's breach share
 import { buildBreach } from './breach.js'; // sea-1-dock-art R6: the yard's east stack, lifted out of this file
 
 export const PALETTE = {
@@ -135,6 +136,15 @@ function boxUV(geo, w, h, d, unit) {
   return geo;
 }
 
+/** sea-2: this device's art tier (dockart.js dockTier): a coarse pointer or a short side under 600 px is the phone tier; the smoke's override wins. */
+function dockTierNow() {
+  let coarse = false; let minSide = Infinity; let override = null;
+  try { coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; } catch { coarse = false; }
+  try { minSide = Math.min(screen.width, screen.height); } catch { minSide = Infinity; }
+  try { override = globalThis.__smokeTunnelTier || null; } catch { override = null; }
+  return dockTier({ coarse, minSide, override });
+}
+
 export function buildWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -245,7 +255,7 @@ export function buildWorld(canvas) {
 
   // sea-1-dock-art R6 (backlog A7, "A1 polish", Security A1): the stack, its dressing, the
   // tumble, the dust and the blast glow, lifted into their own module.
-  const breach = buildBreach(yard, CONFIG, { boxUV });
+  const breach = buildBreach(yard, CONFIG, { boxUV, tier: dockTierNow() });
 
   // Wall caps: rust trim along the top edge.
   const capMat = new THREE.MeshStandardMaterial({ color: PALETTE.rust, roughness: 0.6, metalness: 0.4 });
@@ -375,7 +385,7 @@ export function buildWorld(canvas) {
     if (dock) return true;
     try {
       const mod = await import('./dock.js');
-      dock = mod.buildDock(scene, cfg);
+      dock = mod.buildDock(scene, cfg, { tier: dockTierNow() });
       dock.hide();
       if (dock.setReducedFlash) dock.setReducedFlash(reducedFlash);
     } catch (err) {
@@ -565,6 +575,20 @@ export function buildWorld(canvas) {
   }
 
   return {
+    dockProbe: () => { // sea-2 R1: plain numbers only; the far barrel's head and the water above it as CSS-pixel rectangles
+      const p = dock && dock.probe ? dock.probe() : null;
+      if (p && Number.isFinite(p.b0_farZ)) {
+        try {
+          const cv = renderer.domElement; const W = cv.clientWidth || window.innerWidth; const H = cv.clientHeight || window.innerHeight;
+          const v = new THREE.Vector3();
+          const at = (x, y, z) => { v.set(x, y, z).project(camera); return [(v.x * 0.5 + 0.5) * W, (1 - (v.y * 0.5 + 0.5)) * H, v.z]; };
+          const c = at(p.b0_farX, p.b0_farY, p.b0_farZ); const e = at(p.b0_farX + p.b0_headR, p.b0_farY, p.b0_farZ);
+          const r = Math.max(1, Math.abs(e[0] - c[0]));
+          if (c[2] < 1) { p.headX = c[0] - r * 0.6; p.headY = c[1] - r * 0.3; p.headW = r * 1.2; p.headH = r * 0.6; p.waterX = c[0] - r * 0.6; p.waterY = c[1] - r * 1.6; p.waterW = r * 1.2; p.waterH = r * 0.5; }
+        } catch { /* the rectangles are best effort */ }
+      }
+      return p;
+    },
     renderer, scene, camera, resize, setRoom, setReducedFlash, update, titleCamera, cave, loadCastle, loadDock, prerender, sceneCamera, free, drawables, warmExtras, warmHeads,
     get room() { return room; },
     get castleReady() { return !!castle; },
