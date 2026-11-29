@@ -66,9 +66,55 @@ export function createEngraving(tier) {
       mats[kind] = new THREE.MeshStandardMaterial({ color: st.ground, roughness: 0.9 });
     }
   }
+  // sea-3 wave 2 (02-design.md, Figures on the sculpt kit; R24): the dock figures' one shared material. Vertex colour,
+  // with the `canvas` kind's hatch inked in: the object-space position is carried as a varying (after <begin_vertex>,
+  // through the instance matrix for the kit's instanced limbs) and diffuseColor is multiplied by a hatch term (after
+  // <color_fragment>) sampled on the figure's dominant planes. The hatch fades out between 6 and 8 m of the eye
+  // (CAST.faceHatchMaxDist), read in the shader from the fragment's own view distance, so four figures at four
+  // distances share the one material. Made once, on first call; a failure returns a plain vertex-colour material.
+  // The head's meshes take two plain sisters of it ('face' for skull and jaw, 'gloss' for the eyes): no hatch, since the
+  // face is drawn by form and vertex colour alone, but the same constant wash. The wash (FIG_WASH of the surface's own
+  // colour, a baked wash under the 0.34 cap, no time term) stands in for the sky fill the lamp pools gave up (R27), so
+  // a figure still reads as cloth, skin and beard at 3 m rather than as a cut-out.
+  const FIG_WASH = 0.22;
+  const figMats = {};
+  function figureMaterial(kind = 'body') {
+    if (figMats[kind]) return figMats[kind];
+    const body = kind === 'body';
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'gloss' ? 0.24 : kind === 'face' ? 0.62 : 0.86, metalness: 0, side: body ? THREE.DoubleSide : THREE.FrontSide });
+    figMats[kind] = m;
+    try {
+      const hatch = body && mats.canvas && mats.canvas.map ? mats.canvas.map : null;
+      const uni = { uFigHatch: { value: hatch }, uFigScale: { value: 1 / 0.22 }, uFigWash: { value: FIG_WASH } };
+      m.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, uni);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float uFigWash;')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uFigWash;');
+        if (!hatch) return;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vFigPos;\nvarying vec3 vFigNor;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef USE_INSTANCING\n  vFigPos = (instanceMatrix * vec4(transformed, 1.0)).xyz; vFigNor = mat3(instanceMatrix) * objectNormal;\n#else\n  vFigPos = transformed; vFigNor = objectNormal;\n#endif');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uFigHatch;\nuniform float uFigScale;\nvarying vec3 vFigPos;\nvarying vec3 vFigNor;')
+          .replace('#include <color_fragment>', `#include <color_fragment>
+  {
+    vec3 fw = abs(normalize(vFigNor)); fw = fw * fw * fw * fw; fw /= max(1e-4, fw.x + fw.y + fw.z);
+    float fh = texture2D(uFigHatch, vFigPos.zy * uFigScale).g * fw.x + texture2D(uFigHatch, vFigPos.xz * uFigScale).g * fw.y + texture2D(uFigHatch, vFigPos.xy * uFigScale).g * fw.z;
+    float fk = 1.0 - smoothstep(6.0, 8.0, length(vViewPosition));
+    diffuseColor.rgb *= mix(1.0, 0.6 + 0.4 * clamp(fh / 0.78, 0.0, 1.0), fk);
+  }`);
+      };
+      m.customProgramCacheKey = () => `dock-figure-${kind}-${hatch ? 'hatch' : 'plain'}`;
+    } catch (err) {
+      console.warn('the figures take no hatch, plain colour used:', err && err.message);
+      m.onBeforeCompile = () => {};
+    }
+    return m;
+  }
   return {
-    mats, ms: now() - t0,
-    dispose() { for (const t of textures) t.dispose(); for (const m of Object.values(mats)) m.dispose(); },
+    mats, ms: now() - t0, figureMaterial,
+    dispose() { for (const t of textures) t.dispose(); for (const m of Object.values(mats)) m.dispose(); for (const m of Object.values(figMats)) m.dispose(); },
   };
 }
 

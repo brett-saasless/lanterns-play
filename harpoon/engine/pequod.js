@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { DECK, DECK_Y, GANGWAY, PLACES, dockProps } from '../logic/dockmap.js';
 import { SAILS, sailDrop, coinHoldK, sunGainAt, SUN_RISE, COIN_GLOW, rampHeightAt } from './dockart.js';
-import { TILE, mergeGeo, slab, strand, tilePlane } from './engraving.js';
+import { TILE, mergeGeo, slab, strand, tilePlane, planking, chamfer } from './engraving.js';
 
 const OIL_AMBER = 0xe8a040;
 const ARC_WHITE = 0xcfe9ff;
@@ -28,47 +28,88 @@ const MAST = PLACES.mast;
 
 function box(kind, x0, x1, y0, y1, z0, z1) { return slab(kind, x0, x1, y0, y1, z0, z1); }
 
-/** A side wall of the ramp: a prism along z whose top follows the ramp's own surface plus a handrail height. */
-function rampWall(xMin, xMax) {
-  const pts = [[GZ1, -0.6], [GZ0, -0.6], [GZ0, rampHeightAt(GZ0) + BULWARK + 0.05], [GZ1, rampHeightAt(GZ1) + BULWARK + 0.05]];
-  const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
-  const g = new THREE.ExtrudeGeometry(shape, { depth: xMax - xMin, bevelEnabled: false });
-  g.rotateY(-Math.PI / 2); // local x -> world z, local z -> world -x
-  g.translate(xMax, 0, 0);
-  const uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / TILE.plank, uv.getY(i) / TILE.plank);
-  return g;
-}
+// ---- sea-3 wave 2, on the owner's word (docs/features/sea-3-hifi-art/02-design.md, "The gangway is a gangplank") ------
+// The way aboard is a gangplank a crew ran out that morning, not a stair in a housing: boards laid lengthwise on two
+// chamfered stringers with real gaps between them, sixteen thin cleats nailed across for the feet (one at each of the
+// logic's treads, nothing with a riser), turned stanchions with a tarred manrope swagged through them, two iron hooks
+// over the deck's edge at the head, an iron-shod toe on the quay, lashings to ringbolts at the foot and a sling to the
+// bulwark. No wall: air and water show under it from the quay and from the pier, and the ship's side stands behind.
+// The logic is not touched: the walking surface is still drawn on rampHeightAt over GANGWAY's own strip (x 4 to 6,
+// z -6 to 0), and every collider stays where it is (the west edge is the seaward manrope and the drop, the east the
+// ship's side and the inboard manrope). It does not move.
+const G_RISE = () => rampHeightAt(GZ0) - rampHeightAt(GZ1);
+const G_ANG = () => Math.atan2(G_RISE(), GZ1 - GZ0); // about 28 degrees, the logic's own slope
+const G_LEN = () => Math.hypot(GZ1 - GZ0, G_RISE());
+const G_STRINGER = [GX0 + 0.3, GX1 - 0.3]; // the two stringers' centre lines
+const G_POST_X = [GX0 + 0.07, GX1 - 0.07]; // the stanchions stand at the plank's two edges
+/** Where the stanchions stand along the plank (world z): four a side on the desktop tier, three on the phone tier. */
+export function gangwayPosts(phone) { return phone ? [-0.7, -3.0, -5.3] : [-0.6, -2.2, -3.8, -5.4]; }
+const G_POST_H = 1.05;
+/** Lays a flat piece (built with the plank's foot at the origin, running toward -z) onto the logic's slope. */
+const onSlope = (g) => { g.rotateX(G_ANG()); g.translate(0, rampHeightAt(GZ1), GZ1); return g; };
 
-/** The ramp's walking surface: a slab on the logic's stair line, with a batten at every tread (16, as the logic has them). */
-function rampGeometry() {
-  const runZ = GZ1 - GZ0; // 6 m, the head at GZ0 (-6) and the foot at GZ1 (0)
-  const ang = Math.atan2(rampHeightAt(GZ0) - rampHeightAt(GZ1), runZ); // positive rises toward -z
-  const L = Math.hypot(runZ, rampHeightAt(GZ0) - rampHeightAt(GZ1)) + 0.2;
-  const w = GX1 - GX0; const thick = 0.25;
-  const midY = (rampHeightAt(GZ0) + rampHeightAt(GZ1)) / 2; const midZ = (GZ0 + GZ1) / 2;
-  const base = box('timber', -w / 2, w / 2, -thick, 0, -L / 2, L / 2);
-  base.rotateX(ang);
-  base.translate((GX0 + GX1) / 2, midY, midZ);
-  const list = [base];
-  const treads = GANGWAY.treads;
-  for (let i = 0; i < treads; i++) {
-    const z = GZ1 - (i + 0.5) * (runZ / treads);
-    const b = box('timber', -w / 2 + 0.05, w / 2 - 0.05, 0, 0.05, -0.05, 0.05);
-    b.rotateX(ang);
-    b.translate((GX0 + GX1) / 2, rampHeightAt(z), z);
-    list.push(b);
+/** The gangplank's boards: `planking` laid lengthwise up the slope, 60 mm thick, their gaps real holes (no backing plane). */
+function gangBoards(phone) {
+  const pk = planking({ x0: GX0 + 0.02, x1: GX1 - 0.02, z0: -G_LEN(), z1: 0, y: 0, board: 0.2, gap: phone ? 0.016 : 0.012, thick: 0.06, run: 'z', pairs: phone, seed: 17, backing: false, lengths: [3.0, 4.6] });
+  return onSlope(pk.geo);
+}
+/** Stringers, cleats, stanchions, hooks and the toe: the gangplank's timber and iron. */
+function gangTimber(phone) {
+  const T = []; const L = G_LEN(); const cos = Math.cos(G_ANG());
+  for (const x of G_STRINGER) T.push(onSlope(chamfer('timber', x - 0.05, x + 0.05, -0.28, -0.06, -L, -0.02, 0.014)));
+  // cleats, not treads: 40 by 25 mm strips nailed across the boards, 0.15 m of bare board at each side
+  for (let i = 0; i < GANGWAY.treads; i++) {
+    const z = GZ1 - (i + 0.5) * ((GZ1 - GZ0) / GANGWAY.treads);
+    T.push(onSlope(chamfer('timber', GX0 + 0.15, GX1 - 0.15, 0, 0.025, (z - GZ1) / cos - 0.02, (z - GZ1) / cos + 0.02, 0.006)));
   }
-  return mergeGeo(list);
+  // turned stanchions, stepped on the stringers' outer faces and standing plumb
+  for (const x of G_POST_X) for (const z of gangwayPosts(phone)) {
+    const y = rampHeightAt(z);
+    const post = new THREE.LatheGeometry([[0.034, -0.3], [0.036, 0.0], [0.03, 0.08], [0.036, 0.16], [0.026, 0.5], [0.03, 0.9], [0.042, 0.94], [0.03, 0.99], [0.044, 1.03], [0.0, G_POST_H]].map(([r, h]) => new THREE.Vector2(r, h)), phone ? 6 : 8);
+    const uv = post.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 0.3, uv.getY(k) * (1.35 / TILE.timber));
+    post.translate(x, y, z); T.push(post);
+  }
+  // rigged, not built: two iron hooks over the deck's edge at the head, and an iron-shod toe lying 0.3 m onto the quay
+  for (const x of G_STRINGER) { T.push(box('timber', x - 0.03, x + 0.03, DECK_Y - 0.004, DECK_Y + 0.014, GZ0 - 0.16, GZ0 + 0.04)); T.push(box('timber', x - 0.03, x + 0.03, DECK_Y - 0.14, DECK_Y + 0.014, GZ0 - 0.18, GZ0 - 0.16)); }
+  T.push(box('timber', GX0 + 0.02, GX1 - 0.02, 0, 0.012, GZ1, GZ1 + 0.3));
+  // the turned post that ends the west bulwark's rail cap, and the corner post of the stern deck's bulwark
+  for (const x of [X0 - HULL_OUT / 2 + 0.02, GX1 + HULL_OUT / 2]) T.push(box('timber', x - 0.07, x + 0.07, DECK_Y, DECK_Y + BULWARK + 0.16, GZ0 - 0.07, GZ0 + 0.07));
+  // what a ship has where the stair's wall was: a level bulwark along the stern deck's edge, on the collider's own line
+  T.push(box('timber', GX1, GX1 + HULL_OUT, DECK_Y, DECK_Y + BULWARK, GZ0 + 0.07, GZ1 - 0.45));
+  return T;
+}
+/** The manropes (one a side, swagged through the stanchions), their turns at head and foot, the foot's lashings and the sling. */
+function gangRope(phone) {
+  const R = []; const r = phone ? 0.022 : 0.014; const zs = gangwayPosts(phone);
+  const top = (z) => rampHeightAt(z) + G_POST_H - 0.08;
+  for (const x of G_POST_X) {
+    const pts = [[x, 0.03, GZ1 + 0.42], ...zs.map((z) => [x, top(z), z]), [x, DECK_Y + BULWARK * 0.72, GZ0 - 0.02]];
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const a = pts[k]; const b = pts[k + 1]; const span = Math.hypot(b[1] - a[1], b[2] - a[2]);
+      const sag = k === 0 || k === pts.length - 2 ? 0.02 : Math.max(0.06, Math.min(0.09, span * 0.045)); // 60 to 90 mm between posts
+      const N = phone ? 3 : 5;
+      for (let i = 0; i < N; i++) {
+        const at = (t) => [a[0], a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
+        R.push(strand('tarredRope', at(i / N), at((i + 1) / N), r, phone ? 4 : 5));
+      }
+    }
+    // made off with three turns at the head and the foot
+    for (const z of [zs[0], zs[zs.length - 1]]) for (let i = 0; i < 3; i++) { const t = new THREE.TorusGeometry(0.034 + r, r * 0.8, 4, phone ? 6 : 8); t.rotateX(Math.PI / 2); t.translate(x, top(z) - 0.03 - i * r * 1.7, z); R.push(t); }
+    // the foot's lashing, from the stringer to a ringbolt set flush in the quay
+    const sx = x < (GX0 + GX1) / 2 ? G_STRINGER[0] : G_STRINGER[1];
+    R.push(strand('tarredRope', [sx, rampHeightAt(-0.5) - 0.12, -0.5], [x + (x < 5 ? -0.25 : 0.25), 0.015, GZ1 + 0.55], r * 0.8, 4));
+  }
+  // one sling, from the seaward stringer at mid-span up to the bulwark's end post
+  R.push(strand('tarredRope', [G_STRINGER[0] - 0.05, rampHeightAt(-3.2) - 0.1, -3.2], [X0 - HULL_OUT / 2 + 0.02, DECK_Y + BULWARK + 0.05, GZ0], r * 0.9, 4));
+  return R;
 }
 
-function plankGeometry() {
+function plankGeometry(phone) {
   const list = [
     // the hull: the collider's own outline (3.6..14.4 by -30.4..0), cut where the gangway's strip is
     box('plank', X0 - HULL_OUT, X1 + HULL_OUT, -0.6, DECK_Y - 0.02, Z0 - HULL_OUT, GZ0), // north of the ramp: the whole width
-    box('plank', X0 - HULL_OUT, GX0, -0.6, DECK_Y - 0.02, GZ0, GZ1), // the ramp's west wall's body
     box('plank', GX1, X1 + HULL_OUT, -0.6, DECK_Y - 0.02, GZ0, GZ1), // east of the ramp: the stern deck's hull
-    rampWall(X0 - HULL_OUT, GX0), rampWall(GX1, GX1 + HULL_OUT),
+    gangBoards(phone), // sea-3: the gangplank's boards; no wall stands beside them, and the slot's west side is open air
     // the deck: planks, the ramp's strip left open
     tilePlane(new THREE.PlaneGeometry(X1 - X0, GZ0 - Z0), X1 - X0, GZ0 - Z0, TILE.plank).rotateX(-Math.PI / 2).translate((X0 + X1) / 2, DECK_Y, (Z0 + GZ0) / 2),
     tilePlane(new THREE.PlaneGeometry(X1 - GX1, GZ1 - GZ0), X1 - GX1, GZ1 - GZ0, TILE.plank).rotateX(-Math.PI / 2).translate((GX1 + X1) / 2, DECK_Y, (GZ0 + GZ1) / 2),
@@ -76,7 +117,7 @@ function plankGeometry() {
   return mergeGeo(list);
 }
 
-function timberGeometry() {
+function timberGeometry(phone) {
   const T = [];
   const top = DECK_Y + BULWARK;
   // bulwarks, on the collider's own outline: west (not along the ramp, whose wall is its own), east, bow, stern
@@ -84,10 +125,10 @@ function timberGeometry() {
   T.push(box('timber', X1 - 0.05, X1 + HULL_OUT, DECK_Y, top, Z0 - HULL_OUT, Z1));
   T.push(box('timber', X0 - HULL_OUT, X1 + HULL_OUT, DECK_Y, top, Z0 - HULL_OUT, Z0 + 0.05));
   T.push(box('timber', GX1, X1 + HULL_OUT, DECK_Y, top, Z1 - 0.45, Z1));
-  // the ramp
-  T.push(rampGeometry());
-  // the gangway head's lamp post, on the ramp's east wall
-  T.push(box('timber', 6.17, 6.23, rampHeightAt(-5) + BULWARK, DECK_Y + 1.2, -5.03, -4.97));
+  // the gangplank's stringers, cleats, stanchions, hooks and toe, and the stern deck's level bulwark
+  T.push(...gangTimber(phone));
+  // the gangway head's lamp post, on its seat (x 6.2, z -5), now stepped on that bulwark
+  T.push(box('timber', 6.17, 6.23, top, DECK_Y + 1.2, -5.03, -4.97));
   // the main mast, tapered, and its step (the collider's mastBase), a partner ring and a cap
   const mast = new THREE.CylinderGeometry(0.18, 0.3, 12, 10);
   const muv = mast.attributes.uv; for (let i = 0; i < muv.count; i++) muv.setXY(i, muv.getX(i) * 1.5, muv.getY(i) * (12 / TILE.timber));
@@ -118,21 +159,14 @@ const YARDS = Object.freeze([[5.4, 7.8], [8.4, 5.8], [10.9, 4.0]]);
 const SAIL = Object.freeze([{ w: 7.4, h: 3.2 }, { w: 5.4, h: 2.6 }, { w: 3.6, h: 1.9 }]);
 
 function boneGeometry() {
+  // sea-3: the bone handrails over the gangway's walls went with the walls; the stern deck's new bulwark takes a level cap
   const top = DECK_Y + BULWARK;
   return mergeGeo([
     box('bone', X0 - HULL_OUT - 0.04, X0 + 0.09, top, top + 0.1, Z0 - HULL_OUT - 0.04, GZ0),
     box('bone', X1 - 0.09, X1 + HULL_OUT + 0.04, top, top + 0.1, Z0 - HULL_OUT - 0.04, Z1),
     box('bone', X0 - HULL_OUT - 0.04, X1 + HULL_OUT + 0.04, top, top + 0.1, Z0 - HULL_OUT - 0.04, Z0 + 0.09),
     box('bone', GX1, X1 + HULL_OUT + 0.04, top, top + 0.1, Z1 - 0.49, Z1),
-    // the ramp's own handrails, along the walls' slope
-    ...[[X0 - HULL_OUT, GX0], [GX1, GX1 + HULL_OUT]].map(([a, b]) => {
-      const ang = Math.atan2(rampHeightAt(GZ0) - rampHeightAt(GZ1), GZ1 - GZ0);
-      const L = Math.hypot(GZ1 - GZ0, rampHeightAt(GZ0) - rampHeightAt(GZ1));
-      const rail = box('bone', a - 0.02, b + 0.02, -0.05, 0.05, -L / 2, L / 2);
-      rail.rotateX(ang);
-      rail.translate(0, (rampHeightAt(GZ0) + rampHeightAt(GZ1)) / 2 + BULWARK + 0.07, (GZ0 + GZ1) / 2);
-      return rail;
-    }),
+    box('bone', GX1 - 0.04, GX1 + HULL_OUT + 0.04, DECK_Y + BULWARK, DECK_Y + BULWARK + 0.1, GZ0 + 0.07, GZ1 - 0.45),
   ]);
 }
 
@@ -152,6 +186,7 @@ function ropeGeometry(phone) {
       }
     }
   }
+  R.push(...gangRope(phone)); // sea-3: the gangplank's manropes, lashings and sling
   // stays fore and aft, and the bowsprit's own
   R.push(strand('tarredRope', [MAST.x, topY, MAST.z], [MAST.x, DECK_Y + 3.2, Z0 - 6.4], 0.03));
   R.push(strand('tarredRope', [MAST.x, topY, MAST.z], [MAST.x, DECK_Y + BULWARK + 0.1, Z0 + 0.4], 0.03));
@@ -188,8 +223,8 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   const add = (geo, mat, { cast = false, recv = false, name = '' } = {}) => {
     const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv; m.name = name; m.frustumCulled = false; group.add(m); own.push(geo); return m;
   };
-  add(plankGeometry(), M('plank', 0x5a4330), { recv: true, name: 'pequod:hull' });
-  add(timberGeometry(), M('timber', 0x3b2a1e), { cast: true, recv: true, name: 'pequod:timber' });
+  add(plankGeometry(phone), M('plank', 0x5a4330), { recv: true, name: 'pequod:hull' });
+  add(timberGeometry(phone), M('timber', 0x3b2a1e), { cast: true, recv: true, name: 'pequod:timber' });
   add(boneGeometry(), M('bone', 0xe6ddc6), { name: 'pequod:rail' });
   add(ropeGeometry(phone), M('tarredRope', 0x2a2018), { name: 'pequod:rigging' });
 
@@ -264,7 +299,8 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   return {
     group, update,
     setReducedFlash(v) { reduced = !!v; },
-    probe: () => ({ sail0: drops[0], sail1: drops[1], sail2: drops[2], coinK, sunGain }),
+    // sea-3: the gangplank's own count for the pass (16 cleats, the tier's stanchions a side, no wall)
+    probe: () => ({ sail0: drops[0], sail1: drops[1], sail2: drops[2], coinK, sunGain, gangCleats: GANGWAY.treads, gangStanchions: gangwayPosts(phone).length, gangWalls: 0, gangSlope: G_ANG() * 180 / Math.PI }),
     dispose() { for (const g of own) g.dispose(); sailMat.dispose(); coinMat.dispose(); arcMat.dispose(); fireMat.dispose(); brickMat.dispose(); },
   };
 }

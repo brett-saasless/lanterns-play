@@ -5,7 +5,7 @@
 
 import { makeRng } from '../logic/rng.js';
 import { stairHeight } from '../logic/levels.js';
-import { GANGWAY, PLACES, DECK_Y } from '../logic/dockmap.js';
+import { GANGWAY, PLACES, DECK_Y, zoneAt, floorZoneAt } from '../logic/dockmap.js';
 
 // ---- tier (R1, R2, R3, R5, R9) ---------------------------------------------------------------
 
@@ -620,7 +620,7 @@ const AMB = 0xe8a040; const ARC = 0xcfe9ff;
  * from 1.3 to 1.0 m so the fire it stands for is its head. No intensity changes.
  */
 export const LIGHT_SEATS = Object.freeze({
-  quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 3.0, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)),
+  quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
   tavern: Object.freeze([[-24, 1.0, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
   underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
   deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [6.2, 4.4, PLACES.gangwayHead.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
@@ -645,7 +645,7 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'quay', seat: 0, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], arm: [-16.0, 3.1, 1.7] },
   { zone: 'quay', seat: 1, kind: 'hung', by: 'dock', at: [0, 3.2, -18], post: [2.2, -18, 3.75], arm: [2.2, 3.7, -18], chain: 3.7 },
   { zone: 'quay', seat: 2, kind: 'post', by: 'dock', at: [-14, 2.6, 8], post: [-14, 8.95, 3.05], arm: [-14, 3.0, 8.95], chain: 3.0 },
-  { zone: 'quay', seat: 3, kind: 'post', by: 'dock', at: [0, 3.0, 10], post: [1.2, 10, 3.45], arm: [1.2, 3.4, 10], chain: 3.4 },
+  { zone: 'quay', seat: 3, kind: 'post', by: 'dock', at: [0, 2.7, 10], post: [1.2, 10, 3.45], arm: [1.2, 3.4, 10], chain: 3.4 },
   { zone: 'quay', seat: 4, kind: 'bracket', by: 'dock', at: [5.8, 3.0, -2], arm: [6.0, 3.3, -2] },
   { zone: 'quay', seat: 'spot', kind: 'post', by: 'dock', at: [5, 3.4, 1], post: [6.2, 1.6, 3.85], arm: [6.2, 3.8, 1.6], chain: 3.8 },
   { zone: 'tavern', seat: 0, kind: 'hearth', by: 'dock', at: [-24.2, 0.95, -1] },
@@ -673,9 +673,20 @@ export function zoneFogK(zone) {
  * lamps carry the light; the quay and pier a little ("the lanterns, not the sky, carry the light", sea-1 B1); the deck,
  * signed on at dawn, as shipped.
  */
-const FILL_K = Object.freeze({ quay: 0.6, 'wharf-street': 0.6, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4 });
+const FILL_K = Object.freeze({ quay: 0.32, 'wharf-street': 0.32, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4 });
 export function zoneFillK(zone) {
   return Object.prototype.hasOwnProperty.call(FILL_K, zone) ? FILL_K[zone] : 1.0;
+}
+
+/**
+ * sea-3 W3a: the zone the engine lights and fogs for. The logic's zoneAt reads x and z only, so the stage under the
+ * pier answered 'pier' and the under-pier seats, fog factor and fill never applied there. The engine asks the logic's
+ * own floorZoneAt with the warden's feet height: below the pier's planking it is 'underPier'; everywhere else it is
+ * zoneAt's answer, unchanged. No rule moves (R2): this picks lights and fog only.
+ */
+export function dockZoneAt(x, z, y = 0) {
+  const f = floorZoneAt(x, z, Number.isFinite(y) ? y : 0);
+  return f && f.under === 'underPier' ? 'underPier' : zoneAt(x, z);
 }
 
 /** The fog factor `t` seconds into a zone change from `from` to `to`: the lights' own 0.4 s cross-fade, never a step. */
@@ -689,11 +700,13 @@ export function fogKAt(from, to, t) {
  * [x0, x1, y0, y1, z0, z1] (a flat patch has y0 = y1; a wall face has x0 = x1). The pass projects them.
  */
 export const LIT_READ = Object.freeze({
-  quay: Object.freeze({ lit: Object.freeze([-0.6, 0.6, 0, 0, 9.4, 10.6]), shade: Object.freeze([-4.0, -3.0, 0, 0, 11.0, 12.0]) }),
-  'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-11.0, -10.0, 0, 0, 6.2, 7.2]) }),
+  quay: Object.freeze({ lit: Object.freeze([-0.6, 0.6, 0, 0, 9.4, 10.6]), shade: Object.freeze([-5.2, -4.2, 0, 0, 9.2, 10.2]) }), // sea-3 W3a: the wave-1 shade patch (x -4 to -3, z 11 to 12) stood 4.9 m from the lamp, inside its pool; this one is on the same cut setts (the walk line to the tavern door), as far from the eye, 5.6 m from the lamp, clear of the HUD's plates at 667x320
+  'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-12.0, -11.0, 0, 0, 4.5, 5.5]) }), // sea-3 W3a: the wave-1 shade patch fell under the HUD's health plate at 667x320 and read the plate, not the ground
   tavern: Object.freeze({ lit: Object.freeze([-23.0, -22.4, 0, 0, -1.5, -0.5]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }),
   'under-pier': Object.freeze({ lit: Object.freeze([-2.2, -1.6, -2.4, -2.4, -14.3, -13.7]), shade: Object.freeze([1.6, 2.2, -2.4, -2.4, -14.3, -13.7]) }),
-  deck: Object.freeze({ lit: Object.freeze([5.7, 6.7, 3.2, 3.2, -5.5, -4.5]), shade: Object.freeze([11.0, 12.0, 3.2, 3.2, -6.0, -5.0]) }),
+  // sea-3 wave 2: the deck's lit patch was the top of the gangway's east wall, which the gangplank took away. It is now the bone
+  // cap of the stern deck's bulwark under the gangway-head lamp, against the same bone cap on the west bulwark, clear of every pool.
+  deck: Object.freeze({ lit: Object.freeze([5.98, 6.42, DECK_Y + 1.15, DECK_Y + 1.15, -5.5, -4.5]), shade: Object.freeze([3.6, 4.05, DECK_Y + 1.15, DECK_Y + 1.15, -12.0, -10.0]) }),
 });
 
 /** The quay's walkable lines (spawn to the pier, to the tavern door, to the gangway foot; the door to the chandler; the quay's edge): the setts are cut within the tier's band of these ([[x, z], [x, z]] segments). */

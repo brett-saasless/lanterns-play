@@ -4,35 +4,149 @@
 // and the iron in the world (createIron), which flies, stands where it landed and is hauled home on
 // its line. Speeds are the logic's own: 30 m/s in flight, 1.2 s to haul (dockconfig.js HARPOON).
 // No light, so no flash of its own; every draw is plain lamp-black and tar-brown, no texture.
+//
+// sea-3 wave 2 (docs/features/sea-3-hifi-art/02-design.md, "The iron"; R12, R24): forged, not turned. ironGeometry
+// builds the iron once for the hand, the world and Queequeg (dockcast.js merges it into his seventh draw): a hickory
+// pole lofted on the sculpt.js kit (it swells at the grip and tapers to the socket, its edge not ruled), a whipped
+// line (geometry on the desktop tier, colour on the phone tier), and the iron proper in forge facets: socket, slim
+// shank, a flat two-flued head on its pivot, lamp-black with the ground edge lighter. Two draws (pole with whipping;
+// shank and head), scored on dockart.js BAR.iron. Throw 0.25 s of arm, flight 30 m/s, haul 1.2 s, return 0.3 s: all
+// as shipped. Security A1 (a): both irons free their trees through freeTree(root, keep), the keepcast.js shape, so a
+// kit material can never be disposed here; both irons' materials are this file's own.
 
 import * as THREE from 'three';
+import { skin, merge, tint, count, materials } from './sculpt.js';
+import { BAR, dockTier } from './dockart.js';
 
 const LAMP_BLACK = 0x14110f;
 const TAR_BROWN = 0x3b2a1e;
 const WHALEBONE = 0xe6ddc6;
+const STEEL_EDGE = 0x6b6a66; // the ground edge: lighter, never bright
 
 const THROW_ARM_S = 0.25; // the throw's arm (MOTION.throwArm); the iron is then in flight and the hand shows empty
 const RETURN_S = 0.3; // the iron comes back up into the hand over this long once it is home
 
 const smooth = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3 - 2 * t); };
 
-/** The iron's meshes: a tar-brown shaft, a lamp-black leaf-and-barb head, a whalebone collar. Length L metres, pointing -z. */
-function ironMeshes(L, shaftR) {
+/** Frees what a view built for itself; the kit's shared materials are left alone (keepcast.js freeTree's shape; security A1 a). */
+function freeTree(root, keep) {
+  root.traverse((m) => {
+    if (!m.isMesh && !m.isLine) return;
+    if (m.geometry) m.geometry.dispose();
+    const mat = m.material;
+    if (mat && !keep.has(mat)) mat.dispose();
+  });
+  if (root.parent) root.parent.remove(root);
+}
+const kitKeep = () => new Set(Object.values(materials()));
+
+/** This device's tier for the hand iron (viewmodel.js hands none in and takes no edit): the rule world.js uses. */
+function tierNow() {
+  let coarse = false; let minSide = Infinity; let override = null;
+  try { coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; } catch { coarse = false; }
+  try { minSide = Math.min(screen.width, screen.height); } catch { minSide = Infinity; }
+  try { override = globalThis.__smokeTunnelTier || null; } catch { override = null; }
+  return dockTier({ coarse, minSide, override });
+}
+
+/** A flat forged blade in the x-z plane, point toward -z: a faceted top and bottom meeting at a ground edge. Flat-shaded. */
+function bladeGeometry(len, wide, thick) {
+  // outline (the ground edge), clockwise from the point; ridge points down the middle, proud by `thick`
+  const E = [[0, -len], [wide * 0.2, -len * 0.62], [wide * 0.5, 0], [wide * 0.3, -len * 0.12], [wide * 0.13, -len * 0.3], [wide * 0.1, len * 0.08],
+    [-wide * 0.1, len * 0.08], [-wide * 0.13, -len * 0.3], [-wide * 0.3, -len * 0.12], [-wide * 0.5, 0], [-wide * 0.2, -len * 0.62]];
+  const Rz = [-len * 0.8, -len * 0.5, -len * 0.22, len * 0.06];
+  const near = (z) => { let b = 0; for (let i = 1; i < Rz.length; i++) if (Math.abs(Rz[i] - z) < Math.abs(Rz[b] - z)) b = i; return b; };
+  const pos = []; const col = [];
+  const dark = new THREE.Color(LAMP_BLACK); const edge = new THREE.Color(STEEL_EDGE);
+  const put = (p, c) => { pos.push(p[0], p[1], p[2]); col.push(c.r, c.g, c.b); };
+  for (const sgn of [1, -1]) {
+    for (let i = 0; i < E.length; i++) {
+      const a = E[i]; const b = E[(i + 1) % E.length];
+      const ra = near(a[1]); const rb = near(b[1]);
+      const A = [a[0], 0, a[1]]; const B = [b[0], 0, b[1]]; const RA = [0, sgn * thick, Rz[ra]]; const RB = [0, sgn * thick, Rz[rb]];
+      const tri = (p, q, r, cp, cq, cr) => { if (sgn > 0) { put(p, cp); put(q, cq); put(r, cr); } else { put(p, cp); put(r, cr); put(q, cq); } };
+      tri(A, RA, B, edge, dark, edge);
+      if (ra !== rb) tri(B, RA, RB, edge, dark, dark);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  // every face looks away from the blade's middle plane
+  const n = g.attributes.normal; const p = g.attributes.position;
+  for (let i = 0; i < p.count; i += 3) {
+    const up = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) >= 0 ? 1 : -1;
+    if (n.getY(i) * up < 0) {
+      for (const at of [p, g.attributes.color]) { const x = at.getX(i + 1); const y = at.getY(i + 1); const z = at.getZ(i + 1); at.setXYZ(i + 1, at.getX(i + 2), at.getY(i + 2), at.getZ(i + 2)); at.setXYZ(i + 2, x, y, z); }
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The forged iron as two geometries with position, normal and colour, pointing -z in the shipped frame: the point at
+ * -0.24 L, the pole's butt at +0.9 L (so a thrown iron stands in a cask where sea-2's stood). `shaftR` is the pole's
+ * thickest radius. `phone` halves the pole's rings and paints the whipping instead of winding it.
+ * Returns { pole, steel } (the caller owns and frees both).
+ */
+export function ironGeometry(L, shaftR, phone = false) {
+  const tip = -0.24 * L; const headLen = 0.1 * L; const wide = Math.max(0.095 * L, shaftR * 5); const shank = 0.27 * L; const socket = 0.07 * L;
+  const zHead = tip + headLen; // the blade's back, where the pivot sits
+  const zSocket0 = zHead + shank; const zPole0 = zSocket0 + socket * 0.6; const zButt = 0.9 * L;
+  const span = zButt - zPole0;
+  const at = (k) => zPole0 + span * k;
+  // the pole: socket end first, so the loft's thick end is the grip
+  const whipA = 0.16; const whipB = 0.23;
+  const rings = [
+    { at: [0, 0, at(0)], r: shaftR * 0.72, color: TAR_BROWN }, { at: [0, 0, at(0.12)], r: shaftR * 0.8 },
+    ...(phone ? [{ at: [0, 0, at(whipA)], r: shaftR * 0.92, color: WHALEBONE }, { at: [0, 0, at(whipB)], r: shaftR * 0.94, color: WHALEBONE }, { at: [0, 0, at(whipB + 0.015)], r: shaftR * 0.86, color: TAR_BROWN }] : []),
+    { at: [0, 0, at(0.42)], r: shaftR * 0.92, color: TAR_BROWN }, { at: [0, 0, at(0.62)], r: shaftR }, { at: [0, 0, at(0.85)], r: shaftR * 0.9 }, { at: [0, 0, at(1)], r: shaftR * 0.8 },
+  ];
+  const poleParts = [skin(rings, { sides: phone ? 6 : 9, detail: phone ? 1 : 3, budget: phone ? 140 : 420, seed: 31, noise: 0.07, grain: 2.2, color: TAR_BROWN, mottle: 0.16, shade: 0.2, capLen: 0.5 })];
+  if (!phone) { // the whipped line: seven turns of seizing where the line is made fast
+    for (let i = 0; i < 7; i++) {
+      const z = at(whipA + (whipB - whipA) * (i / 6));
+      const t = new THREE.TorusGeometry(shaftR * 0.98, shaftR * 0.2, 4, 9);
+      t.translate(0, 0, z);
+      poleParts.push(tint(t, WHALEBONE, 0.12, 40 + i));
+    }
+  }
+  const pole = merge(poleParts);
+  // the iron proper: a forged socket, a slim five-sided shank, the head on its pivot
+  const flat = (g) => { const f = g.toNonIndexed(); f.computeVertexNormals(); return f; };
+  const sock = flat(skin([{ at: [0, 0, zPole0 + socket * 0.5], r: shaftR * 0.95 }, { at: [0, 0, zPole0], r: shaftR * 0.9 }, { at: [0, 0, zSocket0], r: shaftR * 0.42 }],
+    { sides: 6, detail: 1, budget: 60, seed: 3, noise: 0, color: LAMP_BLACK, mottle: 0.25, shade: 0, caps: 'flat' }));
+  const shk = flat(skin([{ at: [0, 0, zSocket0 + 0.01 * L], r: shaftR * 0.42 }, { at: [0, 0, zSocket0 - shank * 0.5], r: shaftR * 0.3 }, { at: [0, 0, zHead - headLen * 0.1], r: shaftR * 0.36 }],
+    { sides: 5, detail: 1, budget: 40, seed: 5, noise: 0, color: LAMP_BLACK, mottle: 0.3, shade: 0, caps: 'flat' }));
+  const blade = bladeGeometry(headLen, wide, Math.max(0.004, shaftR * 0.3));
+  blade.translate(0, 0, zHead);
+  const pin = flat(skin([{ at: [-shaftR * 0.7, 0, zHead - headLen * 0.08], r: shaftR * 0.2 }, { at: [shaftR * 0.7, 0, zHead - headLen * 0.08], r: shaftR * 0.2 }], { sides: 4, detail: 1, budget: 20, noise: 0, color: STEEL_EDGE, mottle: 0, shade: 0, caps: 'flat' }));
+  const steel = merge([sock, shk, blade, pin]);
+  return { pole, steel };
+}
+
+let HAND = { triangles: 0, meshes: 0 }; // the hand iron's own count, for the world iron's probe (plain numbers)
+
+/**
+ * The iron's meshes, built once for the hand and the world: two draws (the pole with its whipping; the shank and
+ * head). Length L metres, pointing -z. A forged build that throws warns once and returns an empty group: an empty
+ * hand, never a broken view model (viewmodel.js has no guard round it and serves every chapter).
+ */
+let ironWarned = false;
+function ironMeshes(L, shaftR, phone = false) {
   const g = new THREE.Group();
-  const shaftMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.85 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.45, metalness: 0.6 });
-  const collarMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(shaftR, shaftR * 1.15, L, 8), shaftMat);
-  shaft.rotation.x = Math.PI / 2;
-  shaft.position.z = L / 2 - L * 0.1; // the butt behind the origin, the head ahead
-  const head = new THREE.Mesh(new THREE.ConeGeometry(shaftR * 2.6, L * 0.14, 4), steelMat);
-  head.rotation.x = -Math.PI / 2; // the point forward (-z)
-  head.position.z = -L * 0.17; // just ahead of the shaft's front end
-  head.rotation.y = Math.PI / 4;
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(shaftR * 1.7, shaftR * 1.7, L * 0.03, 8), collarMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.z = -L * 0.1;
-  for (const m of [shaft, head, collar]) { m.frustumCulled = false; g.add(m); }
+  try {
+    const geo = ironGeometry(L, shaftR, phone);
+    const poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+    const steelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.55, flatShading: true });
+    const pole = new THREE.Mesh(geo.pole, poleMat); pole.name = 'iron:pole';
+    const steel = new THREE.Mesh(geo.steel, steelMat); steel.name = 'iron:steel';
+    for (const m of [pole, steel]) { m.frustumCulled = false; g.add(m); }
+  } catch (err) {
+    if (!ironWarned) { ironWarned = true; console.warn('the iron is not forged, the hand is empty:', err && err.message); }
+  }
   return g;
 }
 
@@ -41,7 +155,9 @@ export function createHarpoonTool() {
   const group = new THREE.Group();
   const holder = new THREE.Group();
   group.add(holder);
-  holder.add(ironMeshes(0.8, 0.012));
+  const iron = ironMeshes(0.8, 0.012, tierNow().name === 'phone');
+  holder.add(iron);
+  HAND = count(iron);
   const REST = [0.06, 0.06, -0.35]; // right shoulder, low, behind the rig's seat
   holder.position.set(REST[0], REST[1], REST[2]);
   holder.rotation.set(0.3, -0.1, 0); // head up and turned a little in, still right of and below the crosshair
@@ -72,6 +188,8 @@ export function createHarpoonTool() {
     setReducedFlash() { /* nothing flashes */ },
     setConfig() { /* the logic owns every number */ },
     setActive(on) { group.visible = !!on; if (!on) cancel(); },
+    probe: () => { const c = count(iron); return { handTris: c.triangles, handMeshes: c.meshes }; },
+    dispose() { freeTree(group, kitKeep()); },
   };
 }
 
@@ -80,11 +198,13 @@ export function createHarpoonTool() {
  * in flight along its velocity, standing where it stuck, hauled home along the line over the haul's own
  * clock. `eye` is { x, y, z } of the warden's hand. Hidden while the iron is at the mark (it is in the hand).
  */
-export function createIron() {
+export function createIron({ tier = null } = {}) {
   const group = new THREE.Group();
   group.name = 'dock:iron';
   group.visible = false;
-  const iron = ironMeshes(1.9, 0.022);
+  const phone = !!(tier ? tier.name === 'phone' : tierNow().name === 'phone');
+  const iron = ironMeshes(1.9, 0.022, phone);
+  const mine = count(iron);
   group.add(iron);
   const lineGeo = new THREE.BufferGeometry();
   lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3));
@@ -134,5 +254,10 @@ export function createIron() {
     } else { group.visible = false; nums = { state: 0, x: 0, y: 0, z: 0 }; }
   }
 
-  return { group, update, setReducedFlash() { /* no light, no flash */ }, probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z }) };
+  return {
+    group, update, setReducedFlash() { /* no light, no flash */ },
+    // sea-3 R24: the world iron's and the hand iron's triangles and draws (the shipped line apart), against BAR.iron
+    probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop }),
+    dispose() { freeTree(group, kitKeep()); },
+  };
 }

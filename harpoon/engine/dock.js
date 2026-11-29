@@ -23,7 +23,7 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES } from './dockart.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES } from './dockart.js';
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding } from './engraving.js';
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
@@ -251,7 +251,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
 
   // art critique B6: the quay/pier plane above is single-sided, so its underside showed fog-grey
   // sky through the stage - an explicit underside plane closes it, and pile rows frame the view.
-  const underCeil = box(tilePlane(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ, TILE.plank), M.plank, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
+  // sea-3 W3a: the planking's underside faces away from the sky and every lamp sits below the stringers, so it read near
+  // black. Its own clone of the plank material carries a constant tar-brown wash (0.3, under the 0.34 cap; no time term).
+  const underCeilMat = M.plank.clone(); underCeilMat.emissive = new THREE.Color(0x5a4330); underCeilMat.emissiveMap = M.plank.map || null; underCeilMat.emissiveIntensity = 0.3;
+  const underCeil = box(tilePlane(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ, TILE.plank), underCeilMat, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
   underCeil.rotation.x = Math.PI / 2; // facing down
   group.add(underCeil);
   // sea-3: the piles as before (round logs), merged into the cut timber; each pile pair now carries a chamfered cap
@@ -429,9 +432,9 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // Water: sea.js is one plane (sea-2 R9) and replaces the three planes and the backdrop; it is added below, guarded.
 
   // sea-2 wave 1: the builders, each inside its own guard (a failed part is absent and warns once; the room still plays).
-  const cast = guarded('cast', () => buildCast(group));
+  const cast = guarded('cast', () => buildCast(group, { tier, mats: M, figureMat: eng.figureMaterial(), faceMat: eng.figureMaterial('face'), glossMat: eng.figureMaterial('gloss') })); // sea-3 R24: the tier it holds, and the figures' one hatched material
   const nautilus = guarded('creature', () => createNautilus(tier, group, { mats: M, light: slots[0].light }));
-  const iron = guarded('iron', () => createIron());
+  const iron = guarded('iron', () => createIron({ tier }));
   if (iron) group.add(iron.group);
 
   // art critique B8, B9: everything the harbour owns (the quay, the wharf street, the tavern, the
@@ -469,7 +472,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
     lastMs = nowMs;
-    if (sim && sim.player) { lastZone = zoneAt(sim.player.x, sim.player.z) || lastZone; lastAt.set(sim.player.x, (sim.player.y || 0) + 1.6, sim.player.z); }
+    if (sim && sim.player) { lastZone = dockZoneAt(sim.player.x, sim.player.z, sim.player.y || 0) || lastZone; lastAt.set(sim.player.x, (sim.player.y || 0) + 1.6, sim.player.z); }
     reseat(lastZone || 'quay');
     // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
     if (tavern) tavern.group.visible = lastZone === 'tavern';

@@ -1,147 +1,348 @@
-// sea-2 R8 (02-design.md, Components, UI direction "Cast"): Elijah, Ned Land, Captain Peleg and Queequeg,
-// sculpted from primitives with sculpt.js's merge and tint, a figure at most 3 draws (body, head, and the
-// hand that works with what it holds: 12 in all). Starting heights are dockart.js CAST (Ned 1.88, Queequeg
-// 1.85, Peleg 1.70 seated to 1.25, Elijah 1.68 stooped to 1.60). Silhouette carries each one at 16 m: Elijah's
-// stoop and lifted arm, Ned's shoulders against the rack, Peleg's seated bulk, Queequeg's upright line with the
-// iron standing a head above him. Face hatching (brow, nose, under-lip) is dropped beyond 8 m by swapping the
-// head to its plain twin, so it never shimmers. Dignity, no caricature (the design's rule the stills are read by).
+// sea-2 R8, rebuilt in place by sea-3 wave 2 (docs/features/sea-3-hifi-art/02-design.md, "Figures on the sculpt kit";
+// R12, R24): Elijah, Ned Land, Captain Peleg and Queequeg on the sculpt.js kit. Each is at most seven draws: one skin
+// (torso, hips and legs to the boot tops, with whatever he sits on), the kit's head (skull, jaw, features; natural
+// size, fine, no defects), one instanced limbs draw (arms, mitten hands with a thumb, boots), one cloth (the coat's
+// skirts, the one thing that sways), and one merge for what he holds. Heights are dockart.js CAST (Ned 1.88,
+// Queequeg 1.85, Peleg 1.70 seated to 1.25, Elijah 1.68 stooped to 1.60). Who each man is, from the books: Elijah in
+// a faded jacket and patched trowsers, a rag of black handkerchief at his neck, pocked, a long forefinger; Ned Land
+// over six feet, the widest shoulders in the cast, a wool jersey, sea boots, bare forearms, a short beard, a knit cap;
+// Captain Peleg brown and brawny in heavy pilot-cloth of the Quaker cut, bare-headed, on his stool by the sea chest;
+// Queequeg upright in a tall beaver hat and a seaman's jacket, his marks of rank as dark squares on brow, cheek and
+// chin (never a mask), the iron in his hand standing above his hat. Dignity, no caricature.
+// They stay engraved through engraving.js figureMaterial() (the hatch fades out by 8 m); the head keeps the kit's
+// shared materials untouched, and beyond CAST.faceHatchMaxDist (8 m) its features mesh is hidden: nothing to shimmer.
 // Placed where the logic places them (dockmap.js PLACES; Queequeg from sim.waves.mate, 3.2 m/s and 2.2 m behind,
-// both fixed by logic/mate.js: the engine only draws him there). Nobody blocks: no collider. Speeds: heads turn at
-// most CAST.headTurnMax (120 deg/s), starting within 0.15 s, only within CAST.reach (7 m); Elijah's arm lifts over
-// 0.5 s, holds while his line shows, lowers over 0.7 s; Peleg pushes the paper over 0.8 s; Ned winds up 0.4 s, throws
-// with 0.25 s of arm, and nods once over 0.5 s on his line; Queequeg turns head first, then the harpoon arm over 0.6 s.
+// both fixed by logic/mate.js: the engine only draws him there). Nobody blocks: no collider.
+// Speeds and dwell: heads turn at most CAST.headTurnMax (120 deg/s), starting within 0.15 s, only within CAST.reach
+// (7 m); Elijah's arm lifts over 0.5 s, holds while his line shows, lowers over 0.7 s; Peleg pushes the paper over
+// 0.8 s; Ned winds up 0.4 s, throws with 0.25 s of arm, and nods once over 0.5 s on his line; Queequeg turns head
+// first, then the harpoon arm over 0.6 s. New in sea-3: each breathes on a 4.0 s cycle (the kit's breathe at rate 0.25,
+// amount 0.6: a chest swell under 4 percent, out of step by seed) and blinks; the skirts sway under 2 cm at the hem.
+// Security A1 (a): dispose() frees the tree through freeTree(root, keep), the keepcast.js shape. The kit's shared
+// materials are in the keep set and are never disposed, assigned to or cloned here.
 
 import * as THREE from 'three';
-import { merge, tint } from './sculpt.js';
+import { skin, head, limbs, cloth, merge, tint, count, breathe, noise, materials } from './sculpt.js';
 import { PLACES, DECK_Y } from '../logic/dockmap.js';
-import { CAST, CAST_TIMING, elijahArmStep, newNedArm, nedArmStep, nedArmAngle } from './dockart.js';
+import { CAST, CAST_TIMING, BAR, dockTier, elijahArmStep, newNedArm, nedArmStep, nedArmAngle, headTurnStep } from './dockart.js';
+import { ironGeometry } from './harpoonview.js';
 
 const D2R = Math.PI / 180;
-const LAMP = 0x14110f; const TAR = 0x3b2a1e; const BONE = 0xe6ddc6; const PAPER = 0xd9cfb8; const SKIN = 0xb98a64; const SKIN_DARK = 0x8a5f3f;
+const LAMP = 0x14110f; const TAR = 0x3b2a1e; const BONE = 0xe6ddc6; const PAPER = 0xd9cfb8;
+const SKIN = 0xb98a64; const SKIN_DARK = 0x8a5f3f; const SKIN_WORN = 0xa67a58;
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const smooth = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3 - 2 * t); };
-const stepAngle = (a, to, max) => { let d = ((to - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; d = Math.max(-max, Math.min(max, d)); return a + d; };
+const wrap = (a) => ((a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
 
-function piece(geo, hex, [x, y, z] = [0, 0, 0], [rx, ry, rz] = [0, 0, 0], [sx, sy, sz] = [1, 1, 1], vary = 0.08) {
-  geo.scale(sx, sy, sz); geo.rotateX(rx); geo.rotateY(ry); geo.rotateZ(rz); geo.translate(x, y, z);
-  return tint(geo, hex, vary, Math.round(x * 31 + y * 17 + z * 7));
+/** Frees what the cast built for itself; the kit's shared materials are left alone (keepcast.js freeTree's shape; security A1 a). */
+function freeTree(root, keep) {
+  root.traverse((m) => {
+    if (!m.isMesh) return;
+    if (m.geometry) m.geometry.dispose();
+    if (m.isInstancedMesh) m.dispose();
+    const mat = m.material;
+    if (mat && !keep.has(mat)) mat.dispose();
+  });
+  if (root.parent) root.parent.remove(root);
 }
-const cyl = (r0, r1, h, n = 10) => new THREE.CylinderGeometry(r0, r1, h, n);
-const sph = (r) => new THREE.SphereGeometry(r, 10, 8);
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+/** A turned shape with a hand's unevenness: `pts` [radius, height] from the bottom up, tinted. */
+function turned(pts, hex, seed, seg = 12, wob = 0.04) {
+  const g = new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r), y)), seg);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) { const k = 1 + wob * noise(p.getX(i) * 11, p.getY(i) * 11, p.getZ(i) * 11, seed); p.setXYZ(i, p.getX(i) * k, p.getY(i), p.getZ(i) * k); }
+  g.computeVertexNormals();
+  return tint(g, hex, 0.12, seed);
+}
+/** A plain chamfer-free box, tinted: straps, a hasp, a sheet of paper (things that are flat in life). */
+function block(w, h, d, hex, [x, y, z], seed = 1, vary = 0.1) { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return tint(g, hex, vary, seed); }
+
+// ---- who they are ---------------------------------------------------------------------------------------------------
 
 /**
- * spec: { h (metres), coat, trousers, skin, hat: 'brim'|'cap'|'beaver'|'none', stoop (0..1), bulk (1 = lean), seated }
- * Everything is built at 1.8 m and scaled to spec.h. Faces -z. The head pivots at the neck (0, 1.55, 0); the hand/arm
- * mesh at the right shoulder (-0.26, 1.45, 0) so a swing is a rotation about x.
+ * spec: h (metres to the crown of the bare head), build (1 = lean; shoulders and trunk scale with it), stoop (0..1),
+ * seated, coat/trousers/skin/hair hex, collar hex (what shows at the neck), hat, beard, skirts { length, flare, tatter },
+ * arm { rest: [rx, ry, rz], elbow, wrist, tip } the working arm as it sits at rest, in the shoulder's own space.
  */
-function figure(spec) {
-  const s = spec.h / 1.8; const b = spec.bulk || 1;
-  const lean = spec.stoop || 0;
-  const body = [];
-  if (spec.seated) {
-    for (const p of (spec.seatProps ? spec.seatProps() : [])) body.push(p); // the stool under him and the chest at his side
-    body.push(piece(box(0.46 * b, 0.2, 0.5), spec.trousers, [0, 0.52, 0]));
-    for (const x of [-0.12, 0.12]) body.push(piece(cyl(0.1, 0.08, 0.7), spec.trousers, [x, 0.55, -0.4], [Math.PI / 2, 0, 0]));
-    for (const x of [-0.12, 0.12]) body.push(piece(cyl(0.08, 0.07, 0.5), spec.trousers, [x, 0.3, -0.72]));
-    for (const x of [-0.12, 0.12]) body.push(piece(box(0.12, 0.08, 0.26), LAMP, [x, 0.04, -0.82])); // boots
-  } else {
-    for (const x of [-0.1, 0.1]) body.push(piece(cyl(0.09, 0.07, 0.85), spec.trousers, [x, 0.43, 0]));
-    for (const x of [-0.1, 0.1]) body.push(piece(box(0.13, 0.09, 0.3), LAMP, [x, 0.045, -0.07])); // boots, toe forward
-  }
-  const ty = spec.seated ? 0.95 : 1.16;
-  body.push(piece(cyl(0.21 * b, 0.18 * b, 0.64, 12), spec.coat, [0, ty, 0], [lean * 0.4, 0, 0], [1, 1, 0.8]));
-  if (spec.longCoat) body.push(piece(cyl(0.19 * b, 0.27 * b, 0.46, 12), spec.coat, [0, ty - 0.5, lean * 0.04], [0, 0, 0], [1, 1, 0.85])); // the skirt of the coat, a flared lower edge
-  body.push(piece(box(0.56 * b, 0.09, 0.3), spec.coat, [0, ty + 0.29, -lean * 0.04])); // the yoke: square shoulders read at 16 m
-  body.push(piece(sph(0.085 * b), spec.coat, [0.27 * b, ty + 0.28, 0]));
-  body.push(piece(sph(0.085 * b), spec.coat, [-0.27 * b, ty + 0.28, 0]));
-  body.push(piece(cyl(0.055, 0.05, 0.6), spec.coat, [0.29 * b, ty - 0.03, 0 - lean * 0.05])); // the arm that hangs (the left, drawn right of the view)
-  body.push(piece(sph(0.062), spec.skin, [0.29 * b, ty - 0.36, -lean * 0.05])); // its hand
-  body.push(piece(box(0.035, 0.07, 0.05), spec.skin, [0.29 * b, ty - 0.42, -lean * 0.05 - 0.03])); // and the thumb
-  body.push(piece(cyl(0.065, 0.07, 0.12), spec.skin, [0, ty + 0.38, -lean * 0.08]));
-  body.push(piece(cyl(0.1, 0.14, 0.07, 10), PAPER, [0, ty + 0.34, -lean * 0.08 - 0.01])); // the collar: a pale ring the head sits in
-  body.push(piece(box(0.46 * b, 0.06, 0.3), LAMP, [0, ty - 0.2, 0], [0, 0, 0], [1, 1, 0.9], 0)); // belt / sash line, a cut line in the dark
-  if (spec.staff) for (const p of spec.staff(b, ty, lean)) body.push(p); // Elijah's stick, in the hand that hangs
-  const bodyGeo = merge(body);
-
-  const headY = ty + 0.5; const headZ = -lean * 0.1;
-  const mk = (hatch) => {
-    const h = [piece(sph(0.115), spec.skin, [0, 0, 0], [0, 0, 0], [0.92, 1.08, 1])];
-    h.push(piece(box(0.04, 0.07, 0.07), spec.skin, [0, -0.01, -0.125])); // the nose, proud enough to cut a profile
-    h.push(piece(box(0.17, 0.03, 0.05), SKIN_DARK, [0, 0.035, -0.095])); // the brow ridge
-    h.push(piece(box(0.1, 0.05, 0.06), spec.skin, [0, -0.085, -0.075])); // the jaw
-    for (const x of [-0.105, 0.105]) h.push(piece(sph(0.03), spec.skin, [x, -0.005, 0.01], [0, 0, 0], [0.5, 1, 0.8])); // ears
-    if (spec.beard) { h.push(piece(box(0.17, 0.13, 0.1), spec.hair || LAMP, [0, -0.12, -0.05])); h.push(piece(new THREE.ConeGeometry(0.07, 0.14, 6), spec.hair || LAMP, [0, -0.24, -0.05], [Math.PI, 0, 0])); }
-    if (spec.hat === 'brim') { h.push(piece(cyl(0.27, 0.27, 0.02), LAMP, [0, 0.085, 0], [0, 0, 0.1])); h.push(piece(cyl(0.1, 0.14, 0.14), LAMP, [0, 0.16, 0], [0, 0, 0.1])); } // a wide slouch brim, tipped
-    else if (spec.hat === 'beaver') { h.push(piece(cyl(0.18, 0.18, 0.02), TAR, [0, 0.08, 0])); h.push(piece(cyl(0.1, 0.12, 0.24), TAR, [0, 0.21, 0])); h.push(piece(cyl(0.123, 0.123, 0.03), PAPER, [0, 0.12, 0])); } // a hat band
-    else if (spec.hat === 'cap') { h.push(piece(sph(0.125), LAMP, [0, 0.05, 0.01], [0, 0, 0], [1, 0.75, 1.05])); h.push(piece(box(0.17, 0.015, 0.09), LAMP, [0, 0.065, -0.12])); } // knit cap with a peak
-    h.push(piece(sph(0.1), spec.hair || LAMP, [0, 0.0, 0.05], [0, 0, 0], [1, 1, 0.85])); // the back of the head
-    if (hatch) { // brow, nose, under-lip only: a cut line each
-      h.push(piece(box(0.16, 0.012, 0.01), LAMP, [0, 0.02, -0.12], [0, 0, 0], [1, 1, 1], 0));
-      h.push(piece(box(0.012, 0.07, 0.01), LAMP, [0.022, -0.01, -0.163], [0, 0, 0], [1, 1, 1], 0));
-      h.push(piece(box(0.07, 0.01, 0.01), LAMP, [0, -0.07, -0.128], [0, 0, 0], [1, 1, 1], 0));
-    }
-    return merge(h);
-  };
-  const headNear = mk(true); const headFar = mk(false);
-
-  // the working arm and hand (right of the figure, drawn at -x): hangs from the shoulder, pivot at its origin
-  const hand = [piece(cyl(0.055, 0.048, 0.6), spec.coat, [0, -0.3, 0]), piece(cyl(0.06, 0.06, 0.04), PAPER, [0, -0.58, 0]), piece(sph(0.065), spec.skin, [0, -0.64, 0]), piece(box(0.035, 0.07, 0.05), spec.skin, [0.03, -0.68, -0.03])];
-  if (spec.held) for (const p of spec.held()) hand.push(p);
-  const handGeo = merge(hand);
-  for (const g of [bodyGeo, headNear, headFar, handGeo]) g.scale(s, s, s);
-
-  return { bodyGeo, headNear, headFar, handGeo, s, neck: new THREE.Vector3(0, headY * s, headZ * s), shoulder: new THREE.Vector3(-0.27 * b * s, (ty + 0.3) * s, 0), seatedLift: 0 };
-}
-
 const SPECS = {
-  elijah: { h: CAST.elijah.stoopH, coat: 0x2a211a, trousers: 0x1a1512, skin: SKIN_DARK, hat: 'brim', stoop: 0.8, bulk: 0.9, hair: 0x8a8070, beard: true, longCoat: true,
-    staff: (b, ty, lean) => [piece(cyl(0.022, 0.026, 1.35), TAR, [0.31 * b, 0.68, -lean * 0.05 - 0.04]), piece(sph(0.045), TAR, [0.31 * b, 1.36, -lean * 0.05 - 0.04])],
-    held: () => [piece(cyl(0.012, 0.012, 0.16), SKIN_DARK, [0, -0.74, -0.06], [Math.PI / 2, 0, 0])] }, // the pointing finger
-  ned: { h: CAST.ned.h, coat: 0x3b2a1e, trousers: 0x2a2018, skin: SKIN, hat: 'cap', stoop: 0, bulk: 1.28, hair: 0x14110f,
-    held: () => [piece(cyl(0.016, 0.016, 1.5), TAR, [0, -0.64, -0.5], [Math.PI / 2, 0, 0]), piece(new THREE.ConeGeometry(0.05, 0.2, 4), LAMP, [0, -0.64, -1.35], [-Math.PI / 2, 0, 0]), piece(box(0.16, 0.02, 0.04), LAMP, [0, -0.64, -1.2])] }, // the iron: shaft, barbed head
-  peleg: { h: 1.7, coat: 0x2f2a24, trousers: 0x1a1512, skin: SKIN, hat: 'beaver', stoop: 0.15, bulk: 1.3, seated: true, hair: 0xcfc8b8, beard: true,
-    seatProps: () => [
-      piece(cyl(0.26, 0.3, 0.42, 10), TAR, [0, 0.21, 0.02]), // the stool: a short cask he sits on
-      piece(box(0.65, 0.5, 0.7), TAR, [-0.55, 0.25, -0.2]), // the sea chest at his working side, 0.62 m to the lid
-      piece(box(0.68, 0.12, 0.73), TAR, [-0.55, 0.56, -0.2]),
-      piece(box(0.05, 0.52, 0.74), LAMP, [-0.4, 0.28, -0.2], [0, 0, 0], [1, 1, 1], 0), piece(box(0.05, 0.52, 0.74), LAMP, [-0.7, 0.28, -0.2], [0, 0, 0], [1, 1, 1], 0), // iron straps
-      piece(box(0.08, 0.1, 0.03), PAPER, [-0.55, 0.52, -0.57]), // the hasp
-    ],
-    held: () => [piece(box(0.22, 0.01, 0.3), PAPER, [0, -0.7, -0.12], [-0.4, 0, 0], [1, 1, 1], 0)] }, // the paper, flat on the lid
-  queequeg: { h: CAST.queequeg.h, coat: 0x2a2f33, trousers: 0x3b2a1e, skin: SKIN_DARK, hat: 'beaver', stoop: 0, bulk: 1.05, hair: 0x14110f,
-    held: () => [piece(cyl(0.016, 0.016, 2.2), TAR, [0, 0.4, -0.04], [0, 0, 0]), piece(new THREE.ConeGeometry(0.05, 0.24, 4), LAMP, [0, 1.62, -0.04]), piece(box(0.16, 0.02, 0.03), LAMP, [0, 1.5, -0.04])] }, // the iron stands a head above him
+  elijah: {
+    seed: 11, h: CAST.elijah.stoopH, build: 0.92, stoop: 0.85, coat: 0x4a3c30, coat2: 0x2a211a, trousers: 0x2a2018, patch: 0x5a4a3a, skin: SKIN_WORN, hair: 0x8a8070, collar: LAMP,
+    hat: 'slouch', beard: 'ragged', pocked: true, skirts: { length: 0.5, flare: 0.5, tatter: 0.7 }, finger: true,
+    face: { skull: { tall: 1.14, cheek: 0.03, socket: 0.075, temple: 0.06, chin: 0.05 }, brow: { tilt: 0.12 } },
+    arm: { rest: [0, 0, 0.05], elbow: [0, -0.27, 0.01], wrist: [0, -0.52, -0.03], tip: [0, -0.61, -0.05] },
+  },
+  ned: {
+    seed: 23, h: CAST.ned.h, build: 1.3, stoop: 0, coat: 0x3b2a1e, coat2: 0x2e2118, trousers: 0x2a2018, skin: SKIN, hair: LAMP, collar: 0x3b2a1e,
+    hat: 'knit', beard: 'short', bareForearms: true, seaBoots: true, skirts: { length: 0.16, flare: 0.08, tatter: 0 },
+    face: { skull: { wide: 1.0, chin: 0.08, cheek: 0.06 } },
+    arm: { rest: [-0.2, 0, 0], elbow: [0, -0.31, 0.02], wrist: [0, -0.56, -0.08], tip: [0, -0.64, -0.12] },
+  },
+  peleg: {
+    seed: 37, h: CAST.peleg.h, seatedH: CAST.peleg.seatedH, build: 1.3, stoop: 0.2, seated: true, coat: 0x1e1c1b, coat2: 0x14110f, trousers: 0x1a1512, skin: 0xa8734c, hair: 0xcfc8b8, collar: PAPER,
+    hat: 'none', beard: 'chin', wrinkles: true, skirts: { length: 0.36, flare: 0.3, tatter: 0 },
+    face: { skull: { wide: 1.0, cheek: 0.07, chin: 0.07 } },
+    arm: { rest: [0.4, 0, 0], elbow: [-0.05, -0.22, -0.12], wrist: [-0.2, -0.235, -0.3], tip: [-0.22, -0.24, -0.39] },
+  },
+  queequeg: {
+    seed: 53, h: CAST.queequeg.h, build: 1.08, stoop: 0, coat: 0x2a2f33, coat2: 0x1f2326, trousers: 0x3b2a1e, skin: SKIN_DARK, hair: LAMP, collar: 0x1f2326,
+    hat: 'beaver', beard: 'none', marks: true, skirts: { length: 0.3, flare: 0.22, tatter: 0 },
+    face: { skull: { wide: 0.98, cheek: 0.08, chin: 0.06, brow: 0.045 }, eyes: { open: 0.55 } },
+    arm: { rest: [0, 0, 0.02], elbow: [-0.03, -0.28, 0.0], wrist: [0.0, -0.4, -0.2], tip: [0.01, -0.39, -0.29] },
+  },
 };
 
-export function buildCast(parent) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+/** Queequeg's iron: 2.45 m from butt to point (the design's 2.2 m, tuned 11 percent so the head clears his hat by 4 px at 16 m on a 320 px screen). */
+const QUEEQUEG_IRON_L = 2.45 / 1.14;
+const NED_IRON_L = 1.5;
+
+/** What sits on the skull, in the head group's space (origin at the neck; the head's middle is `c` up, its radius `R`). */
+function headgear(spec, c, R, phone) {
+  const out = []; const seg = phone ? 9 : 14;
+  const up = (g, dy = 0, tiltZ = 0, tiltX = 0) => { if (tiltZ) g.rotateZ(tiltZ); if (tiltX) g.rotateX(tiltX); g.translate(0, c + dy, 0); return g; };
+  if (spec.hat === 'slouch') { // a battered wide brim, tipped, the crown crushed
+    out.push(up(turned([[R * 0.2, R * 1.75], [R * 0.82, R * 1.72], [R * 0.98, R * 1.3], [R * 1.06, R * 0.82], [R * 1.5, R * 0.74], [R * 2.3, R * 0.6], [R * 2.34, R * 0.57], [R * 1.4, R * 0.69], [R * 1.02, R * 0.72]], 0x1c1815, spec.seed, seg, 0.09), -R * 0.06, 0.11, -0.06));
+  } else if (spec.hat === 'beaver') { // a tall beaver: the crown flares a little to its top, a narrow curled brim, a band
+    out.push(up(turned([[R * 0.3, R * 2.42], [R * 1.12, R * 2.4], [R * 1.14, R * 2.3], [R * 1.02, R * 1.5], [R * 1.05, R * 0.86], [R * 1.5, R * 0.8], [R * 1.62, R * 0.9], [R * 1.66, R * 0.86], [R * 1.5, R * 0.74], [R * 1.02, R * 0.76]], 0x2a2018, spec.seed, seg, 0.03), -R * 0.08));
+    out.push(up(turned([[R * 1.07, R * 0.88], [R * 1.08, R * 1.1], [R * 1.05, R * 1.12]], 0x0f0d0c, spec.seed + 1, seg, 0), -R * 0.08));
+  } else if (spec.hat === 'knit') { // a knit cap pulled down, a rolled band
+    out.push(up(turned([[R * 0.12, R * 1.24], [R * 0.6, R * 1.16], [R * 0.95, R * 0.86], [R * 1.07, R * 0.42], [R * 1.1, R * 0.2], [R * 1.13, R * 0.06], [R * 1.04, R * 0.02]], 0x1c1815, spec.seed, seg, 0.05), 0, 0, -0.1));
+  }
+  const jawY = c - R * 0.72;
+  const tuft = (rx, ry, rz, x, y, z, hex, seed) => { const g = new THREE.SphereGeometry(1, phone ? 6 : 9, phone ? 5 : 7); g.scale(rx, ry, rz); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 1 + 0.16 * noise(p.getX(i) * 40, p.getY(i) * 40, p.getZ(i) * 40, seed); p.setXYZ(i, p.getX(i) * k, p.getY(i) * k, p.getZ(i) * k); } g.computeVertexNormals(); g.translate(x, y, z); return tint(g, hex, 0.25, seed); };
+  if (spec.beard === 'ragged') { // long, grey, uneven
+    out.push(tuft(R * 0.62, R * 0.6, R * 0.42, 0, jawY - R * 0.18, -R * 0.52, spec.hair, 3));
+    out.push(tuft(R * 0.4, R * 0.62, R * 0.3, R * 0.06, jawY - R * 0.72, -R * 0.5, spec.hair, 4));
+    for (const s of [-1, 1]) out.push(tuft(R * 0.26, R * 0.5, R * 0.34, s * R * 0.72, jawY + R * 0.34, -R * 0.3, spec.hair, 5 + s));
+  } else if (spec.beard === 'short') { // a short dark beard close to the jaw
+    out.push(tuft(R * 0.66, R * 0.36, R * 0.44, 0, jawY - R * 0.02, -R * 0.5, spec.hair, 6));
+    for (const s of [-1, 1]) out.push(tuft(R * 0.22, R * 0.46, R * 0.36, s * R * 0.74, jawY + R * 0.34, -R * 0.3, spec.hair, 7 + s));
+  } else if (spec.beard === 'chin') { // the Quaker's beard: under the jaw from ear to ear, the lip and chin clean
+    out.push(tuft(R * 0.7, R * 0.3, R * 0.46, 0, jawY - R * 0.2, -R * 0.36, spec.hair, 9));
+    for (const s of [-1, 1]) out.push(tuft(R * 0.2, R * 0.52, R * 0.34, s * R * 0.8, jawY + R * 0.36, -R * 0.2, spec.hair, 10 + s));
+  }
+  return out;
+}
+
+/** Paints what the kit's face plan has no word for onto the skull's own vertex colours (this figure's geometry, never a material). */
+function markSkull(geo, spec, c, R) {
+  if (!spec.marks && !spec.pocked && !spec.wrinkles) return;
+  const p = geo.attributes.position; const col = geo.attributes.color;
+  const ink = new THREE.Color(0x15161c); const t = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) / R; const y = (p.getY(i) - c) / R; const z = p.getZ(i) / R;
+    if (z > -0.3 || Math.hypot(x, y, z) > 1.12) continue; // the face only: never the hat, the hair or the back of the head
+    let k = 0;
+    if (spec.marks) { // marks of rank: a band on the brow, a block on each cheek, one on the chin; eyes, nose and mouth left clear
+      const sq = (u, v) => ((Math.floor(u * 3.4 + 20) + Math.floor(v * 3.4 + 20)) % 2 === 0 ? 1 : 0);
+      const ax = Math.abs(x);
+      if (y > 0.36 && y < 0.62 && ax < 0.62) k = sq(x, y);
+      else if (ax > 0.4 && ax < 0.86 && y > -0.42 && y < -0.04) k = sq(x, y);
+      else if (ax < 0.24 && y < -0.66 && y > -0.95) k = sq(x + 0.15, y);
+      k *= 0.72;
+    } else if (spec.pocked) { k = noise(x * 13, y * 13, z * 13, 5) > 0.22 && y < 0.3 ? 0.3 : 0; ink.set(0x4a3020); }
+    else if (spec.wrinkles) { const ax = Math.abs(x); k = ax > 0.3 && ax < 0.8 && y > -0.05 && y < 0.3 ? 0.22 * (0.5 + 0.5 * Math.sin((y + ax * 0.6) * 46)) : 0; ink.set(0x4a2c1a); }
+    if (k > 0) { t.setRGB(col.getX(i), col.getY(i), col.getZ(i)).lerp(ink, k); col.setXYZ(i, t.r, t.g, t.b); }
+  }
+  col.needsUpdate = true;
+}
+
+/**
+ * One figure, in its own space: feet on y 0, facing -z. Returns { root, inner, torso, hd, headPivot, arms, coat, prop,
+ * armPivot, armPts, hangPts, eyeY }. `mat` is the figures' one shared material; `phone` picks the tier's budgets.
+ */
+function figure(name, spec, mat, phone, faceMat, glossMat) {
+  const s = spec.h / 1.8; const b = spec.build;
+  const R = 0.12 * Math.min(1.04, Math.max(0.96, s)); // the head's radius: natural, 0.115 to 0.125 m
+  const tall = (spec.face.skull && spec.face.skull.tall) || 1.1;
+  const top = spec.seated ? spec.seatedH : spec.h;
+  const joint = top - R * (0.8 * tall + tall); // the neck joint: the kit's head sits 0.8 tall above it, and is one tall high above that
+  const hipY = spec.seated ? 0.5 : 0.5 * spec.h;
+  const sh = joint - 0.08 * s;
+  const lean = spec.stoop;
+  const zAt = (y) => -0.2 * lean * Math.pow(Math.max(0, (y - hipY) / (joint - hipY)), 1.5);
+  const span = sh - hipY;
+
+  // draw 1: torso, hips and legs to the boot tops, one geometry
+  const tb = phone ? 300 : 820; const lb = phone ? 120 : 400;
+  const torso = skin([
+    { at: [0, hipY - 0.07, zAt(hipY)], r: [0.165 * b, 0.125 * b], color: spec.coat2 },
+    { at: [0, hipY + 0.03, zAt(hipY)], r: [0.172 * b, 0.132 * b], color: spec.coat },
+    { at: [0, hipY + span * 0.3, zAt(hipY + span * 0.3)], r: [0.158 * b, 0.124 * b] },
+    { at: [0, hipY + span * 0.62, zAt(hipY + span * 0.62)], r: [0.196 * b, 0.14 * b] },
+    { at: [0, sh - 0.04, zAt(sh)], r: [0.222 * b, 0.122 * b], color: spec.coat },
+    { at: [0, sh + 0.02, zAt(sh)], r: [0.105 * b, 0.092 * b], color: spec.coat },
+    { at: [0, joint - 0.03, zAt(joint)], r: [0.07, 0.07], color: spec.collar },
+    { at: [0, joint - 0.012, zAt(joint)], r: [0.062, 0.064], color: spec.collar },
+    { at: [0, joint + 0.03, zAt(joint)], r: [0.054, 0.058], color: spec.skin },
+  ], { sides: phone ? 9 : 14, detail: phone ? 1 : 3, budget: tb, seed: spec.seed, noise: 0.045, color: spec.coat, color2: spec.coat2, mottle: 0.14, shade: 0.34 });
+  const parts = [torso];
+  const hx = 0.092 * b;
+  const legCol = (u, a, colr) => { if (spec.patch && noise(u * 7, a * 1.3, 0.5, spec.seed) > 0.26) colr.set(spec.patch); };
+  for (const sx of [-1, 1]) {
+    const boot = spec.seaBoots ? LAMP : spec.trousers;
+    const rings = spec.seated ? [
+      { at: [sx * hx, hipY + 0.02, 0.04], r: [0.095 * b, 0.1 * b], color: spec.trousers }, { at: [sx * hx * 1.15, hipY + 0.03, -0.2], r: 0.085 * b },
+      { at: [sx * hx * 1.3, hipY + 0.01, -0.42], r: 0.07 * b }, { at: [sx * hx * 1.3, 0.3, -0.5], r: 0.058 * b }, { at: [sx * hx * 1.3, 0.09, -0.5], r: 0.046 },
+    ] : [
+      { at: [sx * hx, hipY + 0.03, zAt(hipY)], r: [0.092 * b, 0.1 * b], color: spec.trousers }, { at: [sx * hx * 1.04, hipY * 0.56, -0.012], r: 0.066 * b, color: spec.trousers },
+      { at: [sx * hx * 1.04, hipY * 0.5, -0.012], r: (spec.seaBoots ? 0.07 : 0.062) * b, color: boot }, { at: [sx * hx * 1.04, hipY * 0.3, 0.008], r: (spec.seaBoots ? 0.066 : 0.058) * b }, { at: [sx * hx * 1.04, 0.09, 0], r: spec.seaBoots ? 0.056 : 0.045 },
+    ];
+    parts.push(skin(rings, { sides: phone ? 6 : 10, detail: phone ? 1 : 3, budget: lb, seed: spec.seed + 2 + sx, noise: 0.04, color: spec.trousers, mottle: 0.14, shade: 0.3, colorAt: spec.patch ? legCol : null }));
+  }
+  if (spec.seated) { // seatProps: the stool under him and the sea chest at his working side (0.62 m to the lid, strapped with iron)
+    parts.push(turned([[0.0, 0], [0.27, 0], [0.3, 0.2], [0.27, 0.42], [0.0, 0.42]], TAR, 4, phone ? 8 : 12, 0.02).translate(0, 0, 0.02)); // the stool: a short cask he sits on
+    parts.push(block(0.65, 0.5, 0.7, TAR, [-0.55, 0.25, -0.2], 5), block(0.68, 0.12, 0.73, 0x33241a, [-0.55, 0.56, -0.2], 6)); // the sea chest and its lid
+    for (const x of [-0.4, -0.7]) parts.push(block(0.05, 0.63, 0.74, LAMP, [x, 0.315, -0.2], 7, 0));
+    parts.push(block(0.08, 0.1, 0.03, PAPER, [-0.55, 0.52, -0.57], 8));
+  }
+  const torsoMesh = new THREE.Mesh(merge(parts), mat);
+
+  // draws 2 to 4: the kit's head, natural size, fine, no defects; hat, hair and beard merged into its skull
+  const c = 0.8 * tall * R;
+  const skinC = new THREE.Color(spec.skin);
+  const hd = head({
+    size: R, seed: spec.seed, fine: true, budget: phone ? 700 : 2400, cast: false, defects: [],
+    face: {
+      skin: spec.skin, eye: 0x2e2218, hair: spec.hair,
+      skull: { wide: 0.94, tall, deep: 1.0, taper: 0.36, cheek: 0.05, brow: 0.05, chin: 0.06, noise: 0.022, muzzle: 0.03, socket: 0.055, temple: 0.035, ...(spec.face.skull || {}) },
+      eyes: { r: 0.105, lat: 0.1, lon: 0.36, open: 0.5, iris: 0.62, pupil: 0.3, ...(spec.face.eyes || {}) },
+      brow: { color: spec.hair === LAMP ? 0x1a1512 : spec.hair, thick: 0.036, tilt: 0, ...(spec.face.brow || {}) },
+      nose: { kind: 'long', lat: -0.1, size: 0.13, length: 0.36 },
+      mouth: { lat: -0.5, width: 0.3, smile: 0.02, lip: skinC.clone().multiplyScalar(0.62).getHex(), rest: 0 },
+      cheek: { rosy: 0 }, ears: { kind: 'round', size: 0.75 }, blink: { period: 4.4 },
+    },
+    extras: headgear(spec, c, R, phone),
+  });
+  markSkull(hd.skull.geometry, spec, c, R);
+  // The head's meshes are this figure's own: they are handed the cast's face and eye materials (set on the mesh; the
+  // kit's shared materials are not touched, cloned or disposed). Without them the head keeps the kit's.
+  if (faceMat) { hd.skull.material = faceMat; if (hd.jaw) hd.jaw.traverse((m) => { if (m.isMesh) m.material = faceMat; }); }
+  if (glossMat) hd.features.material = glossMat;
+  const headPivot = new THREE.Group(); headPivot.position.set(0, joint, zAt(joint)); headPivot.add(hd.group);
+
+  // draw 5: arms, mitten hands with a thumb, boots (and Elijah's long forefinger), one instanced draw
+  const arms = limbs(11, { seed: spec.seed, sides: phone ? 5 : 9, noise: 0.05, material: mat, cast: false, taper: 0.74 });
+  const shX = 0.2 * b + 0.022;
+  const hang = V(shX, sh - 0.055, zAt(sh)); const work = V(-shX, sh - 0.055, zAt(sh));
+  const sleeve = spec.coat; const fore = spec.bareForearms ? spec.skin : spec.coat;
+  const hangPts = [hang, hang.clone().add(V(0.025, -0.29 * s, 0.012)), hang.clone().add(V(0.03, -0.55 * s, -0.03)), hang.clone().add(V(0.03, -0.64 * s, -0.045))];
+  if (spec.seated) { hangPts[1].set(shX + 0.03, sh - 0.27, -0.06); hangPts[2].set(shX - 0.02, hipY + 0.1, -0.27); hangPts[3].set(shX - 0.04, hipY + 0.1, -0.36); } // the left hand rests on his knee
+  const rA = 0.062 * Math.sqrt(b); const rF = 0.05 * Math.sqrt(b);
+  arms.place(0, hangPts[0], hangPts[1], rA); arms.tone(0, sleeve);
+  arms.place(1, hangPts[1], hangPts[2], rF); arms.tone(1, fore);
+  arms.place(2, hangPts[2], hangPts[3], 0.043); arms.tone(2, spec.skin);
+  arms.place(3, hangPts[2].clone().add(V(-0.02, -0.02, -0.025)), hangPts[2].clone().add(V(-0.03, -0.065, -0.05)), 0.017); arms.tone(3, spec.skin);
+  for (const [i, sx] of [[8, 1], [9, -1]]) {
+    const fx = sx * hx * (spec.seated ? 1.3 : 1.04); const fz = spec.seated ? -0.5 : 0;
+    arms.place(i, V(fx, 0.055, fz + 0.06), V(fx, 0.04, fz - 0.2), spec.seaBoots ? 0.066 : 0.058); arms.tone(i, LAMP);
+  }
+  for (const i of [4, 5, 6, 7]) arms.tone(i, i === 4 ? sleeve : i === 5 ? fore : spec.skin);
+  if (!spec.finger) arms.hide(10); else arms.tone(10, spec.skin);
+  // the working arm (drawn at -x): its points are kept in the shoulder's unrotated space and posed each frame
+  const armPivot = new THREE.Group(); armPivot.position.copy(work); armPivot.rotation.set(spec.arm.rest[0], spec.arm.rest[1], spec.arm.rest[2]);
+  const inv = new THREE.Quaternion().setFromEuler(armPivot.rotation).invert();
+  const local = (p) => V(p[0], p[1] * s, p[2]).applyQuaternion(inv);
+  const armPts = { elbow: local(spec.arm.elbow), wrist: local(spec.arm.wrist), tip: local(spec.arm.tip) };
+  const thumb = V().subVectors(armPts.tip, armPts.wrist).multiplyScalar(0.55).add(armPts.wrist).add(V(0.035, 0.0, -0.02).applyQuaternion(inv));
+  armPts.thumb = thumb;
+  armPts.finger = V().subVectors(armPts.tip, armPts.wrist).normalize().multiplyScalar(0.105).add(armPts.tip);
+
+  // draw 6: the coat's skirts, the one thing that sways
+  const sk = spec.skirts;
+  const coat = cloth({
+    width: 0.9 * b, length: sk.length, curve: 5.5, radius: 0.158 * b, flare: sk.flare, cols: phone ? 10 : 16, rows: phone ? 4 : 8, budget: phone ? 80 : 256,
+    color: spec.coat, trim: spec.coat2, trimWidth: 0.1, folds: 5, foldDepth: 0.014, tatter: sk.tatter, dirt: 0.25, stiff: spec.seated ? 0.6 : 0.35, seed: spec.seed, material: mat, cast: false,
+  });
+  coat.mesh.position.set(0, hipY + 0.05, zAt(hipY)); coat.mesh.rotation.y = Math.PI; coat.mesh.scale.set(1, 1, 0.78); // open at the front, as a coat hangs
+
+  // draw 7: what he holds, authored where the working hand rests and carried by the arm's pivot (Elijah's stick stands in the other hand)
+  const held = []; let propParent = armPivot;
+  if (name === 'elijah') { // his stick, in the hand that hangs: it does not move
+    propParent = null;
+    held.push(skin([{ at: [hangPts[3].x + 0.01, 0, hangPts[3].z - 0.04], r: 0.013, color: TAR }, { at: [hangPts[3].x + 0.01, 0.6, hangPts[3].z - 0.035], r: 0.016 }, { at: [hangPts[3].x + 0.005, hangPts[2].y + 0.12, hangPts[3].z - 0.03], r: 0.019 }, { at: [hangPts[3].x - 0.02, hangPts[2].y + 0.2, hangPts[3].z - 0.06], r: 0.026 }],
+      { sides: phone ? 5 : 7, detail: phone ? 1 : 3, budget: phone ? 60 : 200, seed: 9, noise: 0.12, color: TAR, mottle: 0.2 }));
+  } else if (name === 'ned' || name === 'queequeg') {
+    const L = name === 'ned' ? NED_IRON_L : QUEEQUEG_IRON_L;
+    const iron = ironGeometry(L, name === 'ned' ? 0.017 : 0.02, phone);
+    const g = merge([iron.pole, iron.steel]); iron.pole.dispose(); iron.steel.dispose();
+    const grip = V(...spec.arm.tip); grip.y *= s;
+    if (name === 'ned') { // carried level at the hip, the point forward
+      g.translate(0, 0, -0.27);
+      g.translate(grip.x + 0.005, grip.y - 0.012, grip.z + 0.03);
+    } else { // stood on its butt beside him: the head stands above his hat against the fog
+      g.rotateX(Math.PI / 2); // the point (-z) to +y
+      const butt = -0.9 * L; // the butt's height in the iron's own frame, after the turn
+      g.translate(grip.x - 0.012, -work.y - butt, grip.z - 0.005);
+    }
+    g.applyQuaternion(inv);
+    held.push(g);
+  } else if (name === 'peleg') { // the paper, flat on the lid under his hand
+    const g = block(0.22, 0.008, 0.3, PAPER, [spec.arm.tip[0] - 0.01, spec.arm.tip[1] * s - 0.04, spec.arm.tip[2] + 0.02], 3, 0.05);
+    g.applyQuaternion(inv);
+    held.push(g);
+  }
+  const prop = held.length ? new THREE.Mesh(merge(held), mat) : null;
+
+  const root = new THREE.Group(); root.name = `cast:${name}`;
+  const inner = new THREE.Group(); root.add(inner);
+  inner.add(torsoMesh, headPivot, arms.mesh, coat.mesh, armPivot);
+  if (prop) { (propParent || inner).add(prop); }
+  // Culled like any other mesh (sea-2's figures were always drawn): each part gets a sphere that holds it through its
+  // breath, sway and arm swing, so a figure behind the eye, or outside a closed room, costs nothing.
+  const reachR = Math.max(top, spec.h) * 0.75 + 0.9;
+  const ball = () => new THREE.Sphere(V(0, top * 0.5, 0), reachR);
+  for (const m of [torsoMesh, coat.mesh, hd.skull, hd.jaw, hd.features]) if (m) { m.castShadow = false; m.frustumCulled = true; m.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), reachR + top); }
+  arms.mesh.castShadow = false; arms.mesh.frustumCulled = true; arms.mesh.boundingSphere = ball();
+  if (prop) { prop.castShadow = false; prop.frustumCulled = true; prop.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), 3.2); }
+  return { root, inner, torsoMesh, hd, headPivot, arms, coat, prop, armPivot, armPts, work, eyeY: joint + c, R, rA, rF };
+}
+
+const _q = new THREE.Quaternion(); const _a = V(); const _b = V(); const _c = V(); const _d = V(); const _e = V();
+/** Lays the working arm's four segments (and Elijah's forefinger) where the pivot's rotation puts them. */
+function poseArm(F) {
+  const f = F.f; _q.setFromEuler(f.armPivot.rotation);
+  const at = (p, out) => out.copy(p).applyQuaternion(_q).add(f.work);
+  at(f.armPts.elbow, _a); at(f.armPts.wrist, _b); at(f.armPts.tip, _c);
+  f.arms.place(4, f.work, _a, f.rA); f.arms.place(5, _a, _b, f.rF); f.arms.place(6, _b, _c, 0.043);
+  f.arms.place(7, _d.copy(_b).lerp(_c, 0.2), at(f.armPts.thumb, _e), 0.017);
+  if (F.spec.finger) f.arms.place(10, _c, at(f.armPts.finger, _e), 0.013);
+  f.arms.commit();
+}
+
+/**
+ * Builds the four under `parent`. The optional second argument is { tier, mats, figureMat }: dock.js hands in the tier
+ * it holds and engraving.js's figureMaterial(); without them the figures take the desktop tier and a plain
+ * vertex-colour material of their own. Returns { update, probe, setReducedFlash, group, dispose }.
+ */
+export function buildCast(parent, { tier = null, figureMat = null, faceMat = null, glossMat = null } = {}) {
+  const T = tier || dockTier({ override: 'desktop' });
+  const phone = T.name === 'phone';
+  const ownMat = figureMat ? null : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0, side: THREE.DoubleSide });
+  const mat = figureMat || ownMat;
+  // security A1 (a): everything the kit shares, and the engraving's figure material (engraving.js disposes its own), is kept
+  const keep = new Set(Object.values(materials())); for (const m of [figureMat, faceMat, glossMat]) if (m) keep.add(m);
   const figs = {};
   const place = {
     elijah: { x: PLACES.gangwayFoot.x, z: PLACES.gangwayFoot.z, y: 0, yaw: Math.PI },
     ned: { x: PLACES.contestMark.x + 1.4, z: PLACES.contestMark.z, y: 0, yaw: Math.PI - 0.35 }, // faces the warden, angled toward the mark
-    peleg: { x: PLACES.pelegSeat.x, z: PLACES.pelegSeat.z, y: DECK_Y, yaw: Math.PI }, // sea-2 wave 3: one metre in from the logic's mark, on the deck proper, not on the ramp's east wall (x 6 to 6.4)
+    peleg: { x: PLACES.pelegSeat.x, z: PLACES.pelegSeat.z, y: DECK_Y, yaw: Math.PI }, // sea-2 wave 3: one metre in from the logic's mark, on the deck proper
     queequeg: { x: PLACES.queequegWait.x, z: PLACES.queequegWait.z, y: 0, yaw: Math.PI },
   };
+  let warned = false;
   for (const name of Object.keys(SPECS)) {
     const spec = SPECS[name];
-    const f = figure(spec);
-    const root = new THREE.Group(); root.name = `cast:${name}`;
-    const body = new THREE.Mesh(f.bodyGeo, mat);
-    const headPivot = new THREE.Group(); headPivot.position.copy(f.neck);
-    const head = new THREE.Mesh(f.headNear, mat);
-    headPivot.add(head);
-    const armPivot = new THREE.Group(); armPivot.position.copy(f.shoulder);
-    const arm = new THREE.Mesh(f.handGeo, mat);
-    armPivot.add(arm);
-    root.add(body, headPivot, armPivot);
-    for (const m of [body, head, arm]) { m.castShadow = false; m.frustumCulled = false; }
+    let f = null;
+    // a figure whose sculpt build throws is absent (never the sea-2 primitive: two looks in one room is worse than an absence)
+    try { f = figure(name, spec, mat, phone, faceMat, glossMat); } catch (err) { if (!warned) { warned = true; console.warn(`the dock's ${name} is not drawn:`, err && err.message); } continue; }
     const p = place[name];
-    root.position.set(p.x, p.y, p.z); root.rotation.y = p.yaw;
-    parent.add(root);
-    figs[name] = { root, headPivot, armPivot, head, f, headYaw: 0, attend: 0, armK: 0, arm: newNedArm(), nodT: -1, pushT: -1, hits: 0, round: -1, yaw: p.yaw, seat: p, dist: 99, headDeg: 0 };
+    f.root.position.set(p.x, p.y, p.z); f.root.rotation.y = p.yaw;
+    parent.add(f.root);
+    const rig = spec.seated ? { head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 } : { root: f.inner, chest: f.torsoMesh, head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 };
+    figs[name] = { name, spec, f, rig, root: f.root, headPivot: f.headPivot, armPivot: f.armPivot, headYaw: 0, attend: 0, armK: 0, arm: newNedArm(), nodT: -1, pushT: -1, hits: 0, round: -1, yaw: p.yaw, seat: p, dist: 99, headDeg: 0, n: count(f.root) };
+    poseArm(figs[name]);
   }
   const reach = CAST.reach;
-  const clock = { t: 0, lastMate: null };
-  const rate = CAST.headTurnMax * D2R;
+  const clock = { t: 0 };
 
   function update(sim, dt) {
     dt = Math.max(0, Math.min(0.1, dt || 0));
@@ -154,7 +355,7 @@ export function buildCast(parent) {
         const dx = w.mate.x - F.root.position.x; const dz = w.mate.z - F.root.position.z;
         const moving = Math.hypot(dx, dz) > 0.003;
         F.root.position.x = w.mate.x; F.root.position.z = w.mate.z;
-        if (moving) F.yaw = stepAngle(F.yaw, Math.atan2(-dx, -dz), 6 * dt); // the body turns to the way he walks
+        if (moving) F.yaw += Math.max(-6 * dt, Math.min(6 * dt, wrap(Math.atan2(-dx, -dz) - F.yaw))); // the body turns to the way he walks
         F.root.position.y = moving ? 0.015 * Math.abs(Math.sin(clock.t * 9)) : 0;
         F.moving = moving;
       }
@@ -166,27 +367,24 @@ export function buildCast(parent) {
       F.attend = wants ? Math.min(0.3, F.attend + dt) : 0;
       let target = 0;
       if (wants && F.attend >= 0.15) {
-        const bearing = Math.atan2(-dx, -dz) - F.yaw; // forward is -z at yaw 0
-        target = Math.max(-75 * D2R, Math.min(75 * D2R, ((bearing + Math.PI * 3) % (Math.PI * 2)) - Math.PI));
+        target = Math.max(-75 * D2R, Math.min(75 * D2R, wrap(Math.atan2(-dx, -dz) - F.yaw))); // forward is -z at yaw 0
       } else if (name === 'queequeg' && w.mate && w.mate.lookAt && !F.moving) {
-        const bearing = Math.atan2(-(w.mate.lookAt.x - F.root.position.x), -(w.mate.lookAt.z - F.root.position.z)) - F.yaw;
-        target = Math.max(-75 * D2R, Math.min(75 * D2R, ((bearing + Math.PI * 3) % (Math.PI * 2)) - Math.PI));
+        target = Math.max(-75 * D2R, Math.min(75 * D2R, wrap(Math.atan2(-(w.mate.lookAt.x - F.root.position.x), -(w.mate.lookAt.z - F.root.position.z)) - F.yaw)));
       }
-      F.headYaw = stepAngle(F.headYaw, target, rate * dt);
+      F.headYaw = headTurnStep(F.headYaw, target, dt, CAST.headTurnMax);
       F.headPivot.rotation.y = F.headYaw;
       F.headDeg = F.headYaw / D2R;
-      F.head.geometry = F.dist > CAST.faceHatchMaxDist ? F.f.headFar : F.f.headNear;
+      F.f.hd.features.visible = F.dist <= CAST.faceHatchMaxDist; // beyond 8 m the face is form and colour alone
       // arms
       const speaking = line && line.who === name;
       if (name === 'elijah') {
         F.armK = elijahArmStep(F.armK, speaking, dt); // up over 0.5 s, holds, down over 0.7 s
         F.armPivot.rotation.set(smooth(F.armK) * 1.45, 0.25 * smooth(F.armK), 0.05); // positive swings the hand forward: he points at the warden
-        F.root.rotation.x = 0;
       } else if (name === 'peleg') {
         if (speaking && line.key === 'peleg3' && F.pushT < 0) F.pushT = 0;
         const REST = 0.4; // the hand rests on the chest lid
         if (F.pushT >= 0) { F.pushT += dt; const k = F.pushT / CAST_TIMING.pelegPushS; F.armPivot.rotation.x = REST + Math.sin(Math.min(1, k) * Math.PI) * 0.9; if (F.pushT > 1.6) F.pushT = -1; } else F.armPivot.rotation.x = REST;
-        if (!speaking && F.pushT < 0 && F.dist < reach) F.headPivot.rotation.x = -0.18; else F.headPivot.rotation.x = 0; // looks up as the warden comes within reach
+        F.headPivot.rotation.x = !speaking && F.pushT < 0 && F.dist < reach ? -0.18 : 0; // looks up as the warden comes within reach
       } else if (name === 'ned') {
         const c = w.contest;
         const ev = {};
@@ -201,22 +399,30 @@ export function buildCast(parent) {
         F.armK = Math.max(0, Math.min(1, F.armK + ((looking && Math.abs(F.headYaw - target) < 0.05) ? dt / CAST_TIMING.queequegArmS : -dt / CAST_TIMING.queequegArmS))); // head first, then the arm over 0.6 s
         F.armPivot.rotation.set(-smooth(F.armK) * 0.35, 0, 0.02);
       }
+      poseArm(F);
+      // the kit's idle: a 4.0 s breath (rate 0.25) at amount 0.6, and the blink; it leaves the head's yaw to the turn above
+      breathe(F.rig, clock.t, { amount: 0.6, sway: 0.5 });
     }
     clock.t += dt;
   }
 
   const probe = () => {
-    const o = {};
+    const o = { figureFloor: phone ? BAR.figure.trisPhone : BAR.figure.trisDesktop };
     for (const [n, F] of Object.entries(figs)) {
       o[`${n}_x`] = F.root.position.x; o[`${n}_z`] = F.root.position.z; o[`${n}_y`] = F.root.position.y; o[`${n}_yaw`] = F.yaw;
-      o[`${n}_eye`] = F.root.position.y + F.f.neck.y + 0.04; o[`${n}_headDeg`] = F.headDeg; o[`${n}_arm`] = F.armPivot.rotation.x;
+      o[`${n}_eye`] = F.root.position.y + F.f.eyeY; o[`${n}_headDeg`] = F.headDeg; o[`${n}_arm`] = F.armPivot.rotation.x;
+      o[`${n}_tris`] = F.n.triangles; o[`${n}_meshes`] = F.n.meshes; // sea-3 R24: sculpt.js count, against BAR.figure
+    }
+    if (figs.queequeg) { // sea-3 R24: where his iron stands and how far its head clears his hat (the pass reads the far still there)
+      const F = figs.queequeg; const tipL = F.spec.arm.tip;
+      F.root.updateWorldMatrix(true, false); _a.set(F.f.work.x + tipL[0] - 0.012, 0, F.f.work.z + tipL[2] - 0.005); F.root.localToWorld(_a);
+      o.queequeg_qIronX = _a.x; o.queequeg_qIronZ = _a.z; o.queequeg_qIronTop = F.root.position.y + 2.45; o.queequeg_qHatTop = F.root.position.y + F.f.eyeY + F.f.R * 2.34;
     }
     return o;
   };
   return {
     update, probe, setReducedFlash() { /* nothing flashes */ },
-    /** the stills' own seat: freeze every head and arm at rest, so a held frame is the frame the player gets */
     group: parent,
-    dispose() { for (const F of Object.values(figs)) { F.f.bodyGeo.dispose(); F.f.headNear.dispose(); F.f.headFar.dispose(); F.f.handGeo.dispose(); } mat.dispose(); },
+    dispose() { for (const F of Object.values(figs)) freeTree(F.root, keep); if (ownMat) ownMat.dispose(); },
   };
 }

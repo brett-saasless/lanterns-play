@@ -167,7 +167,16 @@ export function createSea(tier, parent) {
   // Each card stands in the air and falls (g 4.5 m/s^2, up speeds 1.6 to 3.0 m/s) and shrinks away as it lands.
   const nBurst = tier.sprayCards || 10; const nSplash = desktop ? 8 : 4;
   const cardMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
-  const cards = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 8).scale(0.8, 1.2, 1), cardMat, nBurst + nSplash);
+  // sea-3 wave 2 (R9): each card is cut to a droplet, a round belly under a drawn-out point, not an ellipse. It is the
+  // same height (1.2 of the card's size) and narrower, so it covers less of the screen than the ellipse did. The burst's
+  // timing, counts and half strength are unchanged.
+  const drop = (() => {
+    const N = desktop ? 14 : 10; const pos = [0, -0.12, 0]; const idx = [];
+    for (let k = 0; k < N; k++) { const a = (k / N) * Math.PI * 2; pos.push(0.4 * Math.sin(a) * Math.sin(a / 2), 0.6 * Math.cos(a), 0); idx.push(0, 1 + k, 1 + ((k + 1) % N)); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  })();
+  const cards = new THREE.InstancedMesh(drop, cardMat, nBurst + nSplash);
   cards.frustumCulled = false; cards.name = 'dock:spray'; parent.add(cards);
   const plans = Array.from({ length: nBurst + nSplash }, (_, i) => sprayCard(i));
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
