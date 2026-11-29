@@ -5,7 +5,7 @@
 // phone tier is flat and takes the same swell as a shaded normal only, plus a ripple that scrolls at 0.05 m/s.
 // Foam is plate paper at half strength in a line 0.12 m wide, sampled from a baked mask in world space (one
 // channel for piles and the quay edge, which slide away with the harbour at cast-off; one for the hull, which
-// stays on the ship). The three barrels: pale heads facing the mark, two pale hoops each, a foam ring, 4 draws.
+// stays on the ship). The three barrels: staved casks lying in profile to the mark, four pale hoops each, a foam ring, 4 draws.
 
 import * as THREE from 'three';
 import { SWELL, SCARE, ringAt, sprayCard, sprayAt } from './dockart.js';
@@ -113,7 +113,14 @@ export function createSea(tier, parent) {
   parent.add(water);
 
   // ---- the three barrels (R10): 4 draws ----------------------------------------------------------
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.9 });
+  // The wave-3 fix round (the owner: "the barrels just look like circles, draw wooden barrels with barrel rings and
+  // slats in profile"): the casks lie on their sides across the throwing line, so from the mark the warden sees the
+  // bilged body, its staves and its hoops, not a round head. The near cask lies almost broadside and the middle one
+  // quarters the other way; the far one quarters 35 degrees, so the lit head R28's contrast read stands on still
+  // faces the mark as an oval at one end. Each stave has its own tone and darkens to its seams; four pale hoops (a
+  // quarter hoop and a chime hoop at each end) stand 14 mm proud as flat bands, and a pale chime rims each head.
+  // Where a cask floats, how it bobs and drifts and what a throw hits are the logic's (barrelAt): none of it changes.
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3e, roughness: 0.9, vertexColors: true });
   const headMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, emissive: WHALEBONE, emissiveIntensity: HEAD_LIFT, roughness: 0.7, fog: false }); // fog: false so the lit head keeps its value at 16 m, as a lantern-lit face would
   const hoopMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
   const ringMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
@@ -121,43 +128,68 @@ export function createSea(tier, parent) {
   // sea-3 R9: a staved cask, not a tube: a bilged lathe of 16 staves with a groove at each seam, its ends set in a
   // pale chime (the staves' ends standing proud round the head), the head recessed 12 mm inside it.
   const STAVES = 16;
-  const bilge = []; for (let i = 0; i <= 8; i++) { const f = i / 8; const yy = -H / 2 + H * f; bilge.push(new THREE.Vector2(R * (0.9 + 0.1 * Math.sin(Math.PI * f)), yy)); }
-  const caskGeo = new THREE.LatheGeometry(bilge, STAVES * 2);
+  const bilgeR = (f) => R * (0.9 + 0.1 * Math.sin(Math.PI * f)); // the cask's radius at fraction f of its length
+  const bilge = []; for (let i = 0; i <= 8; i++) { const f = i / 8; const yy = -H / 2 + H * f; bilge.push(new THREE.Vector2(bilgeR(f), yy)); }
+  let caskGeo = new THREE.LatheGeometry(bilge, STAVES * 2);
   { const p = caskGeo.attributes.position; const ring = STAVES * 2 + 1;
     for (let i = 0; i < p.count; i++) { if ((i % ring) % 2 === 0) { p.setX(i, p.getX(i) * 0.982); p.setZ(i, p.getZ(i) * 0.982); } }
-    caskGeo.computeVertexNormals(); }
+    caskGeo.computeVertexNormals();
+    // slats: each stave its own tone (a fixed table, no random number), falling to near black at the seam on either side of it
+    const TONE = [1.0, 0.72, 0.9, 0.62, 1.1, 0.8, 0.68, 0.96, 0.74, 1.06, 0.6, 0.88, 1.0, 0.7, 0.92, 0.78];
+    const flat = caskGeo.toNonIndexed(); caskGeo.dispose(); caskGeo = flat;
+    const q = flat.attributes.position; const col = new Float32Array(q.count * 3);
+    for (let tri = 0; tri < q.count; tri += 3) {
+      let ang = 0; for (let k = 0; k < 3; k++) ang += Math.atan2(q.getX(tri + k), q.getZ(tri + k)) / 3; // (never straddles the lathe's own seam: a triangle's corners differ by one column)
+      const a3 = [0, 1, 2].map((k) => Math.atan2(q.getX(tri + k), q.getZ(tri + k)));
+      if (Math.max(...a3) - Math.min(...a3) > Math.PI) ang = a3.map((v) => (v < 0 ? v + 2 * Math.PI : v)).reduce((m, v) => m + v / 3, 0);
+      const stave = ((Math.floor(((ang + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI / STAVES)) % STAVES) + STAVES) % STAVES;
+      for (let k = 0; k < 3; k++) { const rr = Math.hypot(q.getX(tri + k), q.getZ(tri + k)); const y = q.getY(tri + k); const seam = rr < bilgeR((y + H / 2) / H) * 0.995; const v = TONE[stave] * (seam ? 0.22 : 1); col[(tri + k) * 3] = v; col[(tri + k) * 3 + 1] = v; col[(tri + k) * 3 + 2] = v; }
+    }
+    flat.setAttribute('color', new THREE.BufferAttribute(col, 3)); }
+  const HOOP_W = 0.075; const HOOP_PROUD = 0.014;
+  // where the hoops go round, from the cask's middle (metres along its axis): a quarter hoop and a chime hoop at each end
+  const HOOP_AT = [-0.37, -0.2, 0.2, 0.37];
+  // how each cask lies: its quartering off broadside (radians; 0 is square across the throwing line) and the lift of its head end
+  const LIE = [{ q: (12 * Math.PI) / 180, tilt: (4 * Math.PI) / 180 }, { q: (-25 * Math.PI) / 180, tilt: (5 * Math.PI) / 180 }, { q: (35 * Math.PI) / 180, tilt: TILT }];
   const body = new THREE.InstancedMesh(caskGeo, woodMat, 3);
-  const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R * 0.9, 16).rotateX(-Math.PI / 2).translate(0, H / 2 - 0.012, 0), headMat, 3);
-  const hoops = new THREE.InstancedMesh(new THREE.TorusGeometry(R * 0.985, 0.022, 5, 18).rotateX(Math.PI / 2), hoopMat, 9);
+  const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R * 0.9, 16).rotateX(-Math.PI / 2).translate(0, H / 2 - 0.012, 0), headMat, 6);
+  const hoops = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, HOOP_W, 20, 1, true), hoopMat, 18);
   const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.5, 0.66, 20).rotateX(-Math.PI / 2), ringMat, 3);
   for (const m of [body, heads, hoops, rings]) { m.frustumCulled = false; m.name = 'dock:barrels'; parent.add(m); }
   const o = new THREE.Object3D(); const part = new THREE.Object3D(); const mtx = new THREE.Matrix4();
+  o.rotation.order = 'YXZ';
   const cfgOf = (cfg) => cfg;
   let t = 0;
   let farHead = { x: 0, y: 0, z: 0 };
   function poseBarrels(cfg) {
     for (let i = 0; i < 3; i++) {
       const b = barrelAt(i, t, cfg); // the logic's own bob and drift: 0.08 m every 2.4 s, 0, 0.3 and 0.6 m each way over 6 s
+      const lie = LIE[i]; const yaw = Math.sign(lie.q || 1) * (Math.PI / 2 - Math.abs(lie.q));
       o.position.set(b.x, 0.14 + b.y, b.z);
-      o.rotation.set(Math.PI / 2 - TILT, 0, 0); // the axis toward the mark (+z), the head tilted 10 degrees up
+      o.rotation.set(Math.PI / 2 - lie.tilt, yaw, 0); // on its side: the axis level but for the tilt, turned off the throwing line; the head end is the one nearer the mark
       o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
-      body.setMatrixAt(i, o.matrixWorld); heads.setMatrixAt(i, o.matrixWorld);
-      for (const [j, dy] of [-0.24, 0.24].entries()) {
-        part.position.set(0, dy, 0); part.scale.set(1, 1, 1); part.updateMatrix();
-        hoops.setMatrixAt(i * 2 + j, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      body.setMatrixAt(i, o.matrixWorld); heads.setMatrixAt(i * 2, o.matrixWorld);
+      part.rotation.set(Math.PI, 0, 0); part.position.set(0, 0, 0); part.scale.set(1, 1, 1); part.updateMatrix(); // the other head, at the far end
+      heads.setMatrixAt(i * 2 + 1, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      part.rotation.set(0, 0, 0);
+      for (const [j, dy] of HOOP_AT.entries()) {
+        const r = bilgeR((dy + H / 2) / H) + HOOP_PROUD;
+        part.position.set(0, dy, 0); part.scale.set(r, 1, r); part.updateMatrix();
+        hoops.setMatrixAt(i * 6 + j, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
       }
-      // the chime: the hoop torus at the head's rim, slimmer (scaled to the chime's radius, at the head's end)
-      part.position.set(0, H / 2 - 0.006, 0); part.scale.set(0.914, 1, 0.914); part.updateMatrix();
-      hoops.setMatrixAt(6 + i, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      // the chimes: a slim pale band round each head's rim
+      for (const [j, s] of [-1, 1].entries()) {
+        part.position.set(0, s * (H / 2 - 0.012), 0); part.scale.set(R * 0.914, 0.32, R * 0.914); part.updateMatrix();
+        hoops.setMatrixAt(i * 6 + 4 + j, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      }
       part.scale.set(1, 1, 1);
       part.position.set(0, 0, 0);
-      o.position.set(b.x, -0.075, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
-      rings.setMatrixAt(i, o.matrix);
       if (i === 2) { // the far barrel's head centre, for the contrast read
         const ax = new THREE.Vector3(0, H / 2, 0);
-        o.position.set(b.x, 0.14 + b.y, b.z); o.rotation.set(Math.PI / 2 - TILT, 0, 0); o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
         ax.applyMatrix4(o.matrixWorld); farHead = { x: ax.x, y: ax.y, z: ax.z };
       }
+      o.position.set(b.x, -0.075, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
+      rings.setMatrixAt(i, o.matrix);
     }
     for (const m of [body, heads, hoops, rings]) m.instanceMatrix.needsUpdate = true;
   }
@@ -243,7 +275,9 @@ export function createSea(tier, parent) {
     group: water, update,
     setReducedFlash() { /* the swell is slow and has no flash */ },
     setHarbour(dz) { uniforms.uHarbourZ.value = dz; },
-    probe: () => ({ farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t }),
+    probe: () => ({ farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t,
+      // the fix round: how the casks lie (degrees off broadside), and the hoops' and staves' sizes for the pass's width read
+      caskQuarter0: LIE[0].q * 180 / Math.PI, caskQuarter1: LIE[1].q * 180 / Math.PI, caskQuarter2: LIE[2].q * 180 / Math.PI, caskHoops: HOOP_AT.length, caskHoopW: HOOP_W, caskStaveW: (2 * Math.PI * R) / STAVES, caskSeamW: (2 * Math.PI * R) / STAVES / 2 }),
     dispose() { cards.geometry.dispose(); cardMat.dispose(); wakeGeo.dispose(); wakeMat.dispose(); geo.dispose(); mat.dispose(); if (mask) mask.dispose(); for (const m of [body, heads, hoops, rings]) { m.geometry.dispose(); m.material.dispose(); } },
   };
 }

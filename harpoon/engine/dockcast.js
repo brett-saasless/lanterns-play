@@ -65,8 +65,9 @@ function block(w, h, d, hex, [x, y, z], seed = 1, vary = 0.1) { const g = new TH
  * arm { rest: [rx, ry, rz], elbow, wrist, tip } the working arm as it sits at rest, in the shoulder's own space.
  */
 const SPECS = {
-  elijah: {
-    seed: 11, h: CAST.elijah.stoopH, build: 0.92, stoop: 0.85, coat: 0x4a3c30, coat2: 0x2a211a, trousers: 0x2a2018, patch: 0x5a4a3a, skin: SKIN_WORN, hair: 0x8a8070, collar: LAMP,
+  elijah: { // sea-3 wave 3 (the owner's wave-2 call): his faded jacket a shade darker (0x4a3c30 to 0x3f3329), so his outline clears 3 to 1 at 844x390 against the ship's dark side
+
+    seed: 11, h: CAST.elijah.stoopH, build: 0.92, stoop: 0.85, coat: 0x3f3329, coat2: 0x241c16, trousers: 0x2a2018, patch: 0x5a4a3a, skin: SKIN_WORN, hair: 0x8a8070, collar: LAMP,
     hat: 'slouch', beard: 'ragged', pocked: true, skirts: { length: 0.5, flare: 0.5, tatter: 0.7 }, finger: true,
     face: { skull: { tall: 1.14, cheek: 0.03, socket: 0.075, temple: 0.06, chin: 0.05 }, brow: { tilt: 0.12 } },
     arm: { rest: [0, 0, 0.05], elbow: [0, -0.27, 0.01], wrist: [0, -0.52, -0.03], tip: [0, -0.61, -0.05] },
@@ -85,7 +86,7 @@ const SPECS = {
   },
   queequeg: {
     seed: 53, h: CAST.queequeg.h, build: 1.08, stoop: 0, coat: 0x2a2f33, coat2: 0x1f2326, trousers: 0x3b2a1e, skin: SKIN_DARK, hair: LAMP, collar: 0x1f2326,
-    hat: 'beaver', beard: 'none', marks: true, skirts: { length: 0.3, flare: 0.22, tatter: 0 },
+    hat: 'beaver', beard: 'none', marks: true, bareForearms: true, skirts: { length: 0.3, flare: 0.22, tatter: 0 },
     face: { skull: { wide: 0.98, cheek: 0.08, chin: 0.06, brow: 0.045 }, eyes: { open: 0.55 } },
     arm: { rest: [0, 0, 0.02], elbow: [-0.03, -0.28, 0.0], wrist: [0.0, -0.4, -0.2], tip: [0.01, -0.39, -0.29] },
   },
@@ -132,7 +133,8 @@ function markSkull(geo, spec, c, R) {
     const x = p.getX(i) / R; const y = (p.getY(i) - c) / R; const z = p.getZ(i) / R;
     if (z > -0.3 || Math.hypot(x, y, z) > 1.12) continue; // the face only: never the hat, the hair or the back of the head
     let k = 0;
-    if (spec.marks) { // marks of rank: a band on the brow, a block on each cheek, one on the chin; eyes, nose and mouth left clear
+    if (spec.marks) { k = 0; // sea-3 wave 3 (the owner's wave-2 call): his marks are cut squares now (inkSquares below), not painted vertices, so they read as tattoos and not as smudges
+    } else if (spec.marksPainted) {
       const sq = (u, v) => ((Math.floor(u * 3.4 + 20) + Math.floor(v * 3.4 + 20)) % 2 === 0 ? 1 : 0);
       const ax = Math.abs(x);
       if (y > 0.36 && y < 0.62 && ax < 0.62) k = sq(x, y);
@@ -144,6 +146,42 @@ function markSkull(geo, spec, c, R) {
     if (k > 0) { t.setRGB(col.getX(i), col.getY(i), col.getZ(i)).lerp(ink, k); col.setXYZ(i, t.r, t.g, t.b); }
   }
   col.needsUpdate = true;
+}
+
+
+// ---- sea-3 wave 3, the owner's wave-2 call: Queequeg's tattoos read as tattoos ------------------------------------
+// Melville's "large blackish looking squares": each mark is its own small square of ink lying a hair proud of the skin,
+// so its edge is as sharp as the screen can draw it. On the face: a chequer across the brow, a chequer on each cheek,
+// one square on the chin; eyes, nose and mouth are left clear (marks of rank, never a mask). On both forearms: three
+// chequered bands. They are this figure's own geometry and vertex colour; no material is touched.
+const INK = 0x101116;
+/** A soup of ink quads (both windings, so either side shows) from corner lists [[p0, p1, p2, p3], ...] of Vector3. */
+function inkQuads(quads) {
+  const pos = []; const c = new THREE.Color(INK); const col = [];
+  for (const [a, b, d, e] of quads) for (const t of [[a, b, d], [a, d, e], [a, d, b], [a, e, d]]) for (const v of t) { pos.push(v.x, v.y, v.z); col.push(c.r, c.g, c.b); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+/** The face's squares, on the kit head's own surface (hd.at), each cut in four so it lies to the curve. */
+function faceInk(hd) {
+  const Q = []; const h = 0.125; // half a square, radians: about 3 cm across on a 0.12 m head
+  const sq = (lon, lat) => { for (const [i, j] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) { const l0 = lon + i * h; const t0 = lat + j * h; Q.push([hd.at(l0, t0, 0.014), hd.at(l0 + h, t0, 0.014), hd.at(l0 + h, t0 + h, 0.014), hd.at(l0, t0 + h, 0.014)]); } };
+  for (let i = -2; i <= 2; i++) sq(i * 0.27, i % 2 === 0 ? 0.6 : 0.4); // the brow: five squares, stepped
+  for (const s of [-1, 1]) { sq(s * 0.66, -0.12); sq(s * 0.93, -0.38); sq(s * 0.64, -0.62); } // each cheek: three, stepped down to the jaw
+  sq(0, -0.86); // the chin
+  return inkQuads(Q);
+}
+/** Three chequered bands round a forearm from elbow `a` to wrist `b` (radius r0 to r1). */
+function armInk(a, b, r0, r1) {
+  const Q = []; const ax = V().subVectors(b, a); const len = ax.length(); ax.normalize();
+  const u = V().crossVectors(ax, Math.abs(ax.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0)).normalize(); const w = V().crossVectors(ax, u);
+  const at = (t, ang) => { const r = (r0 + (r1 - r0) * t) * 1.07 + 0.0015; return V().copy(a).addScaledVector(ax, len * t).addScaledVector(u, Math.cos(ang) * r).addScaledVector(w, Math.sin(ang) * r); };
+  const N = 6; const da = (Math.PI * 2) / N;
+  for (let ring = 0; ring < 3; ring++) { const t0 = 0.2 + ring * 0.22; const t1 = t0 + 0.14;
+    for (let k = ring % 2; k < N; k += 2) for (const half of [0, 0.5]) { const a0 = (k + half) * da; const a1 = a0 + da / 2; Q.push([at(t0, a0), at(t0, a1), at(t1, a1), at(t1, a0)]); } }
+  return inkQuads(Q);
 }
 
 /**
@@ -195,6 +233,10 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
     for (const x of [-0.4, -0.7]) parts.push(block(0.05, 0.63, 0.74, LAMP, [x, 0.315, -0.2], 7, 0));
     parts.push(block(0.08, 0.1, 0.03, PAPER, [-0.55, 0.52, -0.57], 8));
   }
+  if (spec.marks) { // his left forearm hangs still: its marks ride in the torso's draw
+    const shX0 = 0.2 * b + 0.022; const hg = V(shX0, sh - 0.055, zAt(sh));
+    parts.push(armInk(hg.clone().add(V(0.025, -0.29 * s, 0.012)), hg.clone().add(V(0.03, -0.55 * s, -0.03)), 0.05 * Math.sqrt(b), 0.05 * Math.sqrt(b) * 0.74));
+  }
   const torsoMesh = new THREE.Mesh(merge(parts), mat);
 
   // draws 2 to 4: the kit's head, natural size, fine, no defects; hat, hair and beard merged into its skull
@@ -214,6 +256,7 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
     extras: headgear(spec, c, R, phone),
   });
   markSkull(hd.skull.geometry, spec, c, R);
+  if (spec.marks) { const was = hd.skull.geometry; const ink = faceInk(hd); hd.skull.geometry = merge([was, ink]); was.dispose(); ink.dispose(); } // the skull mesh is this figure's own
   // The head's meshes are this figure's own: they are handed the cast's face and eye materials (set on the mesh; the
   // kit's shared materials are not touched, cloned or disposed). Without them the head keeps the kit's.
   if (faceMat) { hd.skull.material = faceMat; if (hd.jaw) hd.jaw.traverse((m) => { if (m.isMesh) m.material = faceMat; }); }
@@ -276,6 +319,7 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
     }
     g.applyQuaternion(inv);
     held.push(g);
+    if (spec.marks) held.push(armInk(armPts.elbow, armPts.wrist, rF, rF * 0.74)); // the working forearm's marks swing with it (the arm's pivot carries this draw)
   } else if (name === 'peleg') { // the paper, flat on the lid under his hand
     const g = block(0.22, 0.008, 0.3, PAPER, [spec.arm.tip[0] - 0.01, spec.arm.tip[1] * s - 0.04, spec.arm.tip[2] + 0.02], 3, 0.05);
     g.applyQuaternion(inv);

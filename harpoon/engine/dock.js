@@ -23,8 +23,8 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES } from './dockart.js';
-import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding } from './engraving.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan } from './dockart.js';
+import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
 import { createNautilus } from './nautilus.js';
@@ -109,6 +109,124 @@ function lampHeadParts(list) {
     glass.push(box3(x - 0.075, x + 0.075, y - 0.13, y + 0.12, z - 0.075, z + 0.075));
   }
   return { timber, iron, glass, halos };
+}
+
+
+// the two lit ground windows on the inn's quay face (the fix round): how far the lit pane and its frame stand from the wall (both at or under INN.lowProud)
+export const GROUND_LIT_PROUD = 0.05; const GROUND_LIT_FRAME = 0.08;
+
+/**
+ * sea-3 wave 3, the owner's W2a (dockart.js innFrontPlan): the Spouter-Inn's three outward faces as merged parts.
+ * brick, timber and granite (pale trim) join the dock's cut draws or their own; slate (the roof's lapped courses and
+ * the dark window glass) is one new draw; lit is the one lit upper window (the shipped window material, constant).
+ * Each piece is built flat on its wall (x along the face, y up, z out) and stood on the face it belongs to; the east
+ * face's upper storey leans 1.5 degrees toward the quay. Drawn only: no collider, no light.
+ */
+export function innFrontParts(phone) {
+  const plan = innFrontPlan(phone);
+  const out = { brick: [], timber: [], granite: [], slate: [], lit: [], stats: null };
+  const lean = Math.tan((INN.leanDeg * Math.PI) / 180);
+  const up = new THREE.Vector3(0, 1, 0);
+  const FACE = {
+    east: { o: new THREE.Vector3(1, 0, 0), at: [INN.x1, 0, 0], a: (v) => -v }, // along is -z
+    north: { o: new THREE.Vector3(0, 0, -1), at: [0, 0, INN.z0], a: (v) => -v }, // along is -x
+    south: { o: new THREE.Vector3(0, 0, 1), at: [0, 0, INN.z1], a: (v) => v }, // along is +x
+  };
+  const stand = (face, g) => { // from the wall's own flat space onto the face; the east face's upper storey leans out
+    const F = FACE[face];
+    if (face === 'east') { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + Math.max(0, p.getY(i) - INN.wallH) * lean); }
+    g.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, F.o), up, F.o).setPosition(F.at[0], F.at[1], F.at[2]));
+    return g;
+  };
+  const put = (list, face, ...gs) => { for (const g of gs) list.push(stand(face, g)); };
+  const pane = (x0, x1, y0, y1, z) => new THREE.PlaneGeometry(x1 - x0, y1 - y0).translate((x0 + x1) / 2, (y0 + y1) / 2, z);
+  const frame = (a, y0, w, h, profile = 'chamferStop', scale = 1, sides = 4) => { // a moulded frame round an opening, the head and sill running past the jambs
+    const t = 0.05 * scale; const x0 = a - w / 2; const x1 = a + w / 2; const o = { out: [0, 0, 1], kind: 'timber', side: 'right', scale };
+    const g = [moulding([[x1, y0, 0], [x1, y0 + h, 0]], profile, o), moulding([[x1 + t, y0 + h, 0], [x0 - t, y0 + h, 0]], profile, o), moulding([[x0, y0 + h, 0], [x0, y0, 0]], profile, o)];
+    if (sides === 4) g.push(moulding([[x0 - t, y0, 0], [x1 + t, y0, 0]], profile, o));
+    return g;
+  };
+  const bars = (a, y0, w, h, cols, rows) => { // muntins: thin timber bars, the middle rail (where the sashes meet) a little heavier
+    const g = [];
+    for (let c = 1; c < cols; c++) { const x = a - w / 2 + (w * c) / cols; g.push(slab('timber', x - 0.012, x + 0.012, y0, y0 + h, 0.012, 0.03)); }
+    for (let r = 1; r < rows; r++) { const y = y0 + (h * r) / rows; const k = r * 2 === rows ? 0.022 : 0.012; g.push(slab('timber', a - w / 2, a + w / 2, y - k, y + k, 0.012, 0.032)); }
+    return g;
+  };
+  const sill = (a, y, w) => chamfer('bone', a - w / 2 - 0.08, a + w / 2 + 0.08, y - 0.1, y - 0.03, 0, 0.09, 0.012);
+  for (const it of plan.items) {
+    const F = FACE[it.face]; const a = F ? F.a(it.a || 0) : 0;
+    if (it.kind === 'window') {
+      put(out.timber, it.face, ...frame(a, it.y0, it.w, it.h));
+      if (!phone) put(out.timber, it.face, ...bars(a, it.y0, it.w, it.h, 3, 4)); // six over six
+      put(it.lit ? out.lit : out.slate, it.face, pane(a - it.w / 2, a + it.w / 2, it.y0, it.y0 + it.h, 0.012));
+      put(out.granite, it.face, sill(a, it.y0, it.w), chamfer('bone', a - it.w / 2 - 0.1, a + it.w / 2 + 0.1, it.y0 + it.h + 0.05, it.y0 + it.h + 0.2, 0, 0.05, 0.012)); // sill and lintel
+    } else if (it.kind === 'shutter') {
+      put(out.timber, it.face, ...frame(a, it.y0, it.w, it.h));
+      for (const s of [-1, 1]) { // two board leaves, closed
+        const x0 = s < 0 ? a - it.w / 2 + 0.01 : a + 0.005; const lw = it.w / 2 - 0.015;
+        if (phone) put(out.timber, it.face, slab('timber', x0, x0 + lw, it.y0 + 0.01, it.y0 + it.h - 0.01, 0.005, 0.04));
+        else {
+          for (let b = 0; b < 3; b++) put(out.timber, it.face, chamfer('timber', x0 + (lw * b) / 3 + 0.003, x0 + (lw * (b + 1)) / 3 - 0.003, it.y0 + 0.01, it.y0 + it.h - 0.01, 0.005, 0.04, 0.008));
+          for (const y of [it.y0 + 0.2, it.y0 + it.h - 0.26]) put(out.timber, it.face, slab('timber', x0 + 0.02, x0 + lw - 0.02, y, y + 0.07, 0.04, 0.062));
+        }
+      }
+      put(out.granite, it.face, sill(a, it.y0, it.w));
+    } else if (it.kind === 'transom') {
+      put(out.timber, it.face, ...frame(a, it.y0, it.w, it.h));
+      if (!phone) put(out.timber, it.face, ...bars(a, it.y0, it.w, it.h, 4, 1)); // four lights
+      put(out.slate, it.face, pane(a - it.w / 2, a + it.w / 2, it.y0, it.y0 + it.h, 0.012));
+    } else if (it.kind === 'door') { // the chandler's narrow shop door: boards, a beaded surround
+      if (phone) put(out.timber, it.face, slab('timber', a - it.w / 2, a + it.w / 2, 0, it.h, 0.004, 0.04));
+      else for (let b = 0; b < 3; b++) put(out.timber, it.face, chamfer('timber', a - it.w / 2 + (it.w * b) / 3 + 0.003, a - it.w / 2 + (it.w * (b + 1)) / 3 - 0.003, 0, it.h, 0.004, 0.04, 0.008));
+      put(out.timber, it.face, ...frame(a, 0, it.w, it.h, 'bead', 1.5, 3));
+    } else if (it.kind === 'shop') { // a small-paned shop window (3 by 4), a fascia board over it with a blank sign plate
+      put(out.timber, it.face, ...frame(a, it.y0, it.w, it.h));
+      if (!phone) put(out.timber, it.face, ...bars(a, it.y0, it.w, it.h, 3, 4));
+      put(out.slate, it.face, pane(a - it.w / 2, a + it.w / 2, it.y0, it.y0 + it.h, 0.012));
+      put(out.timber, it.face, chamfer('timber', a - it.w / 2 - 0.2, a + it.w / 2 + 0.2, it.y0 + it.h + 0.14, it.y0 + it.h + 0.44, 0, 0.05, 0.012), slab('timber', a - 0.4, a + 0.4, it.y0 + it.h + 0.2, it.y0 + it.h + 0.38, 0.05, 0.07));
+    } else if (it.kind === 'string') { // the floor line: one chamfered brick band
+      const [lo, hi] = it.face === 'east' ? [-INN.z1, -INN.z0] : it.face === 'north' ? [-INN.x1, -INN.x0] : [INN.x0, INN.x1];
+      put(out.brick, it.face, chamfer('brick', lo, hi, it.y0, it.y0 + it.h, 0, 0.05, 0.015));
+    } else if (it.kind === 'cornice') { // an ogee under each eave
+      const [lo, hi] = it.face === 'north' ? [-INN.x1, -INN.x0] : [INN.x0, INN.x1];
+      put(out.timber, it.face, moulding([[lo, it.y0, 0], [hi, it.y0, 0]], 'ogee', { out: [0, 0, 1], kind: 'timber', scale: 2 }));
+    }
+  }
+  // the upper storey and the gables (brick, flat like the walls under them), the roof, the ridge, the verge, the chimney
+  const H0 = INN.wallH; const H1 = INN.eavesY; const RY = INN.ridgeY; const RZ = INN.ridgeZ; const TB = TILE.brick;
+  const flatFace = (pts) => { // a fan of triangles from the first point, uv from the face's own run
+    const g = new THREE.BufferGeometry(); const pos = []; const uv = [];
+    for (let i = 1; i + 1 < pts.length; i++) for (const p of [pts[0], pts[i], pts[i + 1]]) { pos.push(p[0], p[1], p[2]); uv.push((p[0] + p[2]) / TB, p[1] / TB); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
+    return g;
+  };
+  const ex = (y) => INN.x1 + (y - H0) * lean; // the leaning east face
+  out.brick.push(
+    flatFace([[ex(H0), H0, INN.z1], [ex(H0), H0, INN.z0], [ex(H1), H1, INN.z0], [ex(RY), RY, RZ], [ex(H1), H1, INN.z1]]), // east: storey and gable in one
+    flatFace([[INN.x1, H0, INN.z0], [INN.x0, H0, INN.z0], [INN.x0, H1, INN.z0], [ex(H1), H1, INN.z0]]), // north
+    flatFace([[INN.x0, H0, INN.z1], [INN.x1, H0, INN.z1], [ex(H1), H1, INN.z1], [INN.x0, H1, INN.z1]]), // south
+    flatFace([[INN.x0, H0, INN.z0], [INN.x0, H0, INN.z1], [INN.x0, H1, INN.z1], [INN.x0, RY, RZ], [INN.x0, H1, INN.z0]]), // west gable
+  );
+  const xm = (INN.x0 + INN.x1) / 2; const xe = ex(RY) + INN.overhang; const xw = INN.x0 - 0.1; const courses = plan.items.find((p) => p.kind === 'slates').courses;
+  for (const [o, ze] of [[1, INN.z1 + INN.overhang], [-1, INN.z0 - INN.overhang]]) { // each pitch in two runs that meet 6 cm low at mid-span: the ridge sags
+    const section = [[Math.abs(ze - RZ), H1 - 0.1 - RY], [0, 0]]; // eave to ridge, measured from the ridge
+    for (const [xa, ya, xb, yb] of [[xw, 0, xm, -INN.sag], [xm, -INN.sag, xe, 0]]) {
+      const run = o > 0 ? [[xa, RY + ya, RZ], [xb, RY + yb, RZ]] : [[xb, RY + yb, RZ], [xa, RY + ya, RZ]];
+      out.slate.push(lapped({ profile: section, strakes: courses, lap: 0.035, run, out: [0, 0, o], kind: 'steelPlate' }));
+    }
+    // the verge: a barge board down each rake of the quay gable, and a bead on it (desktop)
+    const len = Math.hypot(ze - RZ, RY - H1 + 0.1); const ang = Math.atan2(H1 - 0.1 - RY, Math.abs(ze - RZ));
+    const bb = chamfer('timber', 0, len, -0.2, 0.02, 0, 0.05, 0.012); bb.rotateZ(ang); bb.rotateY(o > 0 ? -Math.PI / 2 : Math.PI / 2); bb.translate(xe - (o > 0 ? 0.05 : 0), RY, RZ); out.timber.push(bb);
+    if (!phone) out.timber.push(moulding([[xe, RY - 0.02, RZ], [xe, H1 - 0.12, ze]], 'bead', { out: [1, 0, 0], kind: 'timber', scale: 1.4 }));
+  }
+  for (const [xa, ya, xb, yb] of [[xw, 0, xm, -INN.sag], [xm, -INN.sag, xe, 0]]) { const r = chamfer('timber', 0, Math.hypot(xb - xa, yb - ya), -0.03, 0.09, -0.04, 0.04, 0.012); r.rotateZ(Math.atan2(yb - ya, xb - xa)); r.translate(xa, RY + ya, RZ); out.timber.push(r); } // the ridge board
+  const ch = plan.items.find((p) => p.kind === 'chimney');
+  out.brick.push(slab('brick', ch.x - 0.45, ch.x + 0.45, RY - 0.9, RY + 1.1, RZ - 0.35, RZ + 0.35), chamfer('brick', ch.x - 0.5, ch.x + 0.5, RY + 1.1, RY + 1.22, RZ - 0.4, RZ + 0.4, 0.02));
+  if (!phone) for (const dx of [-0.2, 0.2]) { const pot = new THREE.LatheGeometry([[0.11, 0], [0.1, 0.26], [0.13, 0.3], [0.1, 0.34]].map(([r, h]) => new THREE.Vector2(r, h)), 8); pot.translate(ch.x + dx, RY + 1.22, RZ); out.brick.push(pot); }
+  const n = (list) => list.reduce((k, g) => k + (g.index ? g.index.count : g.attributes.position.count) / 3, 0);
+  out.stats = { frontWindowsEast: plan.windows.east, frontWindowsNorth: plan.windows.north, frontWindowsSouth: plan.windows.south, frontDoorsEast: plan.doors.east, frontDoorsNorth: plan.doors.north, frontDoorsSouth: plan.doors.south,
+    roofRidgeY: plan.roofRidgeY, frontTris: n(out.brick) + n(out.timber) + n(out.granite) + n(out.slate) + n(out.lit), frontPlanTris: plan.tris, frontDraws: 2 };
+  return out;
 }
 
 /** Art critique C4: a landmark at bearing `azDeg` (the same frame as cfg.glass.marks' az, 0 = north/-z) from the mast, at `dist` metres. */
@@ -217,6 +335,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // within the tier's band of its walkable lines (dockart.js WALK_LINES) over a lamp-black joint, the flat engraved
   // plane beyond; the pier and the tavern are boards laid one by one with the dark showing between them.
   const cut = { setts: [], boards: [], backing: [], timber: [], bone: [], brick: [] };
+  const frontStats = {};
   const flatMeshes = []; const reliefMeshes = [];
   const near = nearLines(WALK_LINES, tier.settBand || 1.6);
   const outer = nearLines(WALK_LINES, tier.settOuter || 0);
@@ -353,7 +472,30 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const posterMat = new THREE.MeshStandardMaterial({ color: PLATE_PAPER, roughness: 0.6, side: THREE.DoubleSide });
   const tavernFrontX = TAVERN_DOOR.rect.minX - 0.05;
   group.add(box(new THREE.BoxGeometry(0.1, 2.2, 1.2), doorMat, tavernFrontX, 1.1, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2));
-  for (const dz of [-2.4, 2.4]) group.add(box(new THREE.BoxGeometry(0.08, 1.0, 0.8), windowMat, tavernFrontX, 2.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2 + dz));
+  // sea-3 wave 3 (the owner's W2a): the Spouter-Inn's fronts. Brick and timber join the cut draws below; the granite trim
+  // and the slate roof (with the dark glass) are the two new draws; the one lit upper window shares the shipped window
+  // material (constant, nothing writes it) and one draw with the two ground windows, which stay as they were.
+  let fronts = null;
+  try { fronts = innFrontParts(tier.name === 'phone'); } catch (err) { console.warn('the inn\'s fronts are not drawn:', err && err.message); }
+  // The wave-3 fix round (the owner's call on wave 3's finding): the two lit ground windows sat inside the wall's
+  // thickness and showed only from the room. Each is now one lit pane through the wall, from where it always stood
+  // inside to GROUND_LIT_PROUD (0.05 m, under the 0.10 m limit below 2.2 m) proud of the quay face, in a plain timber
+  // frame with a cross bar and a sill there, so the inn shows two lit windows to the quay. The shipped window material
+  // at its shipped constant; no collider changes (the wall's own box is as it was) and no light is added.
+  const wallQuayX = INN.x1; const litX0 = tavernFrontX - 0.04; const litX1 = wallQuayX + GROUND_LIT_PROUD;
+  const litWindows = [-2.4, 2.4].map((dz) => new THREE.BoxGeometry(litX1 - litX0, 1.0, 0.8).translate((litX0 + litX1) / 2, 2.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2 + dz));
+  for (const dz of [-2.4, 2.4]) { const z = (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2 + dz; const fx0 = wallQuayX; const fx1 = wallQuayX + GROUND_LIT_FRAME;
+    for (const zz of [z - 0.45, z + 0.4]) cut.timber.push(slab('timber', fx0, fx1, 1.45, 2.55, zz, zz + 0.05)); // the frame's sides
+    for (const yy of [1.45, 2.5]) cut.timber.push(slab('timber', fx0, fx1, yy, yy + 0.05, z - 0.45, z + 0.45)); // head and foot
+    cut.timber.push(slab('timber', fx0, fx1 - 0.01, 1.98, 2.02, z - 0.4, z + 0.4), slab('timber', fx0, fx1 - 0.01, 1.5, 2.5, z - 0.02, z + 0.02)); // the cross bar: four lights
+    cut.timber.push(chamfer('timber', fx0, wallQuayX + 0.1, 1.39, 1.45, z - 0.5, z + 0.5, 0.012)); // the sill, 0.10 m proud
+  }
+  frontStats.groundLitWindowsQuay = 2; frontStats.groundLitProud = GROUND_LIT_PROUD; frontStats.groundLitFrameProud = 0.1;
+  if (fronts) litWindows.push(...fronts.lit);
+  if (fronts) { cut.brick.push(...fronts.brick); cut.timber.push(...fronts.timber); Object.assign(frontStats, fronts.stats); }
+  const litMesh = new THREE.Mesh(mergeGeo(litWindows), windowMat); litMesh.name = 'dock:lit-windows'; group.add(litMesh);
+  const graniteMat = M.bone.clone(); graniteMat.color = new THREE.Color(0xa9acaa); graniteMat.roughness = 0.95; // pale grey, matte: the one new tone
+  const slateMat = M.steelPlate.clone(); slateMat.color = new THREE.Color(0x70757c); slateMat.metalness = 0; slateMat.roughness = 0.9; // lamp-black with a cool hatch
   group.add(box(new THREE.BoxGeometry(0.15, 0.6, 1.0), signMat, tavernFrontX - 0.3, 3.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2));
   group.add(box(new THREE.BoxGeometry(0.05, 0.9, 0.6), posterMat, tavernFrontX + 0.06, 1.4, PLACES.posterWall.z));
   // sea-3: the gangway-foot lamp post is now the 'spot' head's post (LAMP_HEADS). The tavern's door gets a brick
@@ -399,6 +541,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   cutMesh(cut.timber, M.timber, 'dock:timber-cut');
   cutMesh(cut.bone, M.bone, 'dock:bone-cut');
   cutMesh(cut.brick, M.brick, 'dock:brick', false);
+  if (fronts) { cutMesh(fronts.granite, graniteMat, 'dock:inn-granite'); cutMesh(fronts.slate, slateMat, 'dock:inn-slate'); }
 
   // sea-2 R14: tavern.js draws the inside (ceiling, bar, jaw arch, hearth, lamps, tickets, four sailors, smoke); inside its own guard,
   // with a plain ceiling standing in if it fails so the room still reads as an interior.
@@ -553,7 +696,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       if (!g.boundingSphere) g.computeBoundingSphere();
       sphere.copy(g.boundingSphere).applyMatrix4(o.matrixWorld);
       if (sphere.distanceToPoint(lastAt) > 12) return;
-      if (o.userData.flat) flat += n; else relief += n;
+      if (o.userData.flat) flat += n; else { const f = Math.min(n, o.userData.flatTris || 0); flat += f; relief += n - f; } // a cut mesh may say how much of it is plain slab
     });
     return { all, flat, relief };
   }
@@ -570,6 +713,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       fogK, fillK, tris: tc.all, flatTris12: tc.flat, reliefTris12: tc.relief, flatShare12: tc.flat + tc.relief > 0 ? tc.flat / (tc.flat + tc.relief) : 0,
       heads: LAMP_HEADS.filter((h) => !h.same).length, halos: haloMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0) };
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)
+    copyNumbers(out, '', frontStats); // sea-3 W2a: the inn fronts' windows and doors per face, ridge height, triangles and new draws
     haloMeshes.forEach((m, i) => { out[`haloOpacity${i}`] = m.material.opacity; out[`haloSize${i}`] = m.material.size; });
     for (const [i, b] of builders.entries()) if (b && typeof b.probe === 'function') { try { copyNumbers(out, `b${i}`, b.probe()); } catch { /* a probe never breaks the room */ } }
     return out;

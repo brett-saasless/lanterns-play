@@ -609,9 +609,17 @@ export const BAR = Object.freeze({
   plateLabelPx: 12,
   mapsMs: 400,
   tris: Object.freeze({ desktop: 220000, phone: 90000 }),
+  // the owner's decision, 2026-11-29 (the wave-3 fix round): the quay alone may draw more ("everything is running smoothly and loading quickly"); every other zone keeps `tris`
+  trisZone: Object.freeze({ quay: Object.freeze({ desktop: 300000, phone: 120000 }) }),
   flatShareMax: 0.25,
   zoneDraws: Object.freeze({ quay: 150, 'wharf-street': 110, tavern: 80, 'under-pier': 100, deck: 130, 'yard-breach': 250 }),
 });
+
+/** A zone's own triangle cap on a tier ('desktop' or 'phone'): BAR.trisZone's override if the zone has one, else BAR.tris. Every reader of the cap goes through this. */
+export function triCap(zone, tier) {
+  const z = BAR.trisZone[zone];
+  return (z && z[tier]) || BAR.tris[tier];
+}
 
 const AMB = 0xe8a040; const ARC = 0xcfe9ff;
 /**
@@ -717,3 +725,51 @@ export const WALK_LINES = Object.freeze([
   [[PLACES.tavernDoor.x + 0.4, PLACES.tavernDoor.z], [PLACES.chandlerWindow.x, PLACES.chandlerWindow.z - 1]],
   [[-15.6, -1.4], [3.8, -1.4]],
 ].map((s) => Object.freeze(s.map(Object.freeze))));
+
+// ---- sea-3 wave 3, the owner's W2a (the wharf-street building fronts design note): the Spouter-Inn's fronts ------
+// The plain brown block on the quay is one building, the Spouter-Inn (dockmap.js walls, x -28.4 to -16, z -6.4 to 8,
+// 3.2 m high). Its three outward faces are dressed as an 1850s New Bedford waterfront house of trade: brick, two and
+// a half storeys, gable-ended, "one side palsied as it were". Everything here is drawn only: the colliders stay 3.2 m,
+// nothing below 2.2 m stands more than 0.10 m out from a wall, nothing above it more than 0.35 m.
+
+/** The inn's drawn block and its limits (owner call V2a: at most 10,000 desktop and 5,000 phone triangles, 2 new draws). */
+export const INN = Object.freeze({
+  x0: -28.4, x1: -16, z0: -6.4, z1: 8, wallH: 3.2, eavesY: 6.2, ridgeY: 8.6, ridgeZ: 0.8, leanDeg: 1.5, sag: 0.06, overhang: 0.25,
+  low: 2.2, lowProud: 0.10, highProud: 0.35, trisDesktop: 10000, trisPhone: 5000, newDraws: 2, litEmissive: 1.2,
+});
+
+/**
+ * Every piece of the fronts as plain data. `face` is east (the quay frontage), north, south or roof; `a` is the
+ * piece's middle along the face in world metres (z on the east face, x on the others); `proud` is how far its
+ * outermost part stands from the wall; `tris` is what it costs (the kit's own counts: a chamfered piece 32, a slab 12,
+ * a moulding four triangles a profile point a run, a lapped course 8 a run). The phone tier drops the muntins, the
+ * rake bead, the shutters' boards (flat panels) and the chimney pots.
+ */
+export function innFrontPlan(phone = false) {
+  const P = [];
+  const win = (face, a, y0, lit = false) => P.push({ face, kind: 'window', a, y0, w: 0.9, h: 1.5, lit, proud: 0.09, tris: 80 + 2 + (phone ? 0 : 60) + 64 });
+  const shut = (face, a) => P.push({ face, kind: 'shutter', a, y0: 1.0, w: 0.9, h: 1.15, proud: 0.09, tris: 80 + (phone ? 24 : 240) + 32 });
+  // the quay face: three upper windows (the middle one lit), a four-light transom over the tavern door, the chandler's door and shop window
+  win('east', -3.6, 4.0); win('east', 0.8, 4.0, true); win('east', 5.2, 4.0);
+  P.push({ face: 'east', kind: 'transom', a: 2.0, y0: 2.5, w: 2.4, h: 0.5, proud: 0.05, tris: 80 + 2 + (phone ? 0 : 36) });
+  P.push({ face: 'east', kind: 'door', a: 5.8, y0: 0, w: 0.8, h: 2.0, proud: 0.045, tris: (phone ? 12 : 96) + 84 });
+  P.push({ face: 'east', kind: 'shop', a: 7.25, y0: 1.2, w: 1.2, h: 1.05, proud: 0.07, tris: 80 + 2 + (phone ? 0 : 60) + 32 + 12 });
+  // the north and south faces: two dark upper windows each, two shuttered ground windows each
+  for (const face of ['north', 'south']) { win(face, -25, 4.0); win(face, -19.4, 4.0); shut(face, -25); shut(face, -19.4); }
+  for (const face of ['east', 'north', 'south']) P.push({ face, kind: 'string', y0: INN.wallH - 0.06, h: 0.12, proud: 0.05, tris: 32 });
+  P.push({ face: 'roof', kind: 'walls', proud: 0.14, tris: 10 }); // the upper storey's three faces and both gables; the east gable leans 1.5 degrees to the quay
+  for (const face of ['north', 'south']) P.push({ face, kind: 'cornice', y0: INN.eavesY - 0.2, proud: 0.14, tris: 36 });
+  if (!phone) P.push({ face: 'east', kind: 'rake', y0: INN.eavesY, proud: 0.3, tris: 56 });
+  P.push({ face: 'east', kind: 'barge', y0: INN.eavesY, proud: 0.33, tris: 64 });
+  const courses = phone ? 7 : 16;
+  P.push({ face: 'roof', kind: 'slates', courses, proud: INN.overhang, tris: courses * 8 * 4 });
+  P.push({ face: 'roof', kind: 'ridge', proud: 0, tris: 64 });
+  P.push({ face: 'roof', kind: 'chimney', x: -24.2, proud: 0, tris: 12 + 32 + (phone ? 0 : 96) });
+  const count = (kind, face) => P.filter((p) => p.kind === kind && p.face === face).length;
+  return Object.freeze({
+    items: Object.freeze(P.map(Object.freeze)),
+    windows: Object.freeze({ east: count('window', 'east') + 1, north: count('window', 'north') + count('shutter', 'north'), south: count('window', 'south') + count('shutter', 'south') }), // the east face's count takes the shop window
+    doors: Object.freeze({ east: 2, north: 0, south: 0 }), // the tavern door (wave 1's surround, now with a transom) and the chandler's
+    roofRidgeY: INN.ridgeY, tris: P.reduce((n, p) => n + p.tris, 0), draws: INN.newDraws,
+  });
+}
