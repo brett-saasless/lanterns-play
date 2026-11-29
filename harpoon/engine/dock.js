@@ -23,8 +23,8 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, reseatGainAt, RESEAT_S } from './dockart.js';
-import { createEngraving, tileBox, tilePlane, TILE } from './engraving.js';
+import { glowAt, copyNumbers, dockTier, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES } from './dockart.js';
+import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding } from './engraving.js';
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
 import { createNautilus } from './nautilus.js';
@@ -56,13 +56,59 @@ function fromAabb(b, mat, yOffset = 0, tile = 0) {
   return box(g, mat, b.x, yOffset + b.h / 2, b.z);
 }
 
-/** A lantern is a visible emissive head only (sea-2 R7): the five-light pool below owns every light, so no lantern adds one. */
-function lantern(group, x, y, z, { radius = 0.1 } = {}) {
-  const head = new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 6), new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.4 }));
-  head.position.set(x, y, z);
-  head.userData.fixed = true; // never reparented under the harbour (art critique B8): stays with its own spot
-  group.add(head);
-  return head;
+/** A soft round spot for the lamp halos (one canvas, 64 px). */
+function haloTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const g = c.getContext('2d'); const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+/**
+ * sea-3 R27: the lantern heads (dockart.js LAMP_HEADS) this file draws, as merged parts: timber posts and arms,
+ * lamp-black iron (frames, caps, chains), amber glass at the shipped emissive 1.6 (constant), and one halo each.
+ * A head is a visible thing only: the five-light pool owns every light, so no head adds one.
+ */
+function lampHeadParts(list) {
+  const timber = []; const iron = []; const glass = []; const halos = [];
+  const box3 = (x0, x1, y0, y1, z0, z1) => { const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); return g; };
+  for (const h of list) {
+    if (h.same) continue;
+    halos.push(h.at);
+    if (h.by !== 'dock') continue;
+    const [x, y, z] = h.at;
+    const ground = h.zone === 'underPier' ? -1.4 : 0; // the under-pier post lantern stands on the whaleboat's thwart
+    if (h.post) { const [px, pz, top] = h.post; timber.push(chamfer('timber', px - 0.06, px + 0.06, ground, top, pz - 0.06, pz + 0.06, 0.015)); }
+    if (h.arm) {
+      const [ax, ay, az] = h.arm;
+      iron.push(chamfer('steelPlate', Math.min(ax, x) - 0.02, Math.max(ax, x) + 0.02, ay - 0.02, ay + 0.02, Math.min(az, z) - 0.02, Math.max(az, z) + 0.02, 0.006));
+      if (Math.hypot(ax - x, az - z) > 0.6) { // a brace under a long arm
+        const mx = ax + (x - ax) * 0.45; const mz = az + (z - az) * 0.45;
+        iron.push(strand('steelPlate', [ax, ay - 0.45, az], [mx, ay - 0.02, mz], 0.012, 4));
+      }
+    }
+    const top = h.chain != null ? h.chain : h.arm ? h.arm[1] : null;
+    if (top != null && top > y + 0.22) iron.push(strand('steelPlate', [x, top, z], [x, y + 0.21, z], 0.007, 4));
+    if (h.kind === 'hearth') {
+      for (const [dx, dz, ht] of [[0, 0, 0.42], [0.14, 0.08, 0.3], [-0.12, -0.1, 0.34], [0.05, -0.16, 0.24]]) {
+        const f = new THREE.ConeGeometry(0.09, ht, 5); f.translate(x + dx, y - 0.33 + ht / 2, z + dz); glass.push(f);
+      }
+      continue;
+    }
+    if (h.zone === 'tavern') { // a hung lamp with a shade, as the tavern's own two
+      const shade = new THREE.ConeGeometry(0.2, 0.14, 10, 1, true); shade.translate(x, y + 0.12, z); iron.push(shade);
+      const globe = new THREE.SphereGeometry(0.1, 10, 8); globe.translate(x, y, z); glass.push(globe);
+      continue;
+    }
+    // a four-paned lantern: a base, four corner bars, a cap and its ring; the glass box inside lit amber
+    iron.push(box3(x - 0.1, x + 0.1, y - 0.17, y - 0.14, z - 0.1, z + 0.1));
+    for (const [dx, dz] of [[-0.085, -0.085], [0.085, -0.085], [0.085, 0.085], [-0.085, 0.085]]) iron.push(box3(x + dx - 0.008, x + dx + 0.008, y - 0.14, y + 0.13, z + dz - 0.008, z + dz + 0.008));
+    const cap = new THREE.ConeGeometry(0.15, 0.1, 4); cap.rotateY(Math.PI / 4); cap.translate(x, y + 0.18, z); iron.push(cap);
+    const ring = new THREE.TorusGeometry(0.03, 0.006, 4, 8); ring.translate(x, y + 0.245, z); iron.push(ring);
+    glass.push(box3(x - 0.075, x + 0.075, y - 0.13, y + 0.12, z - 0.075, z + 0.075));
+  }
+  return { timber, iron, glass, halos };
 }
 
 /** Art critique C4: a landmark at bearing `azDeg` (the same frame as cfg.glass.marks' az, 0 = north/-z) from the mast, at `dist` metres. */
@@ -93,7 +139,9 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const background = new THREE.Color(fogColor);
 
   // art critique B1: the fill dropped about a stop so the lanterns (below), not the sky, carry the light.
-  group.add(new THREE.HemisphereLight(0xcfd0c8, 0x14110f, 0.4 * Math.PI));
+  const HEMI_I = 0.4 * Math.PI; // sea-3: times zoneFillK, eased with the lights (never above this)
+  const hemi = new THREE.HemisphereLight(0xcfd0c8, 0x14110f, HEMI_I * zoneFillK('quay'));
+  group.add(hemi);
   // art critique B10/C10: a low, long key (about 11 degrees of elevation from the bow's quarter),
   // handed the one shadow budget once signed on (updateShadowCaster below).
   const low = new THREE.DirectionalLight(0xe8dfc0, 0.5 * Math.PI);
@@ -115,19 +163,9 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   gangwayLantern.castShadow = true;
   gangwayLantern.shadow.mapSize.set(tier.shadowMap, tier.shadowMap);
   group.add(gangwayLantern, gangwayLantern.target);
-  lantern(group, PLACES.gangwayFoot.x, 3.4, PLACES.gangwayFoot.z);
-  lantern(group, PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3);
-  lantern(group, 0, 3.2, -18);
-  lantern(group, PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z);
-  lantern(group, 0, 3.0, 10);
-  const AMB = OIL_AMBER; const ARC = ARC_WHITE;
-  // seats by zone: [x, y, z, intensity (times pi), range, colour]
-  const SEATS = {
-    quay: [[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 3.0, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]],
-    tavern: [[-24, 1.3, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]],
-    underPier: [[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]],
-    deck: [[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [6.2, 4.4, PLACES.gangwayHead.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]],
-  };
+  // sea-3 R27: the seats are data now (dockart.js LIGHT_SEATS, the sea-2 values; one hearth seat 0.3 m lower), and every
+  // amber flame seat has a drawn lantern head (dockart.js LAMP_HEADS), built below with the rest of the cut geometry.
+  const SEATS = LIGHT_SEATS;
   const slots = SEATS.quay.map((q) => {
     const light = new THREE.PointLight(q[5], q[3] * Math.PI, q[4], 2);
     light.position.set(q[0], q[1], q[2]);
@@ -136,16 +174,26 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   });
   let seatKey = 'quay';
   const lerpC = new THREE.Color(); const toC = new THREE.Color();
+  // sea-3 R27: fog by zone, a factor on the logic's own density (dawn.js skyOf), colour held. It cross-fades with
+  // the lights: 0.4 s through reseatGainAt in both flash settings, never a step (MOTION.zoneFog).
+  let fogK = zoneFogK('quay'); let fogFrom = fogK; let fogTo = fogK; let fogT = RESEAT_S;
+  let fillK = zoneFillK('quay'); let fillFrom = fillK; let fillTo = fillK;
   function reseat(key) {
     const seats = SEATS[key === 'pier' ? 'quay' : key] || SEATS.quay;
     if (seatKey === key) return;
     seatKey = key;
+    fogFrom = fogK; fogTo = zoneFogK(key); fogT = 0;
+    fillFrom = fillK; fillTo = zoneFillK(key);
     slots.forEach((sl, i) => {
       sl.from = [sl.light.position.x, sl.light.position.y, sl.light.position.z, sl.light.intensity / Math.PI, sl.light.distance, sl.light.color.getHex()];
       sl.to = seats[i]; sl.t = 0;
     });
   }
   function stepSeats(dt) {
+    fogT = Math.min(RESEAT_S, fogT + dt);
+    fogK = fogFrom + (fogTo - fogFrom) * reseatGainAt(fogT);
+    fillK = fillFrom + (fillTo - fillFrom) * reseatGainAt(fogT);
+    hemi.intensity = HEMI_I * Math.min(1, fillK);
     for (const sl of slots) {
       sl.t = Math.min(RESEAT_S, sl.t + dt);
       const k = reseatGainAt(sl.t);
@@ -165,14 +213,32 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   group.add(box(new THREE.SphereGeometry(0.22, 10, 8), helmetMat, chandlerSill.x, chandlerSill.maxY + 0.22, chandlerSill.z));
   group.add(box(new THREE.CylinderGeometry(0.2, 0.24, 0.12, 10), helmetMat, chandlerSill.x, chandlerSill.maxY + 0.06, chandlerSill.z));
 
-  // Ground: one plane per zone rect (quay+pier merged, the tavern its own - ZONES, dockmap.js).
+  // sea-3 R25 (02-design.md, The geometry kit): the floors are cut, not painted. The quay's cobble is domed setts
+  // within the tier's band of its walkable lines (dockart.js WALK_LINES) over a lamp-black joint, the flat engraved
+  // plane beyond; the pier and the tavern are boards laid one by one with the dark showing between them.
+  const cut = { setts: [], boards: [], backing: [], timber: [], bone: [], brick: [] };
+  const flatMeshes = []; const reliefMeshes = [];
+  const near = nearLines(WALK_LINES, tier.settBand || 1.6);
+  const outer = nearLines(WALK_LINES, tier.settOuter || 0);
   for (const zn of ZONES) {
     for (const r of zn.rects) {
-      const kind = zn.id === 'tavern' ? 'plank' : 'cobble';
-      const m = box(tilePlane(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), r.maxX - r.minX, r.maxZ - r.minZ, TILE[kind]), M[kind], (r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
-      m.rotation.x = -Math.PI / 2;
-      m.receiveShadow = true;
-      group.add(m);
+      if (zn.id === 'quay') {
+        const m = box(tilePlane(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), r.maxX - r.minX, r.maxZ - r.minZ, TILE.cobble), M.cobble, (r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
+        m.rotation.x = -Math.PI / 2;
+        m.receiveShadow = true;
+        m.userData.flat = true; flatMeshes.push(m);
+        group.add(m);
+        const joints = [];
+        const fine = setts({ rect: r, verts: tier.settVerts || 3, near, seed: 11, backing: joints });
+        const coarse = (tier.settOuter || 0) > (tier.settBand || 0) ? setts({ rect: r, verts: 3, near: (x, z) => !near(x, z) && outer(x, z), seed: 11, backing: joints }) : null;
+        for (const g of [fine, coarse]) if (g) cut.setts.push(g);
+        if (joints.length) cut.backing.push(jointPlane(joints)); // the lamp-black joint, 1 mm over the flat plane, only under the cut setts
+      } else {
+        // boards across the pier (they run in x, 4 m), and along the tavern's long side
+        const pk = planking({ x0: r.minX, x1: r.maxX, z0: r.minZ, z1: r.maxZ, y: 0, run: 'x', pairs: !!tier.plankPairs, gap: tier.plankGap || 0.006, seed: zn.id === 'pier' ? 3 : 5, lengths: zn.id === 'pier' ? [1.9, 4.1] : [2.4, 4.2] });
+        cut.boards.push(pk.geo);
+        if (pk.backing) cut.backing.push(pk.backing);
+      }
     }
   }
 
@@ -188,13 +254,17 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const underCeil = box(tilePlane(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ, TILE.plank), M.plank, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
   underCeil.rotation.x = Math.PI / 2; // facing down
   group.add(underCeil);
-  const pileMat = M.timber;
+  // sea-3: the piles as before (round logs), merged into the cut timber; each pile pair now carries a chamfered cap
+  // beam under the deck, and four chamfered stringers run the pier's length on the caps.
   for (let z = UNDER_PIER.rect.minZ + 1.5; z < UNDER_PIER.rect.maxZ - 1; z += 2.5) {
     for (const x of [UNDER_PIER.rect.minX + 0.3, UNDER_PIER.rect.maxX - 0.3]) {
-      const pile = box(new THREE.CylinderGeometry(0.18, 0.2, UNDER_PIER.top - UNDER_PIER.floor, 8), pileMat, x, (UNDER_PIER.top + UNDER_PIER.floor) / 2, z);
-      group.add(pile);
+      const pile = new THREE.CylinderGeometry(0.18, 0.2, UNDER_PIER.top - UNDER_PIER.floor, 9);
+      const uvp = pile.attributes.uv; for (let i = 0; i < uvp.count; i++) uvp.setXY(i, uvp.getX(i) * 1.2, uvp.getY(i) * ((UNDER_PIER.top - UNDER_PIER.floor) / TILE.timber));
+      pile.translate(x, (UNDER_PIER.top + UNDER_PIER.floor) / 2, z); cut.timber.push(pile);
     }
+    cut.timber.push(chamfer('timber', UNDER_PIER.rect.minX + 0.05, UNDER_PIER.rect.maxX - 0.05, UNDER_PIER.top - 0.36, UNDER_PIER.top - 0.12, z - 0.12, z + 0.12, 0.02));
   }
+  for (const x of [-1.9, -0.65, 0.65, 1.9]) cut.timber.push(chamfer('timber', x - 0.07, x + 0.07, UNDER_PIER.top - 0.12, UNDER_PIER.top - 0.052, UNDER_PIER.rect.minZ + 0.1, UNDER_PIER.rect.maxZ - 0.1, 0.012));
   // R6 item 5: the piles (every 2.5 m) left gaps wide enough for the fog's own bright colour to
   // show through from any angle, and the corridor's two open ends showed it outright. Four flat,
   // unlit (fog-dark, not fog-coloured) backdrop planes just outside the stage's footprint close
@@ -232,7 +302,25 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   }
 
   // Walls and props from dockmap.js's own boxes - one flat-coloured mesh per box, by kind.
-  for (const b of dockWalls()) { const k = b.kind === 'rail' ? 'bone' : 'brick'; group.add(fromAabb(b, M[k], 0, TILE[k])); }
+  // sea-3: the walls merged by kind (one draw for the brick); the rails re-cut as a railing on the logic's own box:
+  // chamfered timber posts every 1.8 m or less, a timber mid-rail, and a whalebone cap with a bead moulding.
+  for (const b of dockWalls()) {
+    if (b.kind !== 'rail') { cut.brick.push(slab('brick', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ)); continue; }
+    const alongX = b.maxX - b.minX >= b.maxZ - b.minZ;
+    const len = alongX ? b.maxX - b.minX : b.maxZ - b.minZ;
+    const cx = (b.minX + b.maxX) / 2; const cz = (b.minZ + b.maxZ) / 2;
+    const n = Math.max(1, Math.ceil(len / 1.8));
+    for (let i = 0; i <= n; i++) {
+      const t = (alongX ? b.minX : b.minZ) + Math.min(len - 0.06, Math.max(0.06, (len * i) / n));
+      const [px, pz] = alongX ? [t, cz] : [cx, t];
+      cut.timber.push(chamfer('timber', px - 0.06, px + 0.06, 0, b.h - 0.08, pz - 0.06, pz + 0.06, 0.012));
+    }
+    const rail = (y0, y1, half, kind, list) => list.push(alongX ? chamfer(kind, b.minX, b.maxX, y0, y1, cz - half, cz + half, 0.012) : chamfer(kind, cx - half, cx + half, y0, y1, b.minZ, b.maxZ, 0.012));
+    rail(0.5, 0.58, 0.035, 'timber', cut.timber);
+    rail(b.h - 0.1, b.h - 0.02, 0.08, 'bone', cut.bone);
+    const capPath = alongX ? [[b.minX, b.h - 0.02, cz], [b.maxX, b.h - 0.02, cz]] : [[cx, b.h - 0.02, b.minZ], [cx, b.h - 0.02, b.maxZ]];
+    cut.bone.push(moulding(capPath, 'bead', { out: [0, 1, 0], kind: 'bone', scale: 1.2 }));
+  }
   // art critique C7: brass held back for the tiller (the binnacle's own part of the hybrid ledger)
   // alone, so it still reads as an intrusion there; everything else is a lifted tar brown.
   const propMat = M.timber;
@@ -242,6 +330,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   for (const b of dockProps()) {
     if (pequod && (b.kind === 'tiller' || b.kind === 'tryworks' || b.kind === 'mastBase')) continue; // pequod.js draws these three
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
+    if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
+      cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
+      continue;
+    }
     const mat = b.kind === 'tiller' ? tillerMat : b.kind === 'tryworks' ? tryworksMat : propMat;
     const mesh = fromAabb(b, mat, onDeck ? DECK_Y : 0, TILE.timber);
     group.add(mesh);
@@ -261,8 +353,49 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   for (const dz of [-2.4, 2.4]) group.add(box(new THREE.BoxGeometry(0.08, 1.0, 0.8), windowMat, tavernFrontX, 2.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2 + dz));
   group.add(box(new THREE.BoxGeometry(0.15, 0.6, 1.0), signMat, tavernFrontX - 0.3, 3.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2));
   group.add(box(new THREE.BoxGeometry(0.05, 0.9, 0.6), posterMat, tavernFrontX + 0.06, 1.4, PLACES.posterWall.z));
-  const lampPostMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.8 });
-  group.add(box(new THREE.BoxGeometry(0.12, 3.0, 0.12), lampPostMat, PLACES.gangwayFoot.x + 1.2, 1.5, PLACES.gangwayFoot.z + 0.6));
+  // sea-3: the gangway-foot lamp post is now the 'spot' head's post (LAMP_HEADS). The tavern's door gets a brick
+  // lintel over its opening and an ogee surround on the quay face (the bracket lantern hangs off the lintel).
+  const DR = TAVERN_DOOR.rect;
+  cut.brick.push(slab('brick', -16.4, -16, 2.3, 3.2, DR.minZ, DR.maxZ));
+  cut.timber.push(moulding([[-16, 0, DR.minZ + 0.1], [-16, 2.3, DR.minZ + 0.1], [-16, 2.3, DR.maxZ - 0.1], [-16, 0, DR.maxZ - 0.1]], 'ogee', { out: [1, 0, 0], side: 'right', scale: 1.4 }));
+
+  // sea-3 R27: the lantern heads. The harbour's in three draws and a halo draw; the ship's (on the hull and the deck,
+  // x >= 3.5: they stay with the ship at cast-off, as the shipped lanterns did) in their own, fixed.
+  const ironMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.55, metalness: 0.3 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.4 });
+  let haloTex = null;
+  try { haloTex = haloTexture(); } catch (err) { console.warn('the lamp halos are not drawn:', err && err.message); }
+  const haloMat = new THREE.PointsMaterial({ color: OIL_AMBER, map: haloTex, size: BAR.light.halo.size, sizeAttenuation: true, transparent: true, opacity: BAR.light.halo.opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+  const haloMeshes = [];
+  for (const shipSide of [false, true]) {
+    const heads = LAMP_HEADS.filter((h) => (h.at[0] >= 3.5) === shipSide);
+    const parts = lampHeadParts(heads);
+    const fixed = (m) => { if (shipSide) { m.userData.fixed = true; shipLocal.add(m); } m.userData.relief = true; reliefMeshes.push(m); group.add(m); return m; };
+    if (parts.timber.length) fixed(new THREE.Mesh(mergeGeo(parts.timber), M.timber)).name = 'dock:lamp-posts';
+    if (parts.iron.length) fixed(new THREE.Mesh(mergeGeo(parts.iron), ironMat)).name = 'dock:lamp-iron';
+    if (parts.glass.length) fixed(new THREE.Mesh(mergeGeo(parts.glass), glassMat)).name = 'dock:lamp-glass';
+    if (haloTex && parts.halos.length) {
+      const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(parts.halos.flat(), 3));
+      const pts = new THREE.Points(hg, haloMat); pts.name = 'dock:lamp-halos'; pts.frustumCulled = false;
+      if (shipSide) { pts.userData.fixed = true; shipLocal.add(pts); }
+      haloMeshes.push(pts); group.add(pts);
+    }
+  }
+
+  // the cut geometry, one draw a material
+  const cutMesh = (list, mat, name, relief = true) => {
+    if (!list.length) return null;
+    const m = new THREE.Mesh(mergeGeo(list), mat); m.name = name; m.receiveShadow = true;
+    if (relief) { m.userData.relief = true; reliefMeshes.push(m); } else { m.userData.flat = true; flatMeshes.push(m); }
+    group.add(m); return m;
+  };
+  const jointMat = new THREE.MeshBasicMaterial({ color: LAMP_BLACK });
+  cutMesh(cut.backing, jointMat, 'dock:joints');
+  cutMesh(cut.setts, M.cobble, 'dock:setts');
+  cutMesh(cut.boards, M.plank, 'dock:boards');
+  cutMesh(cut.timber, M.timber, 'dock:timber-cut');
+  cutMesh(cut.bone, M.bone, 'dock:bone-cut');
+  cutMesh(cut.brick, M.brick, 'dock:brick', false);
 
   // sea-2 R14: tavern.js draws the inside (ceiling, bar, jaw arch, hearth, lamps, tickets, four sailors, smoke); inside its own guard,
   // with a plain ceiling standing in if it fails so the room still reads as an interior.
@@ -336,7 +469,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
     lastMs = nowMs;
-    if (sim && sim.player) lastZone = zoneAt(sim.player.x, sim.player.z) || lastZone;
+    if (sim && sim.player) { lastZone = zoneAt(sim.player.x, sim.player.z) || lastZone; lastAt.set(sim.player.x, (sim.player.y || 0) + 1.6, sim.player.z); }
     reseat(lastZone || 'quay');
     // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
     if (tavern) tavern.group.visible = lastZone === 'tavern';
@@ -344,7 +477,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     stepSeats(dtS);
     if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') return;
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
-    fog.density = fogDensity;
+    fog.density = fogDensity * fogK; // sea-3 R27: the zone's factor, eased with the lights
     // art critique C5: fog and background used to lerp toward first-sun too, flooding the whole
     // sky amber before the coin's own beat and leaving nothing for it to catch. They now hold at
     // the one fog-grey value throughout (dawn.js's own doc comment); only the low key warms.
@@ -404,6 +537,23 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
 
   // Security A5: plain numbers only, composed by copying. Light counts are a traversal of the group (Security A1).
   let lastZone = '';
+  const lastAt = new THREE.Vector3(0, 1.6, 16);
+  const sphere = new THREE.Sphere();
+  /** sea-3: triangles drawn by the dock's visible meshes, and of those within 12 m of the eye, the share from flat slab/tilePlane meshes (R25). */
+  function triCount() {
+    let all = 0; let flat = 0; let relief = 0;
+    group.traverseVisible((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry; const n = ((g.index ? g.index.count : g.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1);
+      all += n;
+      if (!o.userData.flat && !o.userData.relief) return;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      sphere.copy(g.boundingSphere).applyMatrix4(o.matrixWorld);
+      if (sphere.distanceToPoint(lastAt) > 12) return;
+      if (o.userData.flat) flat += n; else relief += n;
+    });
+    return { all, flat, relief };
+  }
   function probe() {
     let points = 0; let spots = 0; let casters = 0;
     group.traverse((o) => {
@@ -412,7 +562,12 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       if (o.castShadow) casters++;
     });
     let poolI = 0; for (const sl of slots) poolI += sl.light.intensity / Math.PI;
-    const out = { poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck'].indexOf(lastZone) };
+    const tc = triCount();
+    const out = { poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck'].indexOf(lastZone),
+      fogK, fillK, tris: tc.all, flatTris12: tc.flat, reliefTris12: tc.relief, flatShare12: tc.flat + tc.relief > 0 ? tc.flat / (tc.flat + tc.relief) : 0,
+      heads: LAMP_HEADS.filter((h) => !h.same).length, halos: haloMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0) };
+    // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)
+    haloMeshes.forEach((m, i) => { out[`haloOpacity${i}`] = m.material.opacity; out[`haloSize${i}`] = m.material.size; });
     for (const [i, b] of builders.entries()) if (b && typeof b.probe === 'function') { try { copyNumbers(out, `b${i}`, b.probe()); } catch { /* a probe never breaks the room */ } }
     return out;
   }

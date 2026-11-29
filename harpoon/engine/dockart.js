@@ -5,7 +5,7 @@
 
 import { makeRng } from '../logic/rng.js';
 import { stairHeight } from '../logic/levels.js';
-import { GANGWAY } from '../logic/dockmap.js';
+import { GANGWAY, PLACES, DECK_Y } from '../logic/dockmap.js';
 
 // ---- tier (R1, R2, R3, R5, R9) ---------------------------------------------------------------
 
@@ -14,10 +14,13 @@ const TIERS = Object.freeze({
   desktop: Object.freeze({
     name: 'desktop', mapSize: 512, waterVertexMotion: true, waterSegments: 64,
     fogSheets: 8, sprayCards: 24, dustPuffs: 9, figureRings: 'full', shadowMap: 1024, tumblePieces: 12,
+    // sea-3 (02-design.md, Data, tier rows): the geometry kit's cut and the wave-2 counts, phone at or under desktop
+    settVerts: 3, settBand: 1.8, settOuter: 0, plankPairs: false, plankGap: 0.006, plates: 21, rivets: true, figureTris: 4500,
   }),
   phone: Object.freeze({
     name: 'phone', mapSize: 256, waterVertexMotion: false, waterSegments: 1,
     fogSheets: 3, sprayCards: 10, dustPuffs: 4, figureRings: 'halved', shadowMap: 512, tumblePieces: 7,
+    settVerts: 2, settBand: 1.8, settOuter: 0, plankPairs: true, plankGap: 0.01, plates: 13, rivets: false, figureTris: 1500,
   }),
 });
 
@@ -268,6 +271,8 @@ export const MOTION = Object.freeze({
   lightReseat: Object.freeze({ label: 'Light re-seat cross-fade', target: 0.4, unit: 's', tolerancePct: 15 }),
   sailFall: Object.freeze({ label: 'Each sail falls', target: 1.5, unit: 's', tolerancePct: 15 }),
   coinWarm: Object.freeze({ label: 'The coin warms', target: 0.6, unit: 's', tolerancePct: 15 }),
+  // sea-3 wave 1: the zone fog factor cross-fades with the lights (02-design.md, Speeds and dwell)
+  zoneFog: Object.freeze({ label: 'Zone fog factor cross-fade', target: 0.4, unit: 's', tolerancePct: 15 }),
 });
 
 /** A measured value passes if it is within the row's tolerance of target (15% default), or matches exactly when `exact`. */
@@ -587,3 +592,115 @@ export function headTurnStep(yaw, target, dt, maxDegPerS = TAVERN.turnMax) {
 export function rampHeightAt(z) {
   return stairHeight(GANGWAY, (GANGWAY.rect.minX + GANGWAY.rect.maxX) / 2, z);
 }
+
+// ---- sea-3 wave 1: the bar, the light seats, the lamp heads, fog by zone (02-design.md, Data) ---------------------
+
+/**
+ * The hi-fi bar as frozen data (R24 to R29; 02-design.md, Data). The brief's numbers are exact (4500, 1500, 7, 3,
+ * 4.5, 12, 400); `iron`, `light.litToShadow`, `tris` and `zoneDraws` are the design's own starting values.
+ * `light.halo` (security A6): every lamp head's one additive halo, a constant opacity at or under the 0.34 wash cap.
+ */
+export const BAR = Object.freeze({
+  figure: Object.freeze({ trisDesktop: 4500, trisPhone: 1500, draws: 7, sailorDraws: 3 }),
+  creature: Object.freeze({ plates: Object.freeze({ desktop: 21, phone: 13 }), minPlates: 10, brassCatch: 0.12 }),
+  iron: Object.freeze({ trisDesktop: 400, trisPhone: 150, draws: 2, headPx: 4, silhouette: 3.0 }),
+  light: Object.freeze({ litToShadow: 1.6, halo: Object.freeze({ opacity: 0.3, size: 0.5 }) }),
+  barrel: Object.freeze({ contrast: 4.5, headLiftGoal: 0.15 }),
+  plateLabelPx: 12,
+  mapsMs: 400,
+  tris: Object.freeze({ desktop: 220000, phone: 90000 }),
+  flatShareMax: 0.25,
+  zoneDraws: Object.freeze({ quay: 150, 'wharf-street': 110, tavern: 80, 'under-pier': 100, deck: 130, 'yard-breach': 250 }),
+});
+
+const AMB = 0xe8a040; const ARC = 0xcfe9ff;
+/**
+ * The pool's seats by zone, moved out of dock.js (sea-2 values): [x, y, z, intensity (times pi), range, colour].
+ * One move, 0.3 m (02-design.md, Light by zone: "never by more than 0.3 m"): the tavern hearth's seat comes down
+ * from 1.3 to 1.0 m so the fire it stands for is its head. No intensity changes.
+ */
+export const LIGHT_SEATS = Object.freeze({
+  quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 3.0, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)),
+  tavern: Object.freeze([[-24, 1.0, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
+  underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
+  deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [6.2, 4.4, PLACES.gangwayHead.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
+});
+/** The sea-2 intensity of every seat (the reduced-flash table's ceiling: no seat may rise above it). */
+export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]) });
+
+/**
+ * Which seats stand for a flame (R27). The two under-pier fills on the stage's centre line (z -8 and -28) are spill
+ * from the pier lamps above, not a flame: a lantern there would hang at chest height in the walk. The binnacle's
+ * cold lamp is arc white, not amber.
+ */
+export const FLAME_SEATS = Object.freeze({ quay: [0, 1, 2, 3, 4], tavern: [0, 1, 2, 3, 4], underPier: [0, 3, 4], deck: [0, 2, 3, 4] });
+
+/**
+ * The drawn lantern heads (R27; security A6): one per amber flame seat, within 0.3 m of it. `by` names the file
+ * that draws the head (dock.js draws its own; the tavern's two hung lamps and hearth, and the ship's three lamps,
+ * are drawn by tavern.js and pequod.js as shipped). `post` [x, z, top] stands a post; `arm` [x, y, z] runs a
+ * bracket from that point to above the head; `chain` the top of a chain down to it. Every head carries one halo.
+ */
+export const LAMP_HEADS = Object.freeze([
+  { zone: 'quay', seat: 0, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], arm: [-16.0, 3.1, 1.7] },
+  { zone: 'quay', seat: 1, kind: 'hung', by: 'dock', at: [0, 3.2, -18], post: [2.2, -18, 3.75], arm: [2.2, 3.7, -18], chain: 3.7 },
+  { zone: 'quay', seat: 2, kind: 'post', by: 'dock', at: [-14, 2.6, 8], post: [-14, 8.95, 3.05], arm: [-14, 3.0, 8.95], chain: 3.0 },
+  { zone: 'quay', seat: 3, kind: 'post', by: 'dock', at: [0, 3.0, 10], post: [1.2, 10, 3.45], arm: [1.2, 3.4, 10], chain: 3.4 },
+  { zone: 'quay', seat: 4, kind: 'bracket', by: 'dock', at: [5.8, 3.0, -2], arm: [6.0, 3.3, -2] },
+  { zone: 'quay', seat: 'spot', kind: 'post', by: 'dock', at: [5, 3.4, 1], post: [6.2, 1.6, 3.85], arm: [6.2, 3.8, 1.6], chain: 3.8 },
+  { zone: 'tavern', seat: 0, kind: 'hearth', by: 'dock', at: [-24.2, 0.95, -1] },
+  { zone: 'tavern', seat: 1, kind: 'hung', by: 'tavern', at: [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z] },
+  { zone: 'tavern', seat: 2, kind: 'hung', by: 'tavern', at: [-18, 2.0, 5] },
+  { zone: 'tavern', seat: 3, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], same: 'quay:0' },
+  { zone: 'tavern', seat: 4, kind: 'hung', by: 'dock', at: [-22, 2.4, -3], chain: 3.2 },
+  { zone: 'underPier', seat: 0, kind: 'post', by: 'dock', at: [-1, -1.05, -18], post: [-1, -18, -1.2] },
+  { zone: 'underPier', seat: 3, kind: 'bracket', by: 'dock', at: [-2.3, -1.0, -14], arm: [-2.62, -0.75, -14] },
+  { zone: 'underPier', seat: 4, kind: 'bracket', by: 'dock', at: [2.3, -1.0, -22], arm: [2.62, -0.75, -22] },
+  { zone: 'deck', seat: 0, kind: 'fire', by: 'pequod', at: [PLACES.tryworks.x, DECK_Y + 1.0, PLACES.tryworks.z] },
+  { zone: 'deck', seat: 2, kind: 'hung', by: 'pequod', at: [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z] },
+  { zone: 'deck', seat: 3, kind: 'post', by: 'pequod', at: [6.2, 4.4, PLACES.gangwayHead.z] },
+  { zone: 'deck', seat: 4, kind: 'bracket', by: 'pequod', at: [13.45, DECK_Y + 1.5, -27] },
+].map((h) => Object.freeze({ ...h, at: Object.freeze(h.at) })));
+
+/** The fog density factor by zone (02-design.md, Light by zone): the logic's density times this, colour held. */
+const FOG_K = Object.freeze({ quay: 1.0, 'wharf-street': 1.0, pier: 1.0, deck: 1.0, tavern: 0.5, underPier: 0.85, 'under-pier': 0.85 });
+export function zoneFogK(zone) {
+  return Object.prototype.hasOwnProperty.call(FOG_K, zone) ? FOG_K[zone] : 1.0;
+}
+/**
+ * The hemisphere fill's factor by zone (R27: lit surfaces visibly different from the shadowed ones): only ever at or
+ * under the shipped fill (1.0), eased with the lights. Indoors and under the pier the sky's fill falls away so the
+ * lamps carry the light; the quay and pier a little ("the lanterns, not the sky, carry the light", sea-1 B1); the deck,
+ * signed on at dawn, as shipped.
+ */
+const FILL_K = Object.freeze({ quay: 0.6, 'wharf-street': 0.6, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4 });
+export function zoneFillK(zone) {
+  return Object.prototype.hasOwnProperty.call(FILL_K, zone) ? FILL_K[zone] : 1.0;
+}
+
+/** The fog factor `t` seconds into a zone change from `from` to `to`: the lights' own 0.4 s cross-fade, never a step. */
+export function fogKAt(from, to, t) {
+  return from + (to - from) * reseatGainAt(t);
+}
+
+/**
+ * R27's lit-against-shadowed read: per stills zone, a lit patch (inside a lamp's pool) and a shadowed one (in the same
+ * view, about as far from the eye so the fog takes both alike, away from every seat), as world boxes
+ * [x0, x1, y0, y1, z0, z1] (a flat patch has y0 = y1; a wall face has x0 = x1). The pass projects them.
+ */
+export const LIT_READ = Object.freeze({
+  quay: Object.freeze({ lit: Object.freeze([-0.6, 0.6, 0, 0, 9.4, 10.6]), shade: Object.freeze([-4.0, -3.0, 0, 0, 11.0, 12.0]) }),
+  'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-11.0, -10.0, 0, 0, 6.2, 7.2]) }),
+  tavern: Object.freeze({ lit: Object.freeze([-23.0, -22.4, 0, 0, -1.5, -0.5]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }),
+  'under-pier': Object.freeze({ lit: Object.freeze([-2.2, -1.6, -2.4, -2.4, -14.3, -13.7]), shade: Object.freeze([1.6, 2.2, -2.4, -2.4, -14.3, -13.7]) }),
+  deck: Object.freeze({ lit: Object.freeze([5.7, 6.7, 3.2, 3.2, -5.5, -4.5]), shade: Object.freeze([11.0, 12.0, 3.2, 3.2, -6.0, -5.0]) }),
+});
+
+/** The quay's walkable lines (spawn to the pier, to the tavern door, to the gangway foot; the door to the chandler; the quay's edge): the setts are cut within the tier's band of these ([[x, z], [x, z]] segments). */
+export const WALK_LINES = Object.freeze([
+  [[PLACES.spawn.x, PLACES.spawn.z], [0, -1.6]],
+  [[PLACES.spawn.x, PLACES.spawn.z], [PLACES.tavernDoor.x + 0.4, PLACES.tavernDoor.z]],
+  [[PLACES.spawn.x, PLACES.spawn.z], [PLACES.gangwayFoot.x - 0.6, PLACES.gangwayFoot.z + 0.6]],
+  [[PLACES.tavernDoor.x + 0.4, PLACES.tavernDoor.z], [PLACES.chandlerWindow.x, PLACES.chandlerWindow.z - 1]],
+  [[-15.6, -1.4], [3.8, -1.4]],
+].map((s) => Object.freeze(s.map(Object.freeze))));

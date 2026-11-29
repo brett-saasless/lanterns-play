@@ -17,7 +17,10 @@ const PLATE_PAPER = 0xd9cfb8;
 const WHALEBONE = 0xe6ddc6;
 const FOAM = { x0: -40, x1: 40, z0: -64, z1: 4 }; // the mask's world rectangle
 const TILT = (10 * Math.PI) / 180; // the head faces the mark and is tilted 10 degrees up so it takes the lantern
-const HEAD_LIFT = 0.6; // the head's emissive lift: the first dial when fog costs the 4.5 to 1 contrast (the design's 0.15 left it at 3 to 1 in arrival fog)
+// the head's emissive lift: the first dial when fog costs the 4.5 to 1 contrast (the design's 0.15 left it at 3 to 1 in
+// arrival fog). sea-3 R28: the walk down from 0.6 (0.45 tried with the staved cask and its chime) lost the 4.5 to 1 gate
+// at 844x390 (3.73 to 1), so the lift holds at 0.6; the build report gives the table. Gate 4.5 on every size.
+const HEAD_LIFT = 0.6;
 
 function foamMask(size) {
   const c = document.createElement('canvas');
@@ -44,7 +47,7 @@ function foamMask(size) {
 export function createSea(tier, parent) {
   const desktop = !!tier.waterVertexMotion;
   const SIZE = 800;
-  const seg = desktop ? 256 : 1;
+  const seg = desktop ? 128 : 1; // sea-3: 128 on desktop (a 6 m step under a 3 cm swell reads the same as 256's 3 m, at a quarter of the triangles)
   const geo = new THREE.PlaneGeometry(SIZE, SIZE, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const uniforms = {
@@ -52,7 +55,7 @@ export function createSea(tier, parent) {
   };
   let mask = null;
   try {
-    const tex = new THREE.CanvasTexture(foamMask(desktop ? 1024 : 512));
+    const tex = new THREE.CanvasTexture(foamMask(desktop ? 2048 : 1024)); // sea-3: cut at twice sea-2's resolution, so the line holds its edge
     tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
     uniforms.uFoam.value = tex; mask = tex;
   } catch (err) { console.warn('the foam line is not baked:', err && err.message); }
@@ -99,7 +102,9 @@ export function createSea(tier, parent) {
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(0x8a908c).toArray().map((v) => v.toFixed(3)).join(',')}), 1.0 - smoothstep(0.0, ${SWELL.fadeLast.toFixed(1)}, min(ee.x, ee.y)));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 sw = swellAt(vWP);
-        normal = normalize(mat3(viewMatrix) * normalize(vec3(-sw.y * 6.0, 1.0, -sw.z * 6.0)));`);
+        // sea-3: the flat phone plane takes a stronger slope so its swell still shades (no mark is added, only shape)
+        float slopeK = mix(11.0, 6.0, uVertex);
+        normal = normalize(mat3(viewMatrix) * normalize(vec3(-sw.y * slopeK, 1.0, -sw.z * slopeK)));`);
   };
   const water = new THREE.Mesh(geo, mat);
   water.name = 'dock:sea';
@@ -113,9 +118,17 @@ export function createSea(tier, parent) {
   const hoopMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
   const ringMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
   const R = 0.33; const H = 0.9;
-  const body = new THREE.InstancedMesh(new THREE.CylinderGeometry(R, R * 0.92, H, 12, 1, true), woodMat, 3);
-  const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R, 12).rotateX(-Math.PI / 2).translate(0, H / 2 + 0.005, 0), headMat, 3);
-  const hoops = new THREE.InstancedMesh(new THREE.TorusGeometry(R + 0.005, 0.022, 5, 14).rotateX(Math.PI / 2), hoopMat, 6);
+  // sea-3 R9: a staved cask, not a tube: a bilged lathe of 16 staves with a groove at each seam, its ends set in a
+  // pale chime (the staves' ends standing proud round the head), the head recessed 12 mm inside it.
+  const STAVES = 16;
+  const bilge = []; for (let i = 0; i <= 8; i++) { const f = i / 8; const yy = -H / 2 + H * f; bilge.push(new THREE.Vector2(R * (0.9 + 0.1 * Math.sin(Math.PI * f)), yy)); }
+  const caskGeo = new THREE.LatheGeometry(bilge, STAVES * 2);
+  { const p = caskGeo.attributes.position; const ring = STAVES * 2 + 1;
+    for (let i = 0; i < p.count; i++) { if ((i % ring) % 2 === 0) { p.setX(i, p.getX(i) * 0.982); p.setZ(i, p.getZ(i) * 0.982); } }
+    caskGeo.computeVertexNormals(); }
+  const body = new THREE.InstancedMesh(caskGeo, woodMat, 3);
+  const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R * 0.9, 16).rotateX(-Math.PI / 2).translate(0, H / 2 - 0.012, 0), headMat, 3);
+  const hoops = new THREE.InstancedMesh(new THREE.TorusGeometry(R * 0.985, 0.022, 5, 18).rotateX(Math.PI / 2), hoopMat, 9);
   const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.5, 0.66, 20).rotateX(-Math.PI / 2), ringMat, 3);
   for (const m of [body, heads, hoops, rings]) { m.frustumCulled = false; m.name = 'dock:barrels'; parent.add(m); }
   const o = new THREE.Object3D(); const part = new THREE.Object3D(); const mtx = new THREE.Matrix4();
@@ -130,9 +143,13 @@ export function createSea(tier, parent) {
       o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
       body.setMatrixAt(i, o.matrixWorld); heads.setMatrixAt(i, o.matrixWorld);
       for (const [j, dy] of [-0.24, 0.24].entries()) {
-        part.position.set(0, dy, 0); part.updateMatrix();
+        part.position.set(0, dy, 0); part.scale.set(1, 1, 1); part.updateMatrix();
         hoops.setMatrixAt(i * 2 + j, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
       }
+      // the chime: the hoop torus at the head's rim, slimmer (scaled to the chime's radius, at the head's end)
+      part.position.set(0, H / 2 - 0.006, 0); part.scale.set(0.914, 1, 0.914); part.updateMatrix();
+      hoops.setMatrixAt(6 + i, mtx.multiplyMatrices(o.matrixWorld, part.matrix));
+      part.scale.set(1, 1, 1);
       part.position.set(0, 0, 0);
       o.position.set(b.x, -0.075, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
       rings.setMatrixAt(i, o.matrix);

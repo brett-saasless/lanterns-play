@@ -129,3 +129,270 @@ export function strand(kind, a, b, r = 0.025, sides = 5) {
   g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   return g;
 }
+
+// ---- sea-3 wave 1 (02-design.md, The geometry kit): depth under the line --------------------------------------
+// Beside the maps, as stone.js pairs its ashlar with cut geometry: planking, setts, moulding, chamfer and lapped.
+// Each returns one mergeable geometry (position, normal, uv at TILE scale) that mergeGeo joins into one draw. The
+// engraved canvases are unchanged; the line now sits on a form. Seeded only (no clock, no built-in random).
+
+/** A tiny seeded source for the kit's own jitter (mulberry32). */
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+/** Flat-shaded faces into one non-indexed geometry: tri(a, b, c, ua, ub, uc), quad(a, b, c, d, ua, ub, uc, ud) (counter-clockwise from outside). */
+function faces() {
+  const pos = []; const nor = []; const uv = [];
+  const e1 = new THREE.Vector3(); const e2 = new THREE.Vector3();
+  function tri(a, b, c, ua, ub, uc) {
+    e1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); e2.set(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    e1.cross(e2); const l = e1.length() || 1; e1.multiplyScalar(1 / l);
+    for (const [p, u] of [[a, ua], [b, ub], [c, uc]]) { pos.push(p[0], p[1], p[2]); nor.push(e1.x, e1.y, e1.z); uv.push(u[0], u[1]); }
+  }
+  return {
+    tri,
+    quad(a, b, c, d, ua, ub, uc, ud) { tri(a, b, c, ua, ub, uc); tri(a, c, d, ua, uc, ud); },
+    geo() {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      return g;
+    },
+  };
+}
+
+/**
+ * Extrudes a 2D section along a straight run. section: [[a, b], ...] in the run's cross axes (counter-clockwise seen
+ * from the run's end); place(a, b, s) -> [x, y, z] maps a section point at distance s along the run. `closed` joins
+ * the last point to the first; `caps` closes the two ends with a fan. uv: u along the run, v round the section, both
+ * in metres over `tile`.
+ */
+function extrude(F, section, len, place, { closed = true, caps = true, tile = 1, u0 = 0, v0 = 0 } = {}) {
+  const n = section.length; const edges = closed ? n : n - 1;
+  let per = v0;
+  for (let i = 0; i < edges; i++) {
+    const p = section[i]; const q = section[(i + 1) % n];
+    const seg = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const va = per / tile; const vb = (per + seg) / tile; per += seg;
+    F.quad(place(p[0], p[1], 0), place(q[0], q[1], 0), place(q[0], q[1], len), place(p[0], p[1], len), [u0, va], [u0, vb], [u0 + len / tile, vb], [u0 + len / tile, va]);
+  }
+  if (caps) {
+    const c = section.reduce((m, p) => [m[0] + p[0] / n, m[1] + p[1] / n], [0, 0]);
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const p = section[i]; const q = section[(i + 1) % n];
+      const uvOf = (x) => [x[0] / tile, x[1] / tile];
+      F.tri(place(c[0], c[1], 0), place(q[0], q[1], 0), place(p[0], p[1], 0), uvOf(c), uvOf(q), uvOf(p));
+      F.tri(place(c[0], c[1], len), place(p[0], p[1], len), place(q[0], q[1], len), uvOf(c), uvOf(p), uvOf(q));
+    }
+  }
+}
+
+/** The run of a box: its longest axis, and the two cross axes in counter-clockwise order. */
+function runOf(x0, x1, y0, y1, z0, z1) {
+  const w = x1 - x0; const h = y1 - y0; const d = z1 - z0;
+  if (w >= h && w >= d) return { len: w, a: [y0, y1], b: [z0, z1], place: (a, b, s) => [x0 + s, a, b] };
+  if (d >= h) return { len: d, a: [x0, x1], b: [y0, y1], place: (a, b, s) => [a, b, z0 + s] };
+  return { len: h, a: [z0, z1], b: [x0, x1], place: (a, b, s) => [b, y0 + s, a] };
+}
+
+/** `slab` with its long edges cut back by `c` (12 mm by default), so a beam or a pile catches a lit edge and a dark one. */
+export function chamfer(kind, x0, x1, y0, y1, z0, z1, c = 0.012) {
+  const r = runOf(x0, x1, y0, y1, z0, z1);
+  const [a0, a1] = r.a; const [b0, b1] = r.b;
+  const k = Math.min(c, (a1 - a0) * 0.3, (b1 - b0) * 0.3);
+  const sec = [[a0 + k, b0], [a1 - k, b0], [a1, b0 + k], [a1, b1 - k], [a1 - k, b1], [a0 + k, b1], [a0, b1 - k], [a0, b0 + k]];
+  const F = faces();
+  extrude(F, sec, r.len, r.place, { tile: TILE[kind] || 1 });
+  return F.geo();
+}
+
+/**
+ * Lays boards one by one over x0..x1, z0..z1 with their tops at y: each a chamfered board `board` wide (two side by
+ * side on the phone tier: `pairs`), its own seeded length (butt joints staggered), `gap` between boards, `thick`
+ * deep, and a 2 to 4 mm lift at one end on a seeded few. `run` 'x' or 'z' is the boards' length direction.
+ * Returns { geo, backing }: backing is the lamp-black plane 30 mm below the tops that the gaps show (null if
+ * `backing: false`, the one place a gap is a real hole).
+ */
+export function planking({ x0, x1, z0, z1, y = 0, board = 0.18, gap = 0.006, thick = 0.05, run = 'x', pairs = false, seed = 1, backing = true, lengths = [2.4, 4.2] }) {
+  const rng = seeded(seed);
+  const F = faces();
+  const bw = pairs ? board * 2 : board;
+  const along = run === 'x' ? [x0, x1] : [z0, z1];
+  const across = run === 'x' ? [z0, z1] : [x0, x1];
+  const c = Math.min(0.008, bw * 0.08);
+  const T = TILE.plank;
+  for (let k = 0, a = across[0]; a + bw * 0.5 < across[1]; k++, a += bw + gap) {
+    const aw = Math.min(bw, across[1] - a);
+    let s = along[0] - rng() * (lengths[1] - lengths[0]);
+    const uOff = (k * 0.5) % 1;
+    while (s < along[1]) {
+      const L = lengths[0] + rng() * (lengths[1] - lengths[0]);
+      const s0 = Math.max(along[0], s); const s1 = Math.min(along[1], s + L);
+      s += L + gap;
+      if (s1 - s0 < 0.05) continue;
+      const lift = rng() < 0.12 ? 0.002 + rng() * 0.002 : 0;
+      const liftEnd = rng() < 0.5 ? 0 : 1;
+      const len = s1 - s0;
+      const sec0 = [[0, -thick], [aw, -thick], [aw, -c], [aw - c, 0], [c, 0], [0, -c]];
+      const sec = run === 'x' ? sec0.reverse() : sec0; // outward faces either way (the cross axes swap with the run)
+      const place = (u, v, t) => {
+        const yy = y + v + lift * (liftEnd ? t / len : 1 - t / len);
+        return run === 'x' ? [s0 + t, yy, a + u] : [a + u, yy, s0 + t];
+      };
+      const F2 = faces();
+      extrude(F2, sec, len, place, { closed: false, caps: true, tile: T });
+      // the grain runs along the board, kept between the map's painted butt joints (they are geometry now)
+      const g = F2.geo(); const uv = g.attributes.uv; const p = g.attributes.position;
+      for (let i = 0; i < uv.count; i++) {
+        const t = (run === 'x' ? p.getX(i) : p.getZ(i)) - s0; const u = (run === 'x' ? p.getZ(i) : p.getX(i)) - a;
+        uv.setXY(i, uOff + u / T, 0.135 + 0.23 * Math.max(0, Math.min(1, t / len)) + (k % 3));
+      }
+      appendGeo(F, g);
+    }
+  }
+  const geo = F.geo();
+  let back = null;
+  if (backing) {
+    back = new THREE.PlaneGeometry(x1 - x0, z1 - z0); back.rotateX(-Math.PI / 2); back.translate((x0 + x1) / 2, y - 0.03, (z0 + z1) / 2);
+  }
+  return { geo, backing: back };
+}
+
+/** Appends a non-indexed geometry's triangles to a face builder (keeps their normals and uv). */
+function appendGeo(F, g) {
+  const p = g.attributes.position; const u = g.attributes.uv;
+  for (let i = 0; i < p.count; i += 3) {
+    const v = (j) => [p.getX(i + j), p.getY(i + j), p.getZ(i + j)]; const t = (j) => [u.getX(i + j), u.getY(i + j)];
+    F.tri(v(0), v(1), v(2), t(0), t(1), t(2));
+  }
+}
+
+/** Distance from (x, z) to the segment a-b ([x, z] each). */
+function segDist(x, z, a, b) {
+  const dx = b[0] - a[0]; const dz = b[1] - a[1]; const l2 = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));
+  return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t));
+}
+
+/**
+ * The cobble: a grid of domed setts over rect {minX, maxX, minZ, maxZ}, `size` [across x, along z] with a seeded 8
+ * percent size variation and a recessed joint. A sett is cut only where `near(x, z)` says so (within the tier's band
+ * of a walkable line); `verts` (3 or 5) is its grid a side. The dome's normals are the dome's own, so a 3 by 3 sett
+ * still rakes the light. Each sett's uv takes one stone of the cobble map, so the hatch crosses the dome. Returns
+ * one geometry (indexed), or null when nothing was near.
+ */
+export function setts({ rect, size = [0.11, 0.18], dome = 0.02, joint = 0.008, verts = 3, near = () => true, y = 0.003, seed = 7, backing = null }) {
+  const rng = seeded(seed);
+  const pos = []; const nor = []; const uv = []; const idx = [];
+  const n = Math.max(2, verts | 0);
+  for (let r = 0, z = rect.minZ; z < rect.maxZ - 0.02; r++) {
+    const sz = size[1] * (0.92 + rng() * 0.16);
+    const off = (r % 2) * size[0] * 0.5; // a running bond
+    for (let x = rect.minX - off; x < rect.maxX - 0.02; ) {
+      const sx = size[0] * (0.92 + rng() * 0.16);
+      const ax = Math.max(rect.minX, x) + joint / 2; const bx = Math.min(rect.maxX, x + sx) - joint / 2;
+      const az = z + joint / 2; const bz = Math.min(rect.maxZ, z + sz) - joint / 2;
+      x += sx;
+      if (bx - ax < 0.03 || bz - az < 0.03 || !near((ax + bx) / 2, (az + bz) / 2)) continue;
+      const h = dome * (0.8 + rng() * 0.4);
+      if (backing) backing.push([ax - joint / 2 - 0.002, bx + joint / 2 + 0.002, az - joint / 2 - 0.002, bz + joint / 2 + 0.002]);
+      const cu = (Math.floor(rng() * 5) + 0.5) / 5; const cv = (Math.floor(rng() * 5) + 0.5) / 5;
+      const base = pos.length / 3;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const fu = i / (n - 1); const fv = j / (n - 1); const du = fu * 2 - 1; const dv = fv * 2 - 1;
+        const k = Math.max(0, 1 - du * du) * Math.max(0, 1 - dv * dv); // the dome, 1 at the centre, 0 at the edge
+        pos.push(ax + (bx - ax) * fu, y + h * k, az + (bz - az) * fv);
+        // the dome's slope: d/du of h(1-u^2)(1-v^2) over the sett's half widths
+        const gx = (-2 * du * (1 - dv * dv) * h) / ((bx - ax) / 2); const gz = (-2 * dv * (1 - du * du) * h) / ((bz - az) / 2);
+        const l = Math.hypot(gx, 1, gz) || 1; nor.push(-gx / l, 1 / l, -gz / l);
+        uv.push(cu + du * 0.1, cv + dv * 0.1);
+      }
+      for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+        const a = base + j * n + i; const b = a + 1; const c = a + n; const d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    z += sz;
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+/** The lamp-black joint under a set of setts (the rectangles `setts` collected in its `backing` list), `y` metres up. */
+export function jointPlane(rects, y = 0.001) {
+  const pos = []; const nor = []; const uv = []; const idx = [];
+  for (const [x0, x1, z0, z1] of rects) {
+    const b = pos.length / 3;
+    pos.push(x0, y, z0, x1, y, z0, x0, y, z1, x1, y, z1); nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0); uv.push(0, 0, 1, 0, 0, 1, 1, 1);
+    idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+/** A `near` test for setts: within `band` metres of any of `lines` ([[x, z], [x, z]] segments). */
+export function nearLines(lines, band) {
+  return (x, z) => lines.some(([a, b]) => segDist(x, z, a, b) <= band);
+}
+
+/** The moulding profiles, [out, up] in metres from the wall face (a section seen end on). */
+export const PROFILE = Object.freeze({
+  bead: Object.freeze([[0, 0], [0.012, 0.004], [0.022, 0.016], [0.024, 0.03], [0.02, 0.044], [0.01, 0.054], [0, 0.058]]),
+  ogee: Object.freeze([[0, 0], [0.03, 0], [0.034, 0.014], [0.028, 0.03], [0.016, 0.044], [0.012, 0.06], [0.02, 0.074], [0.022, 0.09], [0, 0.09]]),
+  chamferStop: Object.freeze([[0, 0], [0.04, 0], [0.04, 0.03], [0.02, 0.05], [0, 0.05]]),
+});
+
+/**
+ * Sweeps a profile along a polyline `points` ([x, y, z] each) lying on a wall whose outward normal is `out`
+ * ([x, y, z], unit): door and window surrounds, a sign's frame, a rail cap. The profile's `up` axis is the side of
+ * the path given by `side` ('left' or 'right' of the run, seen from outside). uv runs along its length.
+ */
+export function moulding(points, profile = 'bead', { out = [1, 0, 0], kind = 'timber', side = 'left', scale = 1 } = {}) {
+  const prof = (PROFILE[profile] || PROFILE.bead).map(([o, u]) => [o * scale, u * scale]);
+  const F = faces();
+  const O = new THREE.Vector3(...out).normalize();
+  let u0 = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const A = new THREE.Vector3(...points[i]); const B = new THREE.Vector3(...points[i + 1]);
+    const dir = B.clone().sub(A); const len = dir.length(); if (len < 1e-4) continue; dir.normalize();
+    const up = new THREE.Vector3().crossVectors(O, dir).multiplyScalar(side === 'left' ? 1 : -1);
+    const sec = side === 'left' ? prof.slice().reverse() : prof; // outward faces on either side
+    const place = (o, u, s) => { const p = A.clone().addScaledVector(dir, s).addScaledVector(O, o).addScaledVector(up, u); return [p.x, p.y, p.z]; };
+    extrude(F, sec.map(([o, u]) => [o, u]), len, place, { closed: true, caps: true, tile: TILE[kind] || 1, u0 });
+    u0 += len / (TILE[kind] || 1);
+  }
+  return F.geo();
+}
+
+/**
+ * Lofts overlapping strakes: `profile` is the section of the surface, [out, up] points from bottom to top, swept
+ * straight along `run` ([x, y, z] start and end, the surface's outward normal `out`); it is cut into `strakes` bands,
+ * each standing `lap` proud of the one above at its lower edge, its edge face turned down. The hull's planking
+ * (wave 3) and the pattern nautilus.js follows for its plates (wave 2).
+ */
+export function lapped({ profile, strakes = 6, lap = 0.03, run = [[0, 0, 0], [1, 0, 0]], out = [0, 0, 1], kind = 'timber' }) {
+  const F = faces();
+  const A = new THREE.Vector3(...run[0]); const B = new THREE.Vector3(...run[1]);
+  const dir = B.clone().sub(A); const len = dir.length(); dir.normalize();
+  const O = new THREE.Vector3(...out).normalize(); const U = new THREE.Vector3().crossVectors(dir, O).normalize().multiplyScalar(-1);
+  // arc-length samples of the profile
+  const pts = profile.map(([o, u]) => [o, u]);
+  const at = (f) => { const i = Math.min(pts.length - 2, Math.floor(f * (pts.length - 1))); const t = f * (pts.length - 1) - i; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]; };
+  for (let s = 0; s < strakes; s++) {
+    const f0 = s / strakes; const f1 = (s + 1) / strakes;
+    const lo = at(f0); const hi = at(Math.min(1, f1 + 0.15 / strakes));
+    const sec = [[lo[0], lo[1]], [lo[0] + lap, lo[1]], [hi[0] + lap * 0.15, hi[1]], [hi[0], hi[1]]].reverse();
+    const place = (o, u, t) => { const p = A.clone().addScaledVector(dir, t).addScaledVector(O, o).addScaledVector(U, u); return [p.x, p.y, p.z]; };
+    extrude(F, sec, len, place, { closed: true, caps: false, tile: TILE[kind] || 1 });
+  }
+  return F.geo();
+}
