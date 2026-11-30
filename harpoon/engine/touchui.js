@@ -1,7 +1,7 @@
 // The touch overlay (layout C): builds the on-screen controls in `root` and drives controls.touch.
 // Thin DOM glue only: the stick maths and which buttons show live in logic/touchmap.js.
 import { visibleControls, stickFromPoint, swipedEnough, lookHintState } from '../logic/touchmap.js';
-import { ICONS } from './touchicons.js';
+import { ICONS, USE_PICTURES } from './touchicons.js';
 
 const HINT_FADE_MS = 400; // the hint's fade out after the first swipe (index.html .lookhint transition)
 
@@ -181,11 +181,12 @@ export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
       if (off && !els[name].hidden) releaseAllOn(els[name]); // a control that hides lets go of its finger
       els[name].hidden = off;
     }
-    // E's picture: a hand, or a foot for the Knight's Walk leap (logic/touchmap.js useIcon); swapped only on a change
-    const icon = ctx.useIcon === 'foot' ? 'foot' : 'hand';
+    // E's picture: whichever logic/touchmap.js useIcon names (a hand; a foot for the Knight's Walk leap; spectacles at
+    // anything to read), drawn from touchicons.js USE_PICTURES, a name it lacks as the hand; swapped only on a change
+    const icon = Object.hasOwn(USE_PICTURES, ctx.useIcon) ? ctx.useIcon : 'hand';
     if (icon !== eIcon) {
       eIcon = icon;
-      els.e.innerHTML = icon === 'foot' ? ICONS.foot : ICONS.e;
+      els.e.innerHTML = USE_PICTURES[icon];
       els.e.dataset.icon = icon;
     }
     // the hint: counts and shows only in play on touch with no cut scene (ctx.dt: this frame's seconds)

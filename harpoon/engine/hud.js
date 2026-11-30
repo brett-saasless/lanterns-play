@@ -106,6 +106,21 @@ export function drawnTool(held, drawn, swapLeft, swapTo) {
 }
 
 /**
+ * Whether the viewmodel shows anything in hand, pure so a test can drive it. On the dock, sim.waves.kit is 'slung' from
+ * arrival until signing on (dock.js seatTitle, stowCarbine): it names the carbine on the warden's back, not the hand. The
+ * contest iron (stage 0) and Queequeg's own (stage 1) are both put in hand while the kit is still 'slung', so the slung
+ * kit empties the hand only while the weapon in hand is that slung carbine (the owner, 2026-11-30: "when you gain the
+ * harppo, it shoudl show in your hand like other weapons"). The glass up empties it whatever is held (R6 item 2).
+ */
+export function handShown(sim, weapon) {
+  const w = sim && sim.waves;
+  if (!w) return true;
+  if (w.glass && w.glass.up) return false;
+  if (w.kit === 'slung') return !!(weapon && weapon.name === 'harpoon');
+  return true;
+}
+
+/**
  * lookKey (optional): the settings key the Look speed slider drives now ('sensitivity' for the
  * mouse, 'touchSensitivity' in touch mode); the slider writes and shows that one.
  */

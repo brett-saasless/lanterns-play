@@ -12,7 +12,7 @@ import { createTinCup } from './tincup.js';
 import { createBraid } from './braid.js';
 import { createHandLamp } from './handlamp.js'; // the castle's hand lantern (logic/lantern.js)
 import { createHarpoonTool } from './harpoonview.js'; // sea-2 R11: Melville's iron, the seventh tool
-import { drawnTool } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
+import { drawnTool, handShown } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
 
 const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon']; // the tools with a model of their own; anything else is the carbine
 
@@ -272,9 +272,10 @@ export function createViewmodel(aspect, worldCamera) {
    * pickup, a restore or Try again the model and the plate agree.
    */
   function update(dt, player, weapon, sim) {
-    // sea-1-dock R6: slung (dock.js seatTitle/arrive) - no carbine viewmodel shows in hand.
+    // sea-1-dock R6: slung (dock.js seatTitle/arrive) - no carbine viewmodel shows in hand; but the harpoon put in hand
+    // while the carbine is still slung (the contest, Queequeg's own before signing on) shows (hud.js handShown).
     // R6 item 2: nor while the glass is up - both hands are on the telescope, not the weapon.
-    rig.visible = !(sim && sim.waves && (sim.waves.kit === 'slung' || (sim.waves.glass && sim.waves.glass.up)));
+    rig.visible = handShown(sim, weapon);
     if (!rig.visible) return;
     rig.scale.setScalar(seatScale); // D9: the short-viewport seat shrink, every tool alike
     const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : null;
@@ -352,17 +353,50 @@ export function createViewmodel(aspect, worldCamera) {
       const root = tools[weaponName] ? tools[weaponName].group : gun;
       if (!root.visible) return null;
       scene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(root);
-      if (box.isEmpty()) return null;
+      // (harpoon-hand) the drawn triangles' edges themselves, not the box's corners: a long tool (the harpoon's pole runs out
+      // of the frame) has box corners far off its line and behind the eye, which project to nonsense. Only shown meshes
+      // count; each edge is cut at the near plane, projected and clipped to the view, so the rectangle is what is on screen.
       const W = typeof innerWidth === 'number' ? innerWidth : 1; const H = typeof innerHeight === 'number' ? innerHeight : 1;
-      const v = new THREE.Vector3();
+      const a = new THREE.Vector3(); const b = new THREE.Vector3(); const q = new THREE.Vector3();
       let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
-      for (const cx of [box.min.x, box.max.x]) for (const cy of [box.min.y, box.max.y]) for (const cz of [box.min.z, box.max.z]) {
-        v.set(cx, cy, cz).project(camera);
-        const px = (v.x * 0.5 + 0.5) * W; const py = (1 - (v.y * 0.5 + 0.5)) * H;
-        x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
-      }
+      const near = -camera.near;
+      const shown = (o) => { for (let n = o; n && n !== scene; n = n.parent) if (!n.visible) return false; return true; };
+      const toScreen = (p) => { q.copy(p).applyMatrix4(camera.projectionMatrix); return [(q.x * 0.5 + 0.5) * W, (1 - (q.y * 0.5 + 0.5)) * H]; };
+      const edge = (pa, pb) => { // pa, pb in view space
+        let A = pa; let B = pb;
+        if (A.z > near && B.z > near) return;
+        if (A.z > near || B.z > near) { const k = (near - A.z) / (B.z - A.z); const c = A.clone().lerp(B, k); if (A.z > near) A = c; else B = c; }
+        const [ax, ay] = toScreen(A); const [bx, by] = toScreen(B);
+        let t0 = 0; let t1 = 1; const dx = bx - ax; const dy = by - ay; // Liang-Barsky against the view's rectangle
+        for (const [pp, qq] of [[-dx, ax], [dx, W - ax], [-dy, ay], [dy, H - ay]]) {
+          if (pp === 0) { if (qq < 0) return; continue; }
+          const r = qq / pp; if (pp < 0) { if (r > t1) return; if (r > t0) t0 = r; } else { if (r < t0) return; if (r < t1) t1 = r; }
+        }
+        for (const t of [t0, t1]) { const px = ax + dx * t; const py = ay + dy * t; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+      };
+      camera.updateMatrixWorld();
+      const view = new THREE.Matrix4();
+      root.traverse((m) => {
+        if (!m.isMesh || !m.geometry || !m.geometry.attributes.position || !shown(m)) return;
+        const pos = m.geometry.attributes.position; const idx = m.geometry.index;
+        view.multiplyMatrices(camera.matrixWorldInverse, m.matrixWorld);
+        const n = idx ? idx.count : pos.count;
+        const at = (i, out) => out.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(view);
+        const c = new THREE.Vector3();
+        for (let i = 0; i + 2 < n; i += 3) { at(i, a); at(i + 1, b); at(i + 2, c); edge(a, b); edge(b, c); edge(c, a); }
+      });
+      if (!(x1 > x0 && y1 > y0)) return null;
       return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    },
+    /**
+     * (harpoon-hand) the tool in hand and whether it is drawn now: { tool, shown } (plain values). shown is false while the
+     * rig is hidden (the slung carbine, the glass up), and for the harpoon while its iron is out of the hand.
+     */
+    hand() {
+      const t = tools[weaponName];
+      let shown = !!rig.visible && !!(t ? t.group.visible : gun.visible);
+      if (shown && t && t.hand) shown = !!t.hand().visible;
+      return { tool: weaponName, shown };
     },
     setSpecs,
     /**

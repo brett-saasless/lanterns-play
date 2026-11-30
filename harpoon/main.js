@@ -1116,7 +1116,7 @@ async function boot() {
       sceneSkippable: !!cut && cut.skippable !== false, // the bloom, the crater, the vault, the castle's strike: not the pyre or the triumph
       film: !!cut && cut.kind === 'cutaway', // the werewolf cutaway: SKIP alone over the film
       weaponCount: carried(sim).length, // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
-      useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, else a hand
+      useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, spectacles at anything to read, else a hand
       scene: !!cut || theEnd, // any cut scene: the look hint holds (and does not count) under it
       dt, // the look hint counts the seconds of play
     });

@@ -153,21 +153,46 @@ function ironMeshes(L, shaftR, phone = false) {
   return g;
 }
 
-/** The hand tool (viewmodel.js's seventh). At the right shoulder, the head a hand's width right of and below the crosshair. */
+/**
+ * The hand tool (viewmodel.js's seventh). Held at the lower right like a whaleman's iron poised at the shoulder: the head
+ * forward and a little up, right of and just below the crosshair, the pole running back past the hand and out of the
+ * frame's right edge above the weapon plate (harpoon-hand, the owner 2026-11-30: "it shoudl show in your hand like other
+ * weapons"). Two seats: the short view's (viewmodel.js D9 shrinks and drops the rig under 400 px tall, which this seat
+ * answers to, so the pole clears the plate at 667x320 and 844x390) and the tall view's (the same pose 0.1 m lower).
+ */
+export const HAND_POSE = Object.freeze({
+  L: 0.9, // metres, the hand iron's length (the head and the forward pole in frame; the butt is out of it)
+  shaftR: 0.012,
+  restShort: Object.freeze([0.22, 0.25, -0.4]), // in the rig, under SHORT_VIEW_PX (the rig's scale under 1)
+  restTall: Object.freeze([0.22, 0.15, -0.4]),
+  pitch: 0.04, // the head up (radians)
+  yaw: 0.4, // the head turned in toward the crosshair
+  roll: 1.3, // the flat head turned to face the eye, so its two flues read
+  swayRate: 1.5, // rad/s standing (a 4.2 s breath, braid.js's clock); 6 rad/s walking
+  swayWalkRate: 6,
+  swayM: 0.004, // metres of rise and fall
+  swayRad: 0.012, // radians of nod
+  throwReach: 0.45, // metres forward along the iron at the arm's end
+});
+
 export function createHarpoonTool() {
+  const P = HAND_POSE;
   const group = new THREE.Group();
   const holder = new THREE.Group();
+  holder.rotation.order = 'YXZ';
   group.add(holder);
-  const iron = ironMeshes(0.8, 0.012, tierNow().name === 'phone');
+  const iron = ironMeshes(P.L, P.shaftR, tierNow().name === 'phone');
   holder.add(iron);
   HAND = count(iron);
-  const REST = [0.06, 0.06, -0.35]; // right shoulder, low, behind the rig's seat
-  holder.position.set(REST[0], REST[1], REST[2]);
-  holder.rotation.set(0.3, -0.1, 0); // head up and turned a little in, still right of and below the crosshair
+  const fwd = [-Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), -Math.cos(P.yaw) * Math.cos(P.pitch)]; // the way the head points, in the rig
+  const seat = () => (group.parent && group.parent.scale && group.parent.scale.x < 1 ? P.restShort : P.restTall);
+  const pose = (dx, dy, dz, nod) => { const r = seat(); holder.position.set(r[0] + dx, r[1] + dy, r[2] + dz); holder.rotation.set(P.pitch + nod, P.yaw, P.roll); };
+  pose(0, 0, 0, 0);
   let throwT = -1; // seconds into the throw's arm, or -1
   let outT = 0; // how long the iron has been out in the world (flight, haul, stuck)
   let back = 1; // 0 empty hand .. 1 iron in hand (it rises over RETURN_S once home)
   let sway = 0;
+  let reduced = false;
 
   function cancel() { throwT = -1; outT = 0; back = 1; holder.visible = true; }
 
@@ -175,23 +200,28 @@ export function createHarpoonTool() {
     const h = sim && sim.waves && sim.waves.harpoon;
     const out = !!(h && (h.flight || h.haul || (h.stands && h.stands.target !== 'mark')));
     if (throwT >= 0) throwT += dt;
-    if (out) { outT += dt; back = 0; } else { outT = 0; back = Math.min(1, back + dt / RETURN_S); }
     const arm = throwT >= 0 && throwT < THROW_ARM_S ? Math.sin((throwT / THROW_ARM_S) * Math.PI * 0.5) : 0;
+    // the logic puts the iron in flight the frame it is thrown: the arm still plays out in the hand, not lowered (harpoon-hand)
+    if (out) { outT += dt; if (!(arm > 0)) back = 0; } else { outT = 0; back = Math.min(1, back + dt / RETURN_S); }
     if (throwT >= THROW_ARM_S && !out) throwT = -1;
     holder.visible = !out || arm > 0;
-    sway += dt * (player && player.moving ? 6 : 1.5);
+    sway += dt * (player && player.moving ? P.swayWalkRate : P.swayRate);
+    const s = reduced ? 0 : Math.sin(sway);
     const rise = (1 - smooth(back)) * -0.35; // an empty hand lowers it out of view, then it comes back up
-    holder.position.set(REST[0], REST[1] + rise + 0.004 * Math.sin(sway), REST[2] - arm * 0.45);
-    holder.rotation.x = 0.3 + arm * 0.1;
+    const k = arm * P.throwReach; // the arm drives the iron out along its own line
+    pose(fwd[0] * k, fwd[1] * k + rise + P.swayM * s + arm * 0.03, fwd[2] * k, P.swayRad * s + arm * 0.06);
+    return { arm, back, out };
   }
 
   return {
     group, update, cancel,
     onEvent(ev) { if (ev && ev.type === 'harpoonThrow') throwT = 0; },
-    setReducedFlash() { /* nothing flashes */ },
+    setReducedFlash(v) { reduced = !!v; }, // nothing flashes; the reduced-motion setting stills the sway
     setConfig() { /* the logic owns every number */ },
     setActive(on) { group.visible = !!on; if (!on) cancel(); },
     probe: () => { const c = count(iron); return { handTris: c.triangles, handMeshes: c.meshes }; },
+    /** (harpoon-hand) what the hand shows now, plain values: the iron drawn, how far up it is (0 lowered .. 1 seated), the throw's arm. */
+    hand: () => ({ visible: group.visible && holder.visible, back: smooth(back), arm: throwT >= 0 && throwT < THROW_ARM_S ? throwT / THROW_ARM_S : 0 }),
     dispose() { freeTree(group, kitKeep()); },
   };
 }
