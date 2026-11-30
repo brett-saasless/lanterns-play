@@ -237,13 +237,20 @@ export const TAVERN_FURNITURE = f([
   { id: 'bench3', kind: 'bench', x: -24.0, z: 7.3, yaw: 0 },
   { id: 'table3', kind: 'table', x: -24.0, z: 6.65, yaw: 0 },
 ]);
+/**
+ * The Spouter-Inn's fireplace (the critic fix round; the owner's T1b, 2026-11-29: "move the tavern hearth against a
+ * wall, with a chimney breast"): a brick chimney breast on the room's west wall, 2 m wide and 0.75 m out from it, floor
+ * to ceiling, under the roof's ridge (z 0.8), in the clear stretch of wall between the two tables there. `rect` is the
+ * breast itself: solid (dockProps below, through the kit), and what engine/tavern.js draws its fireplace to.
+ */
+export const TAVERN_HEARTH = f({ rect: R(-28, -27.25, -0.2, 1.8), h: 3.2 });
 /** The tavern's two walking lines that must stay clear (door to bar, door to hearth), as [[x, z], [x, z]]. */
 export const TAVERN_PATHS = f([
   [[-16, 2], [-20, 1.6]], // the door to the bar's front, at the lay tickets' spike
-  [[-16, 2], [-23.2, -1]], // the door to the hearth's kerb
+  [[-16, 2], [-26.3, 0.8]], // the door to the hearth's kerb: the hearthstone's edge is at x -26.7, a warden's radius short of where the line ends
 ]);
 
-/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables. */
+/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; and last the tavern's chimney breast. */
 export function dockProps() {
   return [
     aabb(-14.6, -13.4, 3.4, 4.6, 1.6, 'knotBoard'),
@@ -261,6 +268,8 @@ export function dockProps() {
     aabb(PLACES_FORE.x - 0.3, PLACES_FORE.x + 0.3, PLACES_FORE.z - 0.3, PLACES_FORE.z + 0.3, 0.4, 'foreMast'),
     aabb(PLACES_MIZZEN.x - 0.3, PLACES_MIZZEN.x + 0.3, PLACES_MIZZEN.z - 0.3, PLACES_MIZZEN.z + 0.3, 0.4, 'mizzenMast'),
     aabb(PLACES_BELL.x - 0.4, PLACES_BELL.x + 0.4, PLACES_BELL.z - 0.2, PLACES_BELL.z + 0.2, 1.6, 'bell'),
+    // the critic fix round: the tavern's chimney breast on the west wall (TAVERN_HEARTH), solid like the wall it stands on
+    aabb(TAVERN_HEARTH.rect.minX, TAVERN_HEARTH.rect.maxX, TAVERN_HEARTH.rect.minZ, TAVERN_HEARTH.rect.maxZ, TAVERN_HEARTH.h, 'hearth'),
   ];
 }
 

@@ -1,9 +1,9 @@
 // sea-2 R14, rebuilt in place by sea-3 wave 3 (docs/features/sea-3-hifi-art/02-design.md, "Sailors (tavern.js, wave 3)",
 // "The ship and the tavern"; R11, R24): the Spouter-Inn's inside. A close brown room: a board wainscot laid board by
 // board, low beams with their adze marks cut as chamfers, wall benches, a panelled bar with a moulded edge and its
-// backbar, the whale-jaw arch behind the bar as a lofted, tapering pair with a socket end (bone), the central hearth
-// on a kerbed brick plinth under an iron hood and flue, two hung lamps, the lay tickets (one atlas, one draw), and
-// drifting smoke sheets.
+// backbar, the whale-jaw arch behind the bar as a lofted, tapering pair with a socket end (bone), a brick fireplace in
+// the west wall under a chimney breast and a timber mantel (the critic fix round, K5; it was a kerbed plinth in mid-room
+// under an iron hood), two hung lanterns, the lay tickets (one atlas, one draw), and drifting smoke sheets.
 // The four sailors are four different men in the same TWO instanced draws (bodies, heads), plus ONE static draw of what
 // they hold: three draws for four men (R24). Each body is sculpt.js skin lofts with baked arms; each head is the kit's
 // head() built once at natural size with no defects, its skull, jaw and features merged at rest (the kit's meshes'
@@ -24,8 +24,8 @@
 
 import * as THREE from 'three';
 import { skin, head, merge, tint, noise, materials } from './sculpt.js';
-import { PLACES, LAY_SPOTS, ZONES, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
-import { ticketPlan, TAVERN, BAR, headTurnStep } from './dockart.js';
+import { PLACES, LAY_SPOTS, ZONES, TAVERN_HEARTH, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
+import { ticketPlan, TAVERN, BAR, headTurnStep, LAMP_HEADS, EMBER_SEATS } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, tilePlane, chamfer, planking, moulding } from './engraving.js';
 
 const D2R = Math.PI / 180;
@@ -36,7 +36,14 @@ const PLATE_PAPER = 0xd9cfb8;
 const TR = ZONES.find((z) => z.id === 'tavern').rects[0]; // x -28..-16, z -6..8
 const WX0 = TR.minX; const WX1 = -16.4; const WZ0 = TR.minZ; const WZ1 = 7.6;
 const CEIL = 3.2;
-const HEARTH = { x: -24.2, z: -1 };
+const MANTEL_Y = 1.45; // the mantel shelf's underside
+// the fire's embers (K5): the bed is EMBER_DARK and rises to EMBER_HOT only where a flame stands (dockart.js EMBER_SEATS)
+const EMBER_DARK = [0.2, 0.035, 0.008]; const EMBER_HOT = [1.0, 0.42, 0.1];
+// The fireplace (K5, the owner's T1b): the logic's own chimney breast (dockmap.js TAVERN_HEARTH, solid there), on the west wall.
+// HEARTH is the fire itself, where the men look: the drawn flames' seat (dockart.js LAMP_HEADS, tavern seat 0).
+const FP = TAVERN_HEARTH.rect; const FIRE = LAMP_HEADS.find((h) => h.zone === 'tavern' && h.kind === 'hearth').at;
+const HEARTH = { x: FIRE[0], z: FIRE[2] };
+const REST_MAX = 60 * D2R; // at rest a man looks at the fire, but never further round than this (the man on the west bench has it at his right shoulder)
 
 /** Frees what the tavern built for itself; the kit's shared materials and the engraving's are left alone (keepcast.js freeTree's shape; security A1 a). */
 function freeTree(root, keep) {
@@ -454,7 +461,12 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   T.push(chamfer('timber', S.x - 1.52, S.x + 1.52, 0, 0.1, S.z + 0.27, S.z + 0.33, 0.01)); // its skirting
   T.push(slab('timber', S.x - 0.04, S.x + 0.04, 1.18, 1.22, S.z, S.z + 0.3)); // the arm that carries the spike out over the bar's edge
   for (const [y, hw] of [[1.5, 1.4], [2.05, 1.1]]) T.push(chamfer('timber', S.x - hw, S.x + hw, y, y + 0.04, S.z + 1.3, S.z + 1.6, 0.008)); // the backbar shelves, the upper one narrower where the jaws lean in
-  for (const dz of [-0.2, 0.15]) { const l = cyl(0.09, 0.09, 0.9, 8); l.rotateZ(Math.PI / 2); l.rotateY(dz * 2); l.translate(HEARTH.x, 0.56, HEARTH.z + dz); T.push(l); } // logs
+  // the fireplace's timber (K5): two logs across the firedogs, and a plain period mantel, a heavy shelf on a bed moulding with a corbel under each end
+  const FZ = (FP.minZ + FP.maxZ) / 2; const FX = FP.maxX; // the breast's middle along the wall, and its face into the room
+  for (const [dx, y, r, yaw] of [[-0.16, 0.39, 0.085, 0.07], [-0.33, 0.37, 0.07, -0.1]]) { const l = cyl(r, r * 0.92, 0.82, 8); l.rotateX(Math.PI / 2); l.rotateY(yaw); l.translate(FX + dx, y, FZ); T.push(l); }
+  T.push(chamfer('timber', FP.minX, FX + 0.16, MANTEL_Y, MANTEL_Y + 0.08, FP.minZ - 0.14, FP.maxZ + 0.14, 0.015)); // the shelf
+  T.push(moulding([[FX + 0.02, MANTEL_Y, FP.maxZ + 0.02], [FX + 0.02, MANTEL_Y, FP.minZ - 0.02]], 'ogee', { out: [1, 0, 0], kind: 'timber', scale: 1.2 })); // its bed moulding
+  for (const z of [FP.minZ + 0.1, FP.maxZ - 0.22]) T.push(chamfer('timber', FX, FX + 0.1, MANTEL_Y - 0.26, MANTEL_Y - 0.04, z, z + 0.12, 0.02)); // corbels
   add(mergeGeo(T), M('timber', TAR), 'tavern:timber');
 
   // bone: the jaw arch behind the bar (two lofted, tapering jawbones, each with its socket end on the floor), the spike, mugs and bottles, the foot rail
@@ -488,29 +500,56 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   });
   add(mergeGeo(B), M('bone', 0xe6ddc6), 'tavern:bone');
 
-  // the hearth: a brick plinth with a chamfered kerb course, a lit fire, an iron hood and flue
-  const HX = HEARTH.x; const HZ = HEARTH.z;
-  const brick = [slab('brick', HX - 0.74, HX + 0.74, 0, 0.36, HZ - 0.74, HZ + 0.74)];
-  for (const [x0, x1, z0, z1] of [[-0.8, 0.8, -0.8, -0.62], [-0.8, 0.8, 0.62, 0.8], [-0.8, -0.62, -0.62, 0.62], [0.62, 0.8, -0.62, 0.62]]) brick.push(chamfer('brick', HX + x0, HX + x1, 0.3, 0.45, HZ + z0, HZ + z1, 0.02));
-  brick.push(slab('brick', HX - 0.62, HX + 0.62, 0.36, 0.41, HZ - 0.62, HZ + 0.62)); // the fire bed
+  // the fireplace (K5; the owner's T1b): a brick chimney breast on the west wall, floor to ceiling. Two jambs and a brick
+  // lintel course round a firebox 1.2 m wide and 1.05 m high, its floor raised 0.2 m; a hearthstone before it; above the
+  // mantel the breast steps in 0.15 m at the front and 0.2 m at each side and runs up into the ceiling. No hood, no flue.
+  const OZ0 = FZ - 0.6; const OZ1 = FZ + 0.6; const FLOOR_Y = 0.2; const HEAD_Y = 1.25;
+  const brick = [
+    chamfer('brick', FP.minX, FX, 0, HEAD_Y, FP.minZ, OZ0, 0.02), chamfer('brick', FP.minX, FX, 0, HEAD_Y, OZ1, FP.maxZ, 0.02), // the jambs
+    slab('brick', FP.minX, FX, HEAD_Y, MANTEL_Y, FP.minZ, FP.maxZ), // the lintel course over the opening
+    slab('brick', FP.minX, FX - 0.15, MANTEL_Y + 0.08, CEIL, FP.minZ + 0.2, FP.maxZ - 0.2), // the breast above the mantel, up into the ceiling
+    slab('brick', FP.minX, FX, 0, FLOOR_Y, OZ0, OZ1), // the firebox's raised floor
+    slab('brick', FP.minX, FP.minX + 0.12, FLOOR_Y, HEAD_Y, OZ0, OZ1), // its back
+    chamfer('brick', FX, FX + 0.55, 0, 0.07, FP.minZ + 0.1, FP.maxZ - 0.1, 0.02), // the hearthstone
+  ];
   add(mergeGeo(brick), M('brick', 0x5a3a2e), 'tavern:hearth');
-  const hood = new THREE.ConeGeometry(1.0, 0.7, 4); hood.rotateY(Math.PI / 4); hood.translate(HX, 2.3, HZ);
-  const flue = cyl(0.17, 0.17, 0.55, 10); flue.translate(HX, 2.92, HZ);
-  const steel = [hood, flue, slab('steelPlate', HX - 0.73, HX + 0.73, 1.93, 1.98, HZ - 0.73, HZ + 0.73)]; // the hood's rolled rim
-  for (const [dx, dz] of [[-0.3, -0.22], [0.3, -0.22], [-0.3, 0.22], [0.3, 0.22]]) steel.push(slab('steelPlate', HX + dx - 0.015, HX + dx + 0.015, 0.41, 0.62, HZ + dz - 0.015, HZ + dz + 0.015)); // the firedogs
+  // iron: two firedogs (a bar front to back, an upright with a knob before the fire)
+  const steel = [];
+  for (const z of [FZ - 0.27, FZ + 0.27]) {
+    steel.push(slab('steelPlate', FX - 0.52, FX - 0.02, FLOOR_Y + 0.07, FLOOR_Y + 0.1, z - 0.012, z + 0.012));
+    steel.push(slab('steelPlate', FX - 0.05, FX - 0.02, FLOOR_Y, FLOOR_Y + 0.36, z - 0.014, z + 0.014));
+    const knob = new THREE.SphereGeometry(0.03, 6, 4); knob.translate(FX - 0.035, FLOOR_Y + 0.385, z); steel.push(knob);
+  }
+  // the two hung lanterns (K5: they were a shade over a bare globe on a cord): a four-sided cage with a pitched cap, on a short
+  // chain from a hook in the ceiling. The same lantern dock.js hangs at the room's third seat. The glass is in the flames' draw.
   const lampAt = [[S.x, 2.0, S.z], [-18, 2.0, 5]];
-  for (const [x, y, z] of lampAt) { // a hung lamp: chain, a shade, the font under the flame and its bail
-    steel.push(strand('steelPlate', [x, CEIL, z], [x, y + 0.2, z], 0.012, 4));
-    const shade = new THREE.ConeGeometry(0.22, 0.14, phone ? 8 : 12, 1, true); shade.translate(x, y + 0.14, z); steel.push(shade);
-    const font = cyl(0.06, 0.035, 0.07, 8); font.translate(x, y - 0.13, z); steel.push(font);
-    for (const s of [-1, 1]) steel.push(strand('steelPlate', [x + s * 0.06, y - 0.1, z], [x + s * 0.03, y + 0.2, z], 0.005, 3));
+  const box3 = (x0, x1, y0, y1, z0, z1) => { const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); return g; };
+  for (const [x, y, z] of lampAt) {
+    steel.push(strand('steelPlate', [x, CEIL, z], [x, y + 0.23, z], 0.008, 4)); // the chain
+    steel.push(box3(x - 0.1, x + 0.1, y - 0.17, y - 0.14, z - 0.1, z + 0.1)); // the base
+    for (const [dx, dz] of [[-0.085, -0.085], [0.085, -0.085], [0.085, 0.085], [-0.085, 0.085]]) steel.push(box3(x + dx - 0.008, x + dx + 0.008, y - 0.14, y + 0.13, z + dz - 0.008, z + dz + 0.008)); // four corner bars
+    const cap = new THREE.ConeGeometry(0.15, 0.1, 4); cap.rotateY(Math.PI / 4); cap.translate(x, y + 0.18, z); steel.push(cap);
   }
   add(mergeGeo(steel), M('steelPlate', 0x3a3f40), 'tavern:iron');
-  const flameMat = new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.5 });
-  const flame = [slab('timber', HX - 0.4, HX + 0.4, 0.45, 0.62, HZ - 0.4, HZ + 0.4)];
-  for (const [x, y, z] of lampAt) { const g = sph(0.1); g.scale(0.8, 1.15, 0.8); g.translate(x, y, z); flame.push(g); } // the glass chimney, lit
-  for (const [x, y, z] of candleAt) { const g = sph(0.016); g.scale(0.8, 1.7, 0.8); g.translate(x, y, z); flame.push(g); } // the candle stubs' flames (no light is added: the pool is the design's)
-  add(mergeGeo(flame), flameMat, 'tavern:flames');
+  // the flames' draw: the lanterns' glass and the candle stubs' flames at the full amber, and the fire's ember bed. Each vertex
+  // carries its own share of the glow (a colour, 0 to 1): the embers are a dark red-orange and brighten only round the flames' seats.
+  const flameMat = new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.5, vertexColors: true });
+  flameMat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor.rgb;'); };
+  flameMat.customProgramCacheKey = () => 'tavern-flames';
+  const lit = []; // [geometry, colour as [r, g, b] or a function of a vertex's (x, y, z)]
+  for (const [x, y, z] of lampAt) lit.push([box3(x - 0.075, x + 0.075, y - 0.13, y + 0.12, z - 0.075, z + 0.075), [1, 1, 1]]); // the lantern's glass, lit
+  for (const [x, y, z] of candleAt) { const g = sph(0.016); g.scale(0.8, 1.7, 0.8); g.translate(x, y, z); lit.push([g, [1, 1, 1]]); } // the candle stubs' flames (no light is added: the pool is the design's)
+  { // the ember bed: a low heap of coals under the logs, dark, glowing where each flame stands (EMBER_SEATS: dock.js draws a flame at each)
+    const g = new THREE.PlaneGeometry(0.56, 1.0, phone ? 3 : 5, phone ? 5 : 8); g.rotateX(-Math.PI / 2);
+    const q = g.attributes.position;
+    for (let i = 0; i < q.count; i++) { const ex = q.getX(i) / 0.28; const ez = q.getZ(i) / 0.5; const edge = Math.max(0, 1 - Math.max(Math.abs(ex), Math.abs(ez)) ** 2); q.setY(i, 0.012 + 0.07 * edge * (0.7 + 0.3 * noise(q.getX(i) * 9, 0, q.getZ(i) * 9, 31))); }
+    g.computeVertexNormals(); g.translate(FX - 0.31, FLOOR_Y, FZ);
+    const glow = (x, y, z) => { let k = 0; for (const [dx, dz] of EMBER_SEATS) k = Math.max(k, Math.exp(-(((x - FIRE[0] - dx) ** 2 + (z - FIRE[2] - dz) ** 2) / (0.09 * 0.09)))); return [EMBER_DARK[0] + (EMBER_HOT[0] - EMBER_DARK[0]) * k, EMBER_DARK[1] + (EMBER_HOT[1] - EMBER_DARK[1]) * k, EMBER_DARK[2] + (EMBER_HOT[2] - EMBER_DARK[2]) * k]; };
+    lit.push([g, glow]);
+  }
+  const flameGeo = mergeGeo(lit.map((e) => e[0]));
+  { const col = []; for (const [g, c] of lit) { const q = g.attributes.position; for (let i = 0; i < q.count; i++) col.push(...(typeof c === 'function' ? c(q.getX(i), q.getY(i), q.getZ(i)) : c)); } flameGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); }
+  add(flameGeo, flameMat, 'tavern:flames');
 
   const tickets = buildTickets(group, LAY_SPOTS);
 
@@ -529,7 +568,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   const heads = new THREE.InstancedMesh(headGeo, sMat, SEATS.length); heads.name = 'tavern:heads';
   const m4 = new THREE.Matrix4(); const q = new THREE.Quaternion(); const up = new THREE.Vector3(0, 1, 0); const v3 = new THREE.Vector3();
   const st = SEATS.map((s, i) => {
-    const rest = clampDeg(wrap(yawTo(HEARTH.x - s.x, HEARTH.z - s.z) - s.yaw)); // each looks at the fire until the hush
+    const rest = Math.max(-REST_MAX, Math.min(REST_MAX, clampDeg(wrap(yawTo(HEARTH.x - s.x, HEARTH.z - s.z) - s.yaw)))); // each looks at the fire until the hush
     return { ...s, rest, head: rest, attend: 0, neck: neckOf(SAILORS[i]) };
   });
   const propGeo = []; const propTris = [];
@@ -605,7 +644,8 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     probe: () => ({ hushed, turning, maxRate, head0: st[0].head / D2R, head1: st[1].head / D2R, head2: st[2].head / D2R, head3: st[3].head / D2R, smokeX: sheets.length ? sheets[0].m.position.x : 0,
       sailor0Tris: sailorTris[0], sailor1Tris: sailorTris[1], sailor2Tris: sailorTris[2], sailor3Tris: sailorTris[3], sailorDraws: 2 + (props ? 1 : 0), sailorFloor: phone ? BAR.figure.trisPhone : BAR.figure.trisDesktop,
       // the fix round: the pipe is part of sailor 1's head (the heads' draw), so its yaw off his body is his head's; the tables and benches drawn, and how many of them are solid (all eight: dockmap.js dockProps)
-      pipeYaw1: st[1].head / D2R, pipeInHeads: 1, tavernTables: tables.length, tavernBenches: SEATS.length, tavernSolids: TAVERN_FURNITURE.length, wainscotLift: WAINSCOT_LIFT }),
+      pipeYaw1: st[1].head / D2R, pipeInHeads: 1, tavernTables: tables.length, tavernBenches: SEATS.length, tavernSolids: TAVERN_FURNITURE.length, wainscotLift: WAINSCOT_LIFT,
+      hearthX: HEARTH.x, hearthZ: HEARTH.z, hearthFaceX: FP.maxX, lanterns: lampAt.length, restMaxDeg: REST_MAX / D2R }),
     dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); },
   };
 }

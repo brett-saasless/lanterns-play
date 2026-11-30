@@ -673,10 +673,13 @@ const AMB = 0xe8a040; const ARC = 0xcfe9ff;
  * The pool's seats by zone, moved out of dock.js (sea-2 values): [x, y, z, intensity (times pi), range, colour].
  * One move, 0.3 m (02-design.md, Light by zone: "never by more than 0.3 m"): the tavern hearth's seat comes down
  * from 1.3 to 1.0 m so the fire it stands for is its head. No intensity changes.
+ * The critic fix round (K5; the owner's T1b, 2026-11-29: "move the tavern hearth against a wall"): the hearth's seat
+ * moves with its hearth, from (-24, 1.0, -1) in mid-room to (-27.25, 0.9, 0.8), in the mouth of the fireplace on the
+ * west wall (dockmap.js TAVERN_HEARTH). The same light at the same strength, range and colour; no light is added.
  */
 export const LIGHT_SEATS = Object.freeze({
   quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
-  tavern: Object.freeze([[-24, 1.0, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
+  tavern: Object.freeze([[-27.25, 0.9, 0.8, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
   underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
   deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, POOP_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
 });
@@ -703,7 +706,7 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'quay', seat: 3, kind: 'post', by: 'dock', at: [0, 2.7, 10], post: [1.2, 10, 3.45], arm: [1.2, 3.4, 10], chain: 3.4 },
   { zone: 'quay', seat: 4, kind: 'bracket', by: 'dock', at: [5.8, 3.0, -2], arm: [6.0, 3.3, -2] },
   { zone: 'quay', seat: 'spot', kind: 'post', by: 'dock', at: [5, 3.4, 1], post: [6.2, 1.6, 3.85], arm: [6.2, 3.8, 1.6], chain: 3.8 },
-  { zone: 'tavern', seat: 0, kind: 'hearth', by: 'dock', at: [-24.2, 0.95, -1] },
+  { zone: 'tavern', seat: 0, kind: 'hearth', by: 'dock', at: [-27.45, 0.7, 0.8] }, // K5: the fire in the west wall's fireplace (it was [-24.2, 0.95, -1], on the mid-room plinth)
   { zone: 'tavern', seat: 1, kind: 'hung', by: 'tavern', at: [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z] },
   { zone: 'tavern', seat: 2, kind: 'hung', by: 'tavern', at: [-18, 2.0, 5] },
   { zone: 'tavern', seat: 3, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], same: 'quay:0' },
@@ -716,6 +719,9 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'deck', seat: 3, kind: 'post', by: 'pequod', at: [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z] },
   { zone: 'deck', seat: 4, kind: 'bracket', by: 'pequod', at: [13.45, DECK_Y + 1.5, -27] },
 ].map((h) => Object.freeze({ ...h, at: Object.freeze(h.at) })));
+
+/** The tavern fire's flame seats (K5): each [dx, dz] from the hearth head's place, along the firebox. dock.js stands a flame at each; tavern.js's ember bed glows only under them. */
+export const EMBER_SEATS = Object.freeze([[0, -0.06], [0.05, 0.2], [-0.04, -0.3], [0.02, 0.4]].map(Object.freeze)); // four, as the old hearth had: the lamp heads' glass is one draw the deck's view also counts, so it may not grow
 
 /** The fog density factor by zone (02-design.md, Light by zone): the logic's density times this, colour held. */
 const FOG_K = Object.freeze({ quay: 1.0, 'wharf-street': 1.0, pier: 1.0, deck: 1.0, tavern: 0.5, underPier: 0.85, 'under-pier': 0.85 });
@@ -757,7 +763,7 @@ export function fogKAt(from, to, t) {
 export const LIT_READ = Object.freeze({
   quay: Object.freeze({ lit: Object.freeze([-0.6, 0.6, 0, 0, 9.4, 10.6]), shade: Object.freeze([-5.2, -4.2, 0, 0, 9.2, 10.2]) }), // sea-3 W3a: the wave-1 shade patch (x -4 to -3, z 11 to 12) stood 4.9 m from the lamp, inside its pool; this one is on the same cut setts (the walk line to the tavern door), as far from the eye, 5.6 m from the lamp, clear of the HUD's plates at 667x320
   'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-12.0, -11.0, 0, 0, 4.5, 5.5]) }), // sea-3 W3a: the wave-1 shade patch fell under the HUD's health plate at 667x320 and read the plate, not the ground
-  tavern: Object.freeze({ lit: Object.freeze([-23.0, -22.4, 0, 0, -1.5, -0.5]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }),
+  tavern: Object.freeze({ lit: Object.freeze([-26.2, -25.6, 0, 0, 0.3, 1.3]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }), // K5: the lit patch moved with the hearth (it was x -23.0 to -22.4, z -1.5 to -0.5): the boards 1.0 to 1.6 m before the fire, as before
   'under-pier': Object.freeze({ lit: Object.freeze([-2.2, -1.6, -2.4, -2.4, -14.3, -13.7]), shade: Object.freeze([1.6, 2.2, -2.4, -2.4, -14.3, -13.7]) }),
   // the ship round: the bulwarks are an open rail now and the gangway boards through a port in the west rail, its lamp on a post
   // just forward of the port. The lit patch is the deck's own boards under that lamp; the shadowed one is the same boards on the
@@ -812,7 +818,7 @@ export function innFrontPlan(phone = false) {
   const courses = phone ? 7 : 16;
   P.push({ face: 'roof', kind: 'slates', courses, proud: INN.overhang, tris: courses * 8 * 4 });
   P.push({ face: 'roof', kind: 'ridge', proud: 0, tris: 64 });
-  P.push({ face: 'roof', kind: 'chimney', x: -24.2, proud: 0, tris: 12 + 32 + (phone ? 0 : 96) });
+  P.push({ face: 'roof', kind: 'chimney', x: -27.85, proud: 0, tris: 12 + 32 + (phone ? 0 : 96) }); // K5: on the ridge at the west gable, over the fireplace's breast (it stood at x -24.2, over the old mid-room hearth)
   const count = (kind, face) => P.filter((p) => p.kind === kind && p.face === face).length;
   return Object.freeze({
     items: Object.freeze(P.map(Object.freeze)),

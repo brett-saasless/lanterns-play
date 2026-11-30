@@ -21,6 +21,14 @@ const TILT = (10 * Math.PI) / 180; // the head faces the mark and is tilted 10 d
 // arrival fog). sea-3 R28: the walk down from 0.6 (0.45 tried with the staved cask and its chime) lost the 4.5 to 1 gate
 // at 844x390 (3.73 to 1), so the lift holds at 0.6; the build report gives the table. Gate 4.5 on every size.
 const HEAD_LIFT = 0.6;
+// The critic fix round (K8): at a fresh arrival (the dawn clock at 0) the far cask's lit head read 2.9 to 3.4 to 1 against the
+// water behind it; the 5.3 and more of the earlier rounds was read with the fog part thinned by a part of the pass run before
+// it. Two things answer it, neither a triangle nor a light: the far cask's head and its two chimes are 15 % brighter
+// (FAR_LIFT, on that cask alone: the near two read as they did), and the fog lies thinner on the water down the throwing
+// line beyond the far cask (LANE: the water there keeps `clear` of its own dark colour; eased in over 8 m past the cask,
+// out again by 57 m from the mark, and over 12 m to either side, so no edge shows).
+const FAR_LIFT = 1.15;
+const LANE = { x: -0.3, half: 5, soft: 12, z0: -50, z1: -58, z2: -72, z3: -90, clear: 0.45 };
 
 function foamMask(size) {
   const c = document.createElement('canvas');
@@ -100,6 +108,11 @@ export function createSea(tier, parent) {
         // the last ${SWELL.fadeLast} m of the plane lighten toward fog grey so no edge shows (plane: x +-400, z -600 to 200)
         vec2 ee = min(vWP - vec2(-400.0, -600.0), vec2(400.0, 200.0) - vWP);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(0x8a908c).toArray().map((v) => v.toFixed(3)).join(',')}), 1.0 - smoothstep(0.0, ${SWELL.fadeLast.toFixed(1)}, min(ee.x, ee.y)));`)
+      .replace('#include <fog_fragment>', `vec3 seaUnfogged = gl_FragColor.rgb;
+        #include <fog_fragment>
+        // K8: the fog lies thinner on the water down the throwing line beyond the far cask (LANE)
+        float seaLane = (1.0 - smoothstep(${LANE.half.toFixed(1)}, ${(LANE.half + LANE.soft).toFixed(1)}, abs(vWP.x - (${LANE.x.toFixed(2)})))) * smoothstep(${(-LANE.z0).toFixed(1)}, ${(-LANE.z1).toFixed(1)}, -vWP.y) * (1.0 - smoothstep(${(-LANE.z2).toFixed(1)}, ${(-LANE.z3).toFixed(1)}, -vWP.y));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, seaUnfogged, ${LANE.clear.toFixed(2)} * seaLane);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 sw = swellAt(vWP);
         // sea-3: the flat phone plane takes a stronger slope so its swell still shades (no mark is added, only shape)
@@ -122,7 +135,14 @@ export function createSea(tier, parent) {
   // Where a cask floats, how it bobs and drifts and what a throw hits are the logic's (barrelAt): none of it changes.
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a5c3e, roughness: 0.9, vertexColors: true });
   const headMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, emissive: WHALEBONE, emissiveIntensity: HEAD_LIFT, roughness: 0.7, fog: false }); // fog: false so the lit head keeps its value at 16 m, as a lantern-lit face would
-  const hoopMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, roughness: 0.7 });
+  const hoopMat = new THREE.MeshStandardMaterial({ color: WHALEBONE, emissive: WHALEBONE, emissiveIntensity: 1, roughness: 0.7 });
+  // K8: each instance's own share of the lift (iLift). Heads: 1 on the near two casks (the shipped 0.6), FAR_LIFT on the far one.
+  // Hoops: 0 everywhere (no lift, as shipped) but the far cask's two chimes, which take the head's extra 15 % of 0.6.
+  const lifted = (m, key) => { m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float iLift;\nvarying float vLift;').replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLift = iLift;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vLift;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vLift;');
+  }; m.customProgramCacheKey = () => key; };
+  lifted(headMat, 'cask-head-lift'); lifted(hoopMat, 'cask-hoop-lift');
   const ringMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
   const R = 0.33; const H = 0.9;
   // sea-3 R9: a staved cask, not a tube: a bilged lathe of 16 staves with a groove at each seam, its ends set in a
@@ -155,6 +175,8 @@ export function createSea(tier, parent) {
   const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(R * 0.9, 16).rotateX(-Math.PI / 2).translate(0, H / 2 - 0.012, 0), headMat, 6);
   const hoops = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, HOOP_W, 20, 1, true), hoopMat, 18);
   const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.5, 0.66, 20).rotateX(-Math.PI / 2), ringMat, 3);
+  heads.geometry.setAttribute('iLift', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1, FAR_LIFT, FAR_LIFT]), 1));
+  hoops.geometry.setAttribute('iLift', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: 18 }, (_, k) => (k === 16 || k === 17 ? HEAD_LIFT * (FAR_LIFT - 1) : 0))), 1));
   for (const m of [body, heads, hoops, rings]) { m.frustumCulled = false; m.name = 'dock:barrels'; parent.add(m); }
   const o = new THREE.Object3D(); const part = new THREE.Object3D(); const mtx = new THREE.Matrix4();
   o.rotation.order = 'YXZ';
@@ -277,7 +299,7 @@ export function createSea(tier, parent) {
     setHarbour(dz) { uniforms.uHarbourZ.value = dz; },
     probe: () => ({ farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t,
       // the fix round: how the casks lie (degrees off broadside), and the hoops' and staves' sizes for the pass's width read
-      caskQuarter0: LIE[0].q * 180 / Math.PI, caskQuarter1: LIE[1].q * 180 / Math.PI, caskQuarter2: LIE[2].q * 180 / Math.PI, caskHoops: HOOP_AT.length, caskHoopW: HOOP_W, caskStaveW: (2 * Math.PI * R) / STAVES, caskSeamW: (2 * Math.PI * R) / STAVES / 2 }),
+      caskQuarter0: LIE[0].q * 180 / Math.PI, caskQuarter1: LIE[1].q * 180 / Math.PI, caskQuarter2: LIE[2].q * 180 / Math.PI, caskHoops: HOOP_AT.length, caskHoopW: HOOP_W, caskStaveW: (2 * Math.PI * R) / STAVES, caskSeamW: (2 * Math.PI * R) / STAVES / 2, caskFarLift: FAR_LIFT, caskLaneClear: LANE.clear }),
     dispose() { cards.geometry.dispose(); cardMat.dispose(); wakeGeo.dispose(); wakeMat.dispose(); geo.dispose(); mat.dispose(); if (mask) mask.dispose(); for (const m of [body, heads, hoops, rings]) { m.geometry.dispose(); m.material.dispose(); } },
   };
 }

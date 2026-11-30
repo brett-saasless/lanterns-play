@@ -94,32 +94,35 @@ function ropeRun(x, phone) {
   const pts = ropePts(x, phone);
   for (let k = 0; k + 1 < pts.length; k++) {
     const a = pts[k]; const b = pts[k + 1]; const span = Math.hypot(b[1] - a[1], b[2] - a[2]);
-    const sag = k === 0 || k === pts.length - 2 ? 0.02 : Math.max(0.06, Math.min(0.09, span * 0.045)); // 60 to 90 mm between posts
-    const N = 3;
+    const sag = k === 0 || k === pts.length - 2 ? 0.03 : Math.max(ROPE_SAG[0], Math.min(ROPE_SAG[1], span * 0.055)); // 80 to 120 mm between posts: a rope hangs, a pipe does not
+    const N = k === 0 || k === pts.length - 2 ? 2 : 4;
     const at = (t) => [a[0], a[1] + (b[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (b[2] - a[2]) * t];
     for (let i = 0; i < N; i++) out.push([at(i / N), at((i + 1) / N)]);
   }
   return out;
 }
-// The owner's wave-2 call: the hand-lines must read at least 3 px wide at 667x320 from the quay. Each manrope is a dark
-// tarred core (14 mm, 22 mm on the phone tier, as it was) with a lit edge lying on it: a pale, sun-bleached strand in
-// the rail's whalebone draw. Seen from the side the two stack, so the line is as wide as both.
-const ROPE_EDGE_R = (phone) => (phone ? 0.038 : 0.012);
-const ROPE_EDGE_UP = (phone) => (phone ? 0.059 : 0.024);
-/** The manrope's drawn width across its run, metres: the core's radius, the lit edge standing on it, and the edge's own radius. */
-function ropeWidth(phone) { return (phone ? 0.022 : 0.014) * 1 + ROPE_EDGE_UP(phone) * Math.cos(G_ANG()) + ROPE_EDGE_R(phone); }
-/** The lit edge of both manropes (bone). */
-function gangRopeEdge(phone) {
-  const B = []; const up = ROPE_EDGE_UP(phone);
-  for (const x of G_POST_X) for (const [a, b] of ropeRun(x, phone)) B.push(strand('bone', [a[0], a[1] + up, a[2]], [b[0], b[1] + up, b[2]], ROPE_EDGE_R(phone), 4));
-  return B;
-}
+// The critic fix round (K2; the owner's standing gangway brief, "rope or simple stanchion hand-lines"): the hand-lines were
+// a dark core under a pale, thick lit edge (wave 2's 3 px call), and from the quay the two read as rigid pipe rails and
+// the plank as a stair. Each is now one thin, dark, tarred rope and nothing else: 30 mm across (40 mm on the phone tier,
+// so it does not break up into dots), four-sided, hanging in a catenary of 80 to 120 mm between the stanchions in four
+// pieces a span. The pale edge is gone from the rail's draw.
+// The follow-up (the owner: "slightly thicker and paler ... so they read at 667x320 (about 2.5-3 px) while still sagging like rope"):
+// 44 mm across on desktop and 66 mm on the phone tier (2.6 px from the quay at 667x320), and no longer tar black: a tarred-hemp
+// brown, paler along its top where the light and the hands have worn it and dark underneath (ROPE_TONES, by vertex: the rope is its
+// own small draw, `pequod:manropes`, and still one four-sided line with nothing lying on it).
+const ROPE_R = (phone) => (phone ? 0.033 : 0.022);
+export const ROPE_TONES = Object.freeze({ top: 0xa8926c, side: 0x6b5238, under: 0x3a2c1e });
+const ROPE_SAG = Object.freeze([0.08, 0.12]);
+/** How far the lowest span between two posts hangs at its middle, metres. */
+const ROPE_SAG_AT = (phone) => { const zs = gangwayPosts(phone); const span = Math.hypot(zs[1] - zs[0], rampHeightAt(zs[1]) - rampHeightAt(zs[0])); return Math.max(ROPE_SAG[0], Math.min(ROPE_SAG[1], span * 0.055)); };
+/** The manrope's drawn width across its run, metres: the one tarred rope. */
+function ropeWidth(phone) { return 2 * ROPE_R(phone); }
 /** The manropes (one a side, swagged through the stanchions), their turns at head and foot, the foot's lashings and the sling. */
 function gangRope(phone) {
-  const R = []; const r = phone ? 0.022 : 0.014; const zs = gangwayPosts(phone);
+  const R = []; const r = ROPE_R(phone); const zs = gangwayPosts(phone);
   const top = ropeTop;
   for (const x of G_POST_X) {
-    for (const [a, b] of ropeRun(x, phone)) R.push(strand('tarredRope', a, b, r, phone ? 4 : 5));
+    // (the two ropes themselves are manropeGeometry's, in their own painted draw)
     // made off with three turns at the head and the foot
     for (const z of [zs[0], zs[zs.length - 1]]) for (let i = 0; i < 3; i++) { const t = new THREE.TorusGeometry(0.034 + r, r * 0.8, 4, phone ? 6 : 8); t.rotateX(Math.PI / 2); t.translate(x, top(z) - 0.03 - i * r * 1.7, z); R.push(t); }
     // the foot's lashing, from the stringer to a ringbolt set flush in the quay
@@ -303,6 +306,7 @@ function shell() {
   };
   return S;
 }
+const PLANK_RUN = 20; // K10: how far the plank map is drawn out along a strake (a butt every 1.8 m, and one in five of them left out: planks of 1.8 and 3.6 m)
 const unit = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
 const lift = (p, n, k) => [p[0] + n[0] * k, p[1] + n[1] * k, p[2] + n[2] * k];
 
@@ -314,6 +318,11 @@ const lift = (p, n, k) => [p[0] + n[0] * k, p[1] + n[1] * k, p[2] + n[2] * k];
  */
 function strakeLoft(S, cols, rows, point, ref, lap = 0.045) {
   const n = rows.length - 1; const T = TILE.plank;
+  // K10 (the critic fix round): the plank map's grain runs up its tile and its butt joints cross it. Laid with the tile's
+  // width along the strake, every stroke of grain stood upright and every butt lay level: graph paper. The map is turned
+  // (its grain along the strake, its width up the side) and drawn out PLANK_RUN times along the strake, so a butt comes
+  // every PLANK_RUN * T / 4 metres; and each strake starts at its own place along the map, so the butts are staggered.
+  const along = (i, s) => U[i] / (T * PLANK_RUN) + ((s * 0.381966) % 1);
   const G = []; for (let i = 0; i < cols; i++) G.push(rows.map((t) => point(i, t)));
   const N = G.map((row, i) => row.map((p, j) => {
     const a = G[Math.min(cols - 1, i + 1)][j]; const b = G[Math.max(0, i - 1)][j]; const c = row[Math.min(n, j + 1)]; const d = row[Math.max(0, j - 1)];
@@ -328,12 +337,12 @@ function strakeLoft(S, cols, rows, point, ref, lap = 0.045) {
     let pl = -1; let pu = -1; let pa = -1; let pb = -1;
     for (let i = 0; i < cols; i++) {
       const lo = lift(G[i][s], N[i][s], s ? lap : lap * 0.15); const hi = lift(G[i][s + 1], N[i][s + 1], lap * 0.15);
-      const l = S.v(lo, N[i][s], U[i] / T, lo[1] / T); const u = S.v(hi, N[i][s + 1], U[i] / T, hi[1] / T);
+      const l = S.v(lo, N[i][s], lo[1] / T, along(i, s)); const u = S.v(hi, N[i][s + 1], hi[1] / T, along(i, s));
       if (i) S.quad(pl, l, u, pu);
       pl = l; pu = u;
       if (!s) continue;
       const dn = unit(N[i][s][0] * 0.35, -1, N[i][s][2] * 0.35); // the strake's edge, turned down
-      const a = S.v(lo, dn, U[i] / T, lo[1] / T); const b = S.v(lift(G[i][s], N[i][s], lap * 0.15), dn, U[i] / T, (lo[1] - lap) / T);
+      const a = S.v(lo, dn, lo[1] / T, along(i, s)); const b = S.v(lift(G[i][s], N[i][s], lap * 0.15), dn, (lo[1] - lap) / T, along(i, s));
       if (i) S.quad(pa, a, b, pb);
       pa = a; pb = b;
     }
@@ -578,9 +587,8 @@ const SHIP_LAMPS = [LAMP0, [MAST.x + 0.55, DECK_Y + 3.0, MAST.z], [13.45, DECK_Y
 
 function boneGeometry(phone) {
   // the ship round: the whalebone rail is the cap of an open rail (railGeometry), round the whole ship on her sheer and
-  // across both breaks; the gangplank's lit hand-line edges; the transom's two mouldings
-  const B = [railGeometry(phone).bone, ...whaleboats()]; // ...and the three whaleboats on their davits (the sails addendum)
-  B.push(...gangRopeEdge(phone)); // the manropes' lit edge (the owner's wave-2 call)
+  // across both breaks; the transom's two mouldings (the whaleboats have their own painted draw now, and the hand-lines' pale edge is gone: the critic fix round)
+  const B = [railGeometry(phone).bone];
   // the transom: a whalebone band at the main deck's line and a carved arch board under the taffrail, so the stern is not a blank wall from the quay
   const tLine = (y, in0, lift0) => { const t = (y - HULL_Y0) / (railY(Z1) - HULL_Y0); const e = sternBody(t) - HULL.quarter - in0; const P = []; for (let k = 0; k <= 4; k++) { const x = MID_X - e + 2 * e * (k / 4); P.push([x, y, transomZ(x, t) + lift0]); } return P; };
   B.push(moulding(tLine(DECK_Y - 0.05, 0.3, 0.05), 'bead', { out: [0, 0, 1], kind: 'bone', scale: 1.5 }));
@@ -632,6 +640,13 @@ function ropeGeometry(phone) {
   // iron bands round the mast
   for (const y of (phone ? [3.0, 8.0] : [1.2, 3.0, 4.6, 8.0, 9.9])) { const r = 0.3 - 0.12 * (y / 12) + 0.012; const b = new THREE.CylinderGeometry(r, r, 0.08, phone ? 8 : 12, 1, true); b.translate(MAST.x, DECK_Y + y, MAST.z); R.push(b); }
   R.push(...gangRope(phone)); // sea-3: the gangplank's manropes, lashings and sling
+  // K1 (the critic fix round): two rope fenders hung over her stern on lanyards from the taffrail, between her transom and the quay's capping log
+  for (const x of STERN_FENDERS) {
+    // (the follow-up: they hang in the open water between her transom and the quay's face, their feet just clear of the swell)
+    const ty = (y) => (y - HULL_Y0) / (railY(Z1) - HULL_Y0); const zf = transomZ(x, ty(0.3)) + 0.16;
+    const f = new THREE.CylinderGeometry(0.13, 0.13, 0.6, 5); { const uv = f.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * 1.5); } f.translate(x, 0.32, zf); R.push(f);
+    R.push(line('tarredRope', [x, poopTop(Z1) + 0.02, transomZ(x, 1) + 0.05], [x, 0.62, zf], 0.012, 3));
+  }
   // stays fore and aft, and the bowsprit's own
   const bs = (f) => BOWSPRIT[0].map((v, i) => v + (BOWSPRIT[1][i] - v) * f); // a point along the bowsprit
   // the sails addendum: with three masts the head stays lead from the fore mast (the two the jibs hang on, and the forestay to the stem head), and the mizzen's stay leads forward to the main mast
@@ -783,10 +798,14 @@ function hungCanvas(phone, far = false) {
   return { geo: C, count: { square: squares.length, jibs: 2, spanker: 1, gaffTopsail: 1 } };
 }
 /** The new spars, for the timber's draw: the fore mast and the mizzen, a top on each, the fore mast's three yards, the spanker's gaff and boom. */
-function barkSpars(phone) {
-  const T = []; const sides = phone ? 5 : 6;
-  const fore = new THREE.CylinderGeometry(0.16, 0.28, FORE_H, sides, 1, true); fore.translate(FORE.x, DECK_Y + FORE_H / 2, FORE.z); T.push(fore);
-  const miz = new THREE.CylinderGeometry(0.13, 0.23, MIZ_H, sides, 1, true); miz.translate(MIZ.x, POOP_Y + MIZ_H / 2, MIZ.z); T.push(miz);
+function barkSpars(phone, far = false) {
+  // K9 (the critic fix round): the fore mast and the mizzen were five- and six-sided, and close to (the mizzen from the taffrail) they
+  // read as square posts. Both are true eight-sided spars on both tiers, tapered as they were, shaded round by their own normals.
+  // The far ship keeps the five- and six-sided ones.
+  const T = []; const sides = far ? (phone ? 5 : 6) : 8;
+  const spar = (r0, r1, h) => new THREE.CylinderGeometry(r0, r1, h, sides, 1, true); // (the grain runs the spar's whole length in one tile, as it did: a spar has no butt joints)
+  const fore = spar(0.16, 0.28, FORE_H); fore.translate(FORE.x, DECK_Y + FORE_H / 2, FORE.z); T.push(fore);
+  const miz = spar(0.13, 0.23, MIZ_H); miz.translate(MIZ.x, POOP_Y + MIZ_H / 2, MIZ.z); T.push(miz);
   T.push(slab('timber', FORE.x - 0.7, FORE.x + 0.7, DECK_Y + 5.95, DECK_Y + 6.02, FORE.z - 0.5, FORE.z + 0.6), slab('timber', MIZ.x - 0.5, MIZ.x + 0.5, POOP_Y + 6.3, POOP_Y + 6.36, MIZ.z - 0.4, MIZ.z + 0.45));
   for (const [y, len] of FORE_YARDS) T.push(strand('timber', [FORE.x - len / 2, DECK_Y + y, FORE.z - 0.34], [FORE.x + len / 2, DECK_Y + y, FORE.z - 0.34], 0.085, 4));
   T.push(strand('timber', GAFF.throat, GAFF.peak, 0.07, 4), strand('timber', BOOM.tack, BOOM.clew, 0.085, 4));
@@ -801,7 +820,32 @@ function whaleboat() {
   for (const side of [-1, 1]) { const gun = line(side, 1, BOAT.depth); const bilge = line(side, 0.72, 0.16); const keel = line(side, 0, 0);
     S.ribbon(bilge, gun, [side, -0.25, 0], TILE.bone); S.ribbon(keel, bilge, [side * 0.5, -1, 0], TILE.bone); }
   S.ribbon(line(-1, 1, BOAT.depth), line(1, 1, BOAT.depth), [0, 1, 0], TILE.bone); // her cover, laced over the gunwales
-  return S.geo();
+  // K3 (the critic fix round; re-painted in the follow-up, where the owner found them dark teardrops from below): each boat is painted,
+  // at no triangle, as a whaleboat was: pale grey-white from the keel's tarred band up to the sheer, a dark sheer strake under the
+  // gunwale so the line of her rail reads against the pale side and against the fog, and a canvas cover. From below the eye sees the
+  // pale bottom and bilge with a narrow dark band down the keel.
+  // The paint is a strip of tones (boatPaint); each ribbon's uv picks its rows: ribbons are laid topside, bottom, topside, bottom, cover.
+  const g = S.geo(); const uv = g.attributes.uv; const per = 2 * (n + 1);
+  const ROWS = [[BOAT_V.bilge, BOAT_V.sheer], [BOAT_V.keel, BOAT_V.bilge], [BOAT_V.bilge, BOAT_V.sheer], [BOAT_V.keel, BOAT_V.bilge], [BOAT_V.cover, BOAT_V.cover]];
+  for (let k = 0; k < uv.count; k++) { const rb = ROWS[Math.floor(k / per)]; uv.setXY(k, 0.5, rb[k % 2]); } // a ribbon's vertices come in pairs: its lower line, then its upper
+  return g;
+}
+/** The boats' paint, bottom to top of the strip (8 rows: 1 of tar at the keel, 5 of the pale side, 1 of the dark sheer strake, 1 of the cover's canvas). v picks a row. */
+const BOAT_TONES = Object.freeze({ tar: 0x17130f, side: 0xcdd0c8, sheer: 0x1c2630, cover: 0x9a917c });
+const BOAT_WASH = 0.22;
+const BOAT_V = Object.freeze({ keel: 0.03, bilge: 0.5, sheer: 0.865, cover: 0.94 }); // the bottom ribbon's lowest fifth is the keel's tar; the topside ribbon's top third is the sheer strake
+function boatPaint() {
+  const rows = ['tar', 'side', 'side', 'side', 'side', 'side', 'sheer', 'cover']; const d = new Uint8Array(rows.length * 4); const c = new THREE.Color();
+  rows.forEach((k, i) => { c.set(BOAT_TONES[k]).convertLinearToSRGB(); d[i * 4] = Math.round(c.r * 255); d[i * 4 + 1] = Math.round(c.g * 255); d[i * 4 + 2] = Math.round(c.b * 255); d[i * 4 + 3] = 255; });
+  const t = new THREE.DataTexture(d, 1, rows.length, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
+}
+/** A boat for the far ship's painted draw: the same tones by vertex (tar at the keel, the pale side, the dark sheer, the cover's canvas). */
+function paintBoat(g, tone) {
+  const uv = g.attributes.uv; const n = g.attributes.position.count; const col = new Float32Array(n * 3); const c = new THREE.Color();
+  for (let k = 0; k < n; k++) { const v = uv.getY(k); c.set(v < 0.1 ? BOAT_TONES.tar : v < 0.7 ? BOAT_TONES.side : v < 0.9 ? BOAT_TONES.sheer : BOAT_TONES.cover); col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return g;
 }
 /** The three whaleboats where they hang, for the rail's draw. */
 function whaleboats() { return BOATS.map((z) => { const q = boatSeat(z); return whaleboat().translate(q.x, q.y, q.z); }); }
@@ -872,23 +916,23 @@ function farShip(phone, tone) {
     const x = sideX(side, CH - 0.17, MAST.z) - side * 0.03; T.push(slab('timber', Math.min(x, x + side * (CHANNEL + 0.03)), Math.max(x, x + side * (CHANNEL + 0.03)), CH - 0.2, CH - 0.14, MAST.z - 2.25, MAST.z + 2.25));
   }
   const wz = BOW_Z - 2.0; T.push(slab('timber', MID_X - 1.5, MID_X + 1.5, fcY(wz) + 0.25, fcY(wz) + 0.75, wz - 0.25, wz + 0.25));
-  const tb = dockProps().find((q) => q.kind === 'tiller'); T.push(slab('timber', tb.minX, tb.maxX, POOP_Y, POOP_Y + 0.78, tb.minZ, tb.maxZ));
+  const tb = dockProps().find((q) => q.kind === 'tiller'); T.push(slab('timber', tb.x - BIN.w / 2, tb.x + BIN.w / 2, POOP_Y, POOP_Y + tb.h - BIN.rim, tb.z - BIN.w / 2, tb.z + BIN.w / 2)); // the binnacle's pillar (K6)
   // the gangplank: its boards as one run on the logic's slope, its stanchions, the lamp post at its head
   for (const x of G_POST_X) for (const z of gangwayPosts(phone)) T.push(slab('timber', x - 0.035, x + 0.035, rampHeightAt(z) - 0.2, rampHeightAt(z) + G_POST_H, z - 0.035, z + 0.035));
   T.push(slab('timber', LAMP0[0] - 0.03, LAMP0[0] + 0.03, DECK_Y, LAMP0[1] - 0.2, LAMP0[2] - 0.03, LAMP0[2] + 0.03));
   for (const [x, z] of HEAD_POSTS) T.push(slab('timber', x - 0.035, x + 0.035, DECK_Y - 0.06, DECK_Y + G_POST_H, z - 0.035, z + 0.035));
   put(tone.timber, ...T);
   put(tone.plank, onSlope(slab('plank', GX0 + 0.02, GX1 - 0.02, -0.06, 0, -G_LEN(), 0)), slab('plank', GX0 + 0.02, X0 + 0.08, DECK_Y - 0.06, DECK_Y, GH + 0.04, GZ0));
-  put(tone.brass, slab('brass', tb.minX - 0.04, tb.maxX + 0.04, POOP_Y + 0.78, POOP_Y + tb.h, tb.minZ - 0.04, tb.maxZ + 0.04));
+  put(tone.brass, slab('brass', tb.x - BIN.w / 2 - 0.025, tb.x + BIN.w / 2 + 0.025, POOP_Y + tb.h - BIN.rim, POOP_Y + tb.h, tb.z - BIN.w / 2 - 0.025, tb.z + BIN.w / 2 + 0.025));
   // the try-works: the furnace as one block, its two flues
   const tw = dockProps().find((q) => q.kind === 'tryworks');
   put(tone.brick, slab('brick', tw.minX, tw.maxX, DECK_Y, DECK_Y + tw.h, tw.minZ, tw.maxZ));
   put(tone.iron, ...[tw.minX + 0.52, tw.maxX - 0.52].map((x) => slab('steelPlate', x - 0.12, x + 0.12, DECK_Y + tw.h, DECK_Y + tw.h + 1.1, tw.minZ + 0.08, tw.minZ + 0.32)));
   // the canvas, hung out to dry: the main mast's three as plain cloths, the rest as the near ship's own few quads; the new spars; the boats
   put(tone.canvas, ...SAIL.slice(0, mainSails(phone)).map((q, i) => hungSquare(q, i, MAST.x, DECK_Y + YARDS[i][0] - 0.06, MAST.z - 0.38, true)), ...hungCanvas(phone, true).geo);
-  put(tone.timber, ...barkSpars(true)); put(tone.bone, ...whaleboats());
+  put(tone.timber, ...barkSpars(phone, true)); for (const b of whaleboats()) P.push(paintBoat(b, tone)); // the boats two-toned, as the near ones are (K3)
   // the standing rigging and the hand-lines, each one line
-  const L = []; const topY = DECK_Y + 11.4; const r = phone ? 0.03 : 0.024;
+  const L = []; const MR = []; const topY = DECK_Y + 11.4; const r = phone ? 0.03 : 0.024;
   for (const side of [-1, 1]) {
     const rx = sideX(side, CH - 0.17, MAST.z) + side * (CHANNEL - 0.1);
     for (const o of (phone ? [SHROUD_Z[0], SHROUD_Z[3]] : SHROUD_Z)) L.push(line('tarredRope', [MAST.x + side * 0.1, topY, MAST.z], [rx, CH + 0.02, MAST.z + o], r, 3));
@@ -901,11 +945,84 @@ function farShip(phone, tone) {
   L.push(line('tarredRope', bs(0.86), [MID_X, 0.5, stemZAt((0.5 - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], r * 1.2, 3));
   for (const x of G_POST_X) { // the manropes, post to post (their sag is under a pixel from where this is drawn)
     const pts = ropePts(x, phone);
-    for (let k = 0; k + 1 < pts.length; k++) L.push(line('tarredRope', pts[k], pts[k + 1], phone ? 0.04 : 0.026, 3));
+    for (let k = 0; k + 1 < pts.length; k++) MR.push(line('tarredRope', pts[k], pts[k + 1], phone ? 0.04 : 0.026, 3));
   }
-  put(tone.rope, ...L);
+  put(tone.rope, ...L); put(new THREE.Color(ROPE_TONES.side), ...MR); // the hand-lines in their own hemp brown, as the near ones are
   const geo = mergePainted(P);
   for (const g of P) g.dispose();
+  return geo;
+}
+
+// ---- the critic fix round: the hull's paint (K1, K7). No triangle, no light: colour only, placed in the ship's own space ----
+// K1 ("she must float"): below BOOT.top the planking is wet and dark (the boot-top), with a thin pale line of dried salt
+// above it, so the eye finds where she floats from every quay view. Only the hull (x > BOOT.x0): the gangplank is not wetted.
+// K7 (the owner's T2a, 2026-11-29: "paint ... a pale carved name board across the upper transom; a row of three or four dark
+// stern windows below it, with lighter frames"; the stern is not reshaped): on the transom's flat (where the planking faces
+// aft), between the whalebone band at the main deck's line and the arch board under the taffrail, a pale board with a dark
+// carved border and a row of carved marks (no readable word: the house rule), and under it four dark lights, each in a
+// lighter frame with a glazing bar up and across.
+export const STERN_PAINT = Object.freeze({
+  board: Object.freeze({ half: 2.05, y0: 3.86, y1: 4.2, tone: [0.56, 0.52, 0.41], ink: [0.05, 0.04, 0.035] }),
+  lights: Object.freeze({ at: Object.freeze([-1.74, -0.58, 0.58, 1.74]), half: 0.33, y0: 3.26, y1: 3.75, frame: 0.05, bar: 0.014, glass: [0.012, 0.016, 0.022], wood: [0.36, 0.33, 0.26] }),
+});
+/** K1: where her two rope fenders hang over the stern (x, metres), one toward each quarter. */
+export const STERN_FENDERS = Object.freeze([6.55, 11.45]);
+export const BOOT = Object.freeze({ top: 0.33, x0: 3.55, dark: 0.36, salt: 0.3 });
+function hullPaint(mat) {
+  const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
+  const base = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+  const f = (v) => v.toFixed(3); const v3 = (a) => `vec3(${a.map(f).join(', ')})`; const B = STERN_PAINT.board; const L = STERN_PAINT.lights;
+  mat.onBeforeCompile = (sh, r) => {
+    if (typeof prev === 'function') prev.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHullP;\nvarying vec3 vHullN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vHullP = position; vHullN = normal;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vHullP;\nvarying vec3 vHullN;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  if (vHullP.x > ${f(BOOT.x0)}) { // the boot-top: wet and dark to ${f(BOOT.top)} m, a line of salt over it
+    float wet = 1.0 - smoothstep(${f(BOOT.top - 0.03)}, ${f(BOOT.top + 0.02)}, vHullP.y);
+    diffuseColor.rgb *= mix(1.0, ${f(BOOT.dark)}, wet);
+    float salt = smoothstep(${f(BOOT.top + 0.01)}, ${f(BOOT.top + 0.04)}, vHullP.y) * (1.0 - smoothstep(${f(BOOT.top + 0.07)}, ${f(BOOT.top + 0.11)}, vHullP.y));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.41, 0.38), ${f(BOOT.salt)} * salt);
+  }
+  if (vHullP.z > ${f(Z1 - 0.66)} && normalize(vHullN).z > 0.6) { // the transom's flat
+    float dx = vHullP.x - ${f(MID_X)}; float y = vHullP.y;
+    if (abs(dx) < ${f(B.half)} && y > ${f(B.y0)} && y < ${f(B.y1)}) { // the name board
+      float edge = min(min(${f(B.half)} - abs(dx), y - ${f(B.y0)}), ${f(B.y1)} - y);
+      vec3 c = ${v3(B.tone)} * (0.75 + 0.25 * dot(diffuseColor.rgb, vec3(1.6)));
+      c = mix(c, ${v3(B.ink)}, step(0.035, edge) * (1.0 - step(0.06, edge))); // its carved border
+      float lx = (dx + 1.2) / 2.4; float cell = fract(lx * 6.0); float mid = abs(y - ${f((B.y0 + B.y1) / 2)});
+      float cut = step(0.0, lx) * step(lx, 1.0) * step(0.16, cell) * step(cell, 0.84) * step(mid, 0.075) * step(0.35, fract(cell * 2.6 + floor(lx * 6.0) * 0.37) + step(0.045, mid) * 0.4); // six carved marks, each broken its own way
+      diffuseColor.rgb = mix(c, ${v3(B.ink)}, cut);
+    }
+    if (y > ${f(L.y0)} && y < ${f(L.y1)}) { // the stern lights
+      float best = 9.0; ${L.at.map((x) => `best = min(best, abs(dx - (${f(x)})));`).join(' ')}
+      if (best < ${f(L.half)}) {
+        float inx = ${f(L.half)} - best; float iny = min(y - ${f(L.y0)}, ${f(L.y1)} - y);
+        float frame = 1.0 - step(${f(L.frame)}, min(inx, iny));
+        float bar = max(1.0 - step(${f(L.bar)}, best), 1.0 - step(${f(L.bar)}, abs(y - ${f((L.y0 + L.y1) / 2)})));
+        diffuseColor.rgb = mix(${v3(L.glass)}, ${v3(L.wood)}, max(frame, bar));
+      }
+    }
+  }`);
+  };
+  mat.customProgramCacheKey = () => `${base}|hull-paint`;
+  return mat;
+}
+
+/** The binnacle (K6): a pillar `w` square (the logic's 'tiller' box is 1.6 by 1.2 m and stays the collider), `rim` of brass at its head; the lamp `lampX` east of its middle, its box `lampDrop` under the pillar's head. */
+export const BIN = Object.freeze({ w: 0.6, rim: 0.045, lampX: 0.44, lampDrop: 0.2 });
+
+/** The two manropes as one painted geometry: open-ended four-sided pieces, each running into the next; a vertex is toned by how far up the rope's round it sits (ROPE_TONES). */
+function manropeGeometry(phone) {
+  const r = ROPE_R(phone); const P = []; const top = new THREE.Color(ROPE_TONES.top); const side = new THREE.Color(ROPE_TONES.side); const under = new THREE.Color(ROPE_TONES.under); const c = new THREE.Color();
+  for (const x of G_POST_X) for (const [a, b] of ropeRun(x, phone)) {
+    const g = line('tarredRope', a, b, r, 4); const q = g.attributes.position; const col = new Float32Array(q.count * 3);
+    const dx = b[0] - a[0]; const dy = b[1] - a[1]; const dz = b[2] - a[2]; const L2 = dx * dx + dy * dy + dz * dz || 1;
+    for (let k = 0; k < q.count; k++) { const t = ((q.getX(k) - a[0]) * dx + (q.getY(k) - a[1]) * dy + (q.getZ(k) - a[2]) * dz) / L2; const up = (q.getY(k) - (a[1] + dy * t)) / r; // -1 under the rope, 1 on top
+      c.copy(side); if (up > 0) c.lerp(top, Math.min(1, up * 1.2)); else c.lerp(under, Math.min(1, -up * 1.2)); col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); P.push(g);
+  }
+  const geo = mergePainted(P); for (const g of P) g.dispose();
   return geo;
 }
 
@@ -942,9 +1059,17 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   const merged = (list, mat, o) => add(mergeGeo(list), mat, { ...o, flatTris: flatOf(list) });
   const deck = deckBoards(phone);
   const hullList = plankGeometry(phone); const hullTris = hullList.hullTris;
-  merged(hullList, M('plank', 0x5a4330), { recv: true, name: 'pequod:hull' });
+  // the hull's own clone of the plank material (the decks keep the ship's shared one): it carries her paint (hullPaint: the wet boot-top at the waterline, K1; the stern's name board and windows, K7)
+  const hullMat = lodFade(hullPaint(mats.plank ? ownClone(mats.plank) : flat(0x5a4330)), lod.fade, 'near');
+  merged(hullList, hullMat, { recv: true, name: 'pequod:hull' });
   merged(timberGeometry(phone), M('timber', 0x3b2a1e), { cast: true, recv: true, name: 'pequod:timber' });
   merged(boneGeometry(phone), M('bone', 0xe6ddc6), { name: 'pequod:rail' });
+  // the gangplank's two hand-lines: their own small painted draw (K2, the follow-up)
+  const ropeMat = lodFade(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), lod.fade, 'near');
+  add(manropeGeometry(phone), ropeMat, { name: 'pequod:manropes' });
+  // the three whaleboats on their davits: their own draw, in their own paint (K3). No triangle is added: they left the rail's draw.
+  const boatTex = boatPaint(); const boatMat = lodFade(new THREE.MeshStandardMaterial({ map: boatTex, roughness: 0.85, emissive: 0xffffff, emissiveMap: boatTex, emissiveIntensity: BOAT_WASH }), lod.fade, 'near'); // the follow-up: a constant wash of the paint's own colour (under the 0.34 cap the casts' washes keep, no time term, no light), so a boat seen from below, where no lamp reaches, still shows its pale side
+  merged(whaleboats(), boatMat, { name: 'pequod:boats' });
   merged([...ropeGeometry(phone), ...deck.pitch], M('tarredRope', 0x2a2018), { name: 'pequod:rigging' });
   merged([...deck.boards, forecastleDeck(phone), poopDeck(phone)], M('plank', 0x5a4330), { recv: true, name: 'pequod:deck', to: onDeck });
 
@@ -1015,12 +1140,17 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   // the deck's own timber: the binnacle's cabinet (the logic's 'tiller' box, panelled, a moulded top; on the poop now), the fife
   // rail at the mast's foot and a pin rail inside the open rail each side abreast it
   const tb = dockProps().find((p) => p.kind === 'tiller');
-  const topY = POOP_Y + tb.h; const cabY = POOP_Y + 0.78;
+  // K6 (the critic fix round): the binnacle was the logic's whole box (1.6 by 1.2 m) as a cabinet under a slab of brass, and read as a
+  // sea chest. It is a narrow, waist-high wooden pillar now, BIN.w square and as tall as the box (1.1 m), standing in the middle
+  // of the box on a low grating that fills the box's own footprint (the collider is the logic's and is not moved). Dark wood to
+  // its top, where a thin brass rim carries the compass bowl under its hood; the lamp hangs on a bracket at its side.
+  const topY = POOP_Y + tb.h; const PX0 = tb.x - BIN.w / 2; const PX1 = tb.x + BIN.w / 2; const PZ0 = tb.z - BIN.w / 2; const PZ1 = tb.z + BIN.w / 2;
   const DT = [
-    chamfer('timber', tb.minX + 0.03, tb.maxX - 0.03, POOP_Y + 0.08, cabY - 0.02, tb.minZ + 0.03, tb.maxZ - 0.03, 0.01),
-    chamfer('timber', tb.minX, tb.maxX, POOP_Y, POOP_Y + 0.09, tb.minZ, tb.maxZ, 0.02), chamfer('timber', tb.minX - 0.02, tb.maxX + 0.02, cabY - 0.05, cabY, tb.minZ - 0.02, tb.maxZ + 0.02, 0.015),
+    chamfer('timber', PX0 + 0.03, PX1 - 0.03, POOP_Y + 0.08, topY - BIN.rim, PZ0 + 0.03, PZ1 - 0.03, 0.01), // the pillar's panels
+    chamfer('timber', tb.minX, tb.maxX, POOP_Y, POOP_Y + 0.09, tb.minZ, tb.maxZ, 0.02), // the grating it stands on: the box's footprint
+    chamfer('timber', PX0 - 0.03, PX1 + 0.03, POOP_Y + 0.09, POOP_Y + 0.2, PZ0 - 0.03, PZ1 + 0.03, 0.02), // its plinth
   ];
-  for (const x of [tb.minX, tb.maxX - 0.07]) for (const z of [tb.minZ, tb.maxZ - 0.07]) DT.push(chamfer('timber', x, x + 0.07, POOP_Y + 0.09, cabY - 0.05, z, z + 0.07, 0.012)); // the corner posts: the panels sit back between them
+  for (const x of [PX0, PX1 - 0.06]) for (const z of [PZ0, PZ1 - 0.06]) DT.push(chamfer('timber', x, x + 0.06, POOP_Y + 0.2, topY - BIN.rim, z, z + 0.06, 0.012)); // the corner posts: the panels sit back between them
   const mb = dockProps().find((p) => p.kind === 'mastBase'); const fifeY = DECK_Y + 0.95; const pinAt = [];
   for (const x of [mb.minX + 0.06, mb.maxX - 0.06]) for (const z of [mb.minZ + 0.06, mb.maxZ - 0.06]) DT.push(chamfer('timber', x - 0.045, x + 0.045, DECK_Y + mb.h, fifeY, z - 0.045, z + 0.045, 0.012));
   for (const z of [mb.minZ + 0.06, mb.maxZ - 0.06]) { DT.push(chamfer('timber', mb.minX, mb.maxX, fifeY, fifeY + 0.06, z - 0.07, z + 0.07, 0.012)); for (let i = 0; i < (phone ? 2 : 4); i++) pinAt.push([mb.minX + 0.2 + i * (phone ? 0.8 : 0.27), fifeY + 0.06, z]); }
@@ -1045,27 +1175,29 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   merged(DT, M('timber', 0x3b2a1e), { cast: true, recv: true, name: 'pequod:deck-timber', to: onDeck });
   merged(pins(pinAt, phone), M('bone', 0xe6ddc6), { name: 'pequod:pins', to: onDeck });
 
-  // the binnacle's brass: a gimballed compass bowl under a half hood that opens aft to the helmsman, a lamp box beside it, the depth gauge's rim
+  // the binnacle's brass: a rim, a gimballed compass bowl under a half hood that opens aft to the helmsman, a lamp box at the pillar's side, the depth gauge's rim
   const seg = phone ? 8 : 14;
-  const brass = [box('brass', tb.minX - 0.04, tb.maxX + 0.04, cabY, topY, tb.minZ - 0.04, tb.maxZ + 0.04)];
-  const bowl = new THREE.LatheGeometry([[0.0, 0.0], [0.2, 0.0], [0.27, 0.03], [0.29, 0.07], [0.26, 0.075], [0.25, 0.045]].map(([r, h]) => new THREE.Vector2(r, h)), seg); bowl.translate(tb.x - 0.35, topY, tb.z); brass.push(bowl);
+  const brass = [box('brass', PX0 - 0.025, PX1 + 0.025, topY - BIN.rim, topY, PZ0 - 0.025, PZ1 + 0.025)]; // the brass rim round the pillar's head (it was a slab a third of a metre thick over the whole box)
+  const bowl = new THREE.LatheGeometry([[0.0, 0.0], [0.2, 0.0], [0.27, 0.03], [0.29, 0.07], [0.26, 0.075], [0.25, 0.045]].map(([r, h]) => new THREE.Vector2(r, h)), seg); bowl.translate(tb.x, topY, tb.z); brass.push(bowl);
   for (const [r, flip] of [[0.31, false], [0.295, true]]) { // the hood, outside and in: a quarter sphere over the forward half of the bowl
     const h = new THREE.SphereGeometry(r, seg, phone ? 4 : 6, Math.PI, Math.PI, 0, Math.PI / 2);
     if (flip) { const ix = h.index.array; for (let k = 0; k < ix.length; k += 3) { const t = ix[k + 1]; ix[k + 1] = ix[k + 2]; ix[k + 2] = t; } const nn = h.attributes.normal; for (let k = 0; k < nn.count; k++) nn.setXYZ(k, -nn.getX(k), -nn.getY(k), -nn.getZ(k)); }
-    h.translate(tb.x - 0.35, topY + 0.04, tb.z); brass.push(h);
+    h.translate(tb.x, topY + 0.04, tb.z); brass.push(h);
   }
-  const lampBox = new THREE.CylinderGeometry(0.13, 0.16, 0.16, phone ? 6 : 8); lampBox.translate(tb.x + 0.45, topY + 0.08, tb.z); brass.push(lampBox);
-  const lampCap = new THREE.ConeGeometry(0.15, 0.1, phone ? 6 : 8); lampCap.translate(tb.x + 0.45, topY + 0.41, tb.z); brass.push(lampCap);
-  for (const a of [0.6, 2.2, 3.8, 5.4]) brass.push(strand('brass', [tb.x + 0.45 + Math.cos(a) * 0.11, topY + 0.16, tb.z + Math.sin(a) * 0.11], [tb.x + 0.45 + Math.cos(a) * 0.11, topY + 0.37, tb.z + Math.sin(a) * 0.11], 0.008, 3));
-  const gRim = new THREE.TorusGeometry(0.125, 0.02, 4, seg); gRim.translate(tb.x, topY - 0.35, tb.maxZ + 0.05); brass.push(gRim);
+  // the side lamp: its box on a bracket against the pillar's east side, its chimney standing a hand above the pillar's head
+  const LX = tb.x + BIN.lampX; const LY = topY - BIN.lampDrop;
+  const lampBox = new THREE.CylinderGeometry(0.13, 0.16, 0.16, phone ? 6 : 8); lampBox.translate(LX, LY + 0.08, tb.z); brass.push(lampBox);
+  const lampCap = new THREE.ConeGeometry(0.15, 0.1, phone ? 6 : 8); lampCap.translate(LX, LY + 0.41, tb.z); brass.push(lampCap);
+  for (const a of [0.6, 2.2, 3.8, 5.4]) brass.push(strand('brass', [LX + Math.cos(a) * 0.11, LY + 0.16, tb.z + Math.sin(a) * 0.11], [LX + Math.cos(a) * 0.11, LY + 0.37, tb.z + Math.sin(a) * 0.11], 0.008, 3));
+  const gRim = new THREE.TorusGeometry(0.125, 0.02, 4, seg); gRim.translate(tb.x, topY - 0.35, PZ1 + 0.05); brass.push(gRim); // the depth gauge's rim, on the pillar's after face
   const bell = new THREE.LatheGeometry([[0.0, 0.3], [0.05, 0.29], [0.08, 0.2], [0.1, 0.08], [0.15, 0.0], [0.13, 0.0]].map(([r, h]) => new THREE.Vector2(r, h)), phone ? 6 : 10); bell.translate(PLACES.bell.x, FC_Y + 1.18, PLACES.bell.z); brass.push(bell); // the ship's bell, in its belfry on the forecastle
   merged(brass, M('brass', 0xb08a3c), { cast: true, name: 'pequod:binnacle', to: onDeck });
-  const face = new THREE.CylinderGeometry(0.24, 0.24, 0.02, phone ? 10 : 16); face.translate(tb.x - 0.35, topY + 0.05, tb.z);
+  const face = new THREE.CylinderGeometry(0.24, 0.24, 0.02, phone ? 10 : 16); face.translate(tb.x, topY + 0.05, tb.z);
   add(face, compassFaceMat || M('newsprint', 0xd9cfb8), { name: 'pequod:compass', to: onDeck, always: !!compassFaceMat });
   const arcMat = new THREE.MeshStandardMaterial({ color: ARC_WHITE, emissive: ARC_WHITE, emissiveIntensity: 1.3, roughness: 0.4 }); // steady: nothing writes this
-  const lamp = new THREE.CylinderGeometry(0.085, 0.085, 0.19, phone ? 6 : 8); lamp.translate(tb.x + 0.45, topY + 0.265, tb.z);
+  const lamp = new THREE.CylinderGeometry(0.085, 0.085, 0.19, phone ? 6 : 8); lamp.translate(LX, LY + 0.265, tb.z);
   add(lamp, arcMat, { name: 'pequod:binnacle-lamp', to: onDeck, always: true });
-  const gauge = new THREE.CylinderGeometry(0.11, 0.11, 0.02, phone ? 8 : 12); gauge.rotateX(Math.PI / 2); gauge.translate(tb.x, topY - 0.35, tb.maxZ + 0.05);
+  const gauge = new THREE.CylinderGeometry(0.11, 0.11, 0.02, phone ? 8 : 12); gauge.rotateX(Math.PI / 2); gauge.translate(tb.x, topY - 0.35, PZ1 + 0.05);
   add(gauge, gaugeFaceMat || arcMat, { name: 'pequod:depth-gauge', to: onDeck, always: true });
 
   // the amber lamp heads: at the gangway head, the mast, the bulwark (each is a pool seat in dock.js; they cost no light). The glass of each lantern; its iron is in the rigging's draw.
@@ -1085,7 +1217,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   // the far version a section at a time. The far version is one more draw, there only while a section is far or fading.
   const tone = { plank: meanTone(mats.plank, 0x3a2c20), timber: meanTone(mats.timber, 0x30241a), bone: meanTone(mats.bone, 0xb8b09c), rope: meanTone(mats.tarredRope, 0x1c1610), canvas: meanTone(mats.canvas, 0xa8a08c),
     brick: meanTone(mats.brick, 0x4a3026).lerp(new THREE.Color(OIL_AMBER), 0.18), iron: meanTone(mats.steelPlate, 0x2c3032), brass: meanTone(mats.brass, 0x8a6c30) };
-  const farMat = lodFade(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), lod.fade, 'far');
+  const farMat = lodFade(hullPaint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })), lod.fade, 'far'); // the far ship wears the same boot-top and the same stern (the paint is placed by where a fragment is, so it lies on the far hull as on the near one)
   const farGeo = farShip(phone, tone);
   const farMesh = new THREE.Mesh(farGeo, farMat); farMesh.name = 'pequod:far'; farMesh.castShadow = false; farMesh.receiveShadow = false;
   group.add(farMesh); own.push(farGeo);
@@ -1135,7 +1267,8 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
       masts: 3, squareSails: mainSails(phone) + dry.count.square, jibs: dry.count.jibs, spanker: dry.count.spanker, gaffTopsail: dry.count.gaffTopsail, whaleboats: BOATS.length, canvasHungTris: tris(canvasMesh.geometry), lineSegments: lineList.length, sailHung: HUNG, sailStirPeriod: SAIL_DRY.period, sailStirAmp: SAIL_DRY.amp, sailStirNow: Math.sin(stir.value) * SAIL_DRY.amp,
       railStanchions, railOpen: 1, poopUp: POOP_Y - DECK_Y, forecastleUp: FC_Y - DECK_Y, poopTreads: ladderTreads(POOP_LADDER).length, forecastleTreads: ladderTreads(FC_LADDER).length, sternBeamShare: (HALF - STERN_IN) / HALF, hullCutouts: 0,
       // the manropes' drawn width (the dark core and its lit edge), and where the lowest span between two posts hangs, for the pass's width read
-      ropeWide: ropeWidth(phone), ropeX0: G_POST_X[0], ropeX1: G_POST_X[1], ropeZ: (ropeSpan[0] + ropeSpan[1]) / 2, ropeY: (ropeTop(ropeSpan[0]) + ropeTop(ropeSpan[1])) / 2 - 0.07 + ROPE_EDGE_UP(phone) / 2,
+      ropeWide: ropeWidth(phone), ropeX0: G_POST_X[0], ropeX1: G_POST_X[1], ropeZ: (ropeSpan[0] + ropeSpan[1]) / 2, ropeY: (ropeTop(ropeSpan[0]) + ropeTop(ropeSpan[1])) / 2 - ROPE_SAG_AT(phone) - ROPE_R(phone), ropeSagM: ROPE_SAG_AT(phone), ropeSides: 4, ropeDraws: 1,
+      sternFenders: STERN_FENDERS.length, bootTopM: BOOT.top, sternLights: STERN_PAINT.lights.at.length, sternBoard: 1, binnacleW: BIN.w, boatDraws: 1, plankRun: PLANK_RUN, sparSides: 8,
       shipLowTris: lowTris, shipDeckTris: deckTris, onDeck: onDeck.visible ? 1 : 0,
       // the atmosphere round: each section's fade (0 the near ship, 1 the far version), where the band starts and ends now, what the frustum left out, the far version's triangles beside the near ship's
       ...(() => { const q = lod.probe(); const t = lod.tris(); return { lodAft: q.fades[0], lodMid: q.fades[1], lodFore: q.fades[2], lodDistAft: q.dist[0], lodDistMid: q.dist[1], lodDistFore: q.dist[2], lodSwapStart: band[0], lodSwapEnd: band[1],
@@ -1146,6 +1279,6 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
       hullHalfBreadthAt: HULL_STATIONS.map((z) => hullHalfBreadthAt(z)), ...Object.fromEntries(HULL_STATIONS.map((z, i) => [`hullHalfAt${i}`, hullHalfBreadthAt(z)])),
       hullWaterlineStemM: hullHalfBreadthAt(STEM_Z + HULL.stemRake * 0.8, 0), hullTris, hullPlanTris: hullPlan(phone).tris, hullCapTris: HULL.tris[phone ? 'phone' : 'desktop'] }),
     resetLod() { lod.reset(); },
-    dispose() { for (const g of own) g.dispose(); sailMat.dispose(); lineMat.dispose(); coinMat.dispose(); arcMat.dispose(); fireMat.dispose(); brickMat.dispose(); farMat.dispose(); for (const m of shipMats.values()) m.dispose(); }, // shipMats are the ship's own clones, never the kit's
+    dispose() { for (const g of own) g.dispose(); hullMat.dispose(); ropeMat.dispose(); boatMat.dispose(); boatTex.dispose(); sailMat.dispose(); lineMat.dispose(); coinMat.dispose(); arcMat.dispose(); fireMat.dispose(); brickMat.dispose(); farMat.dispose(); for (const m of shipMats.values()) m.dispose(); }, // shipMats are the ship's own clones, never the kit's
   };
 }

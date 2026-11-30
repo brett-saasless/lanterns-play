@@ -7,6 +7,14 @@ import { PLACES } from './dockmap.js';
 
 const MARK = PLACES.contestMark;
 
+/**
+ * Each cask's standing place to the side of the throwing line, metres (the owner's T3b, 2026-11-29): alternating 0.3 m
+ * west, east, west, so from the mark the three no longer stand one behind another in a stack. A place only: the hit
+ * radius, the bob, the drift each way and every distance out from the mark are as they were, so a cask is as hard to
+ * hit as it was; the warden's aim turns about 2.1, 1.4 and 1.1 degrees off the line for the 8, 12 and 16 m casks.
+ */
+export const CASK_SIDE = Object.freeze([-0.3, 0.3, -0.3]);
+
 /** A fresh contest: round 0, nothing thrown yet. */
 export function createContest() {
   return { active: false, round: 0, nedHits: [], wardenHits: [], nedStuck: [false, false, false], wardenStuck: [false, false, false], won: false };
@@ -26,9 +34,9 @@ export function startContest(c) {
 /**
  * The barrel of `round` (0 to 2) at sim time `t`: its place, bobbing up and down
  * (cfg.contest.bobPeriod, bobAmplitude) and, past the nearest, drifting side to side
- * (cfg.contest.drift[round] each way, over driftPeriod). y is the bob alone (height above the
- * water); the hit test (dock.js, against harpoon.stepFlight's position) uses x, y, z and
- * cfg.contest.hitRadius.
+ * (cfg.contest.drift[round] each way, over driftPeriod) about its own place CASK_SIDE[round] to the
+ * side of the throwing line. y is the bob alone (height above the water); the hit test (dock.js,
+ * against harpoon.stepFlight's position) uses x, y, z and cfg.contest.hitRadius.
  */
 export function barrelAt(round, t, cfg) {
   const C = cfg.contest;
@@ -36,7 +44,7 @@ export function barrelAt(round, t, cfg) {
   const bob = Math.sin((2 * Math.PI * t) / C.bobPeriod) * C.bobAmplitude;
   const amt = C.drift[round] || 0;
   const drift = amt > 0 ? Math.sin((2 * Math.PI * t) / C.driftPeriod) * amt : 0;
-  return { x: MARK.x + drift, y: bob, z: MARK.z - dist };
+  return { x: MARK.x + (CASK_SIDE[round] || 0) + drift, y: bob, z: MARK.z - dist };
 }
 
 /** Ned's throw for the current round (cfg.contest.nedHits[round]): records the hit and whether his iron stands in the barrel. */

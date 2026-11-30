@@ -7,7 +7,7 @@
 // a faded jacket and patched trowsers, a rag of black handkerchief at his neck, pocked, a long forefinger; Ned Land
 // over six feet, the widest shoulders in the cast, a wool jersey, sea boots, bare forearms, a short beard, a knit cap;
 // Captain Peleg brown and brawny in heavy pilot-cloth of the Quaker cut, bare-headed, on his stool by the sea chest;
-// Queequeg upright in a tall beaver hat and a seaman's jacket, his marks of rank as dark squares on brow, cheek and
+// Queequeg upright in a tall beaver hat and a seaman's jacket, his marks of rank as dark curved bands on brow, cheek and
 // chin (never a mask), the iron in his hand standing above his hat. Dignity, no caricature.
 // They stay engraved through engraving.js figureMaterial() (the hatch fades out by 8 m); the head keeps the kit's
 // shared materials untouched, and beyond CAST.faceHatchMaxDist (8 m) its features mesh is hidden: nothing to shimmer.
@@ -133,7 +133,7 @@ function markSkull(geo, spec, c, R) {
     const x = p.getX(i) / R; const y = (p.getY(i) - c) / R; const z = p.getZ(i) / R;
     if (z > -0.3 || Math.hypot(x, y, z) > 1.12) continue; // the face only: never the hat, the hair or the back of the head
     let k = 0;
-    if (spec.marks) { k = 0; // sea-3 wave 3 (the owner's wave-2 call): his marks are cut squares now (inkSquares below), not painted vertices, so they read as tattoos and not as smudges
+    if (spec.marks) { k = 0; // sea-3 wave 3 (the owner's wave-2 call): his marks are cut ink now (faceInk below), not painted vertices, so they read as tattoos and not as smudges
     } else if (spec.marksPainted) {
       const sq = (u, v) => ((Math.floor(u * 3.4 + 20) + Math.floor(v * 3.4 + 20)) % 2 === 0 ? 1 : 0);
       const ax = Math.abs(x);
@@ -149,11 +149,13 @@ function markSkull(geo, spec, c, R) {
 }
 
 
-// ---- sea-3 wave 3, the owner's wave-2 call: Queequeg's tattoos read as tattoos ------------------------------------
-// Melville's "large blackish looking squares": each mark is its own small square of ink lying a hair proud of the skin,
-// so its edge is as sharp as the screen can draw it. On the face: a chequer across the brow, a chequer on each cheek,
-// one square on the chin; eyes, nose and mouth are left clear (marks of rank, never a mask). On both forearms: three
-// chequered bands. They are this figure's own geometry and vertex colour; no material is touched.
+// ---- Queequeg's tattoos (sea-3 wave 3, the owner's wave-2 call; re-cut in the critic fix round, K12) --------------------
+// Wave 3 cut Melville's "large blackish looking squares" as squares of ink, and at a few pixels each they read as a
+// missing-texture chequer. The same ink, the same number of quads (so no triangle is added or lost), is now laid as
+// curved and banded marks, a hair proud of the skin: on the face two arched bands across the brow, two curved bands
+// down each cheek that follow the cheekbone to the jaw, and two short bands under the lip; eyes, nose and mouth are left
+// clear (marks of rank, never a mask). Round each forearm: three unbroken bands. They are this figure's own geometry and
+// vertex colour; no material is touched.
 const INK = 0x101116;
 /** A soup of ink quads (both windings, so either side shows) from corner lists [[p0, p1, p2, p3], ...] of Vector3. */
 function inkQuads(quads) {
@@ -164,23 +166,30 @@ function inkQuads(quads) {
   g.computeVertexNormals();
   return g;
 }
-/** The face's squares, on the kit head's own surface (hd.at), each cut in four so it lies to the curve. */
+/** The face's marks, on the kit head's own surface (hd.at): each a curved band of short quads laid end to end along a line (48 quads, as the squares were). */
 function faceInk(hd) {
-  const Q = []; const h = 0.125; // half a square, radians: about 3 cm across on a 0.12 m head
-  const sq = (lon, lat) => { for (const [i, j] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) { const l0 = lon + i * h; const t0 = lat + j * h; Q.push([hd.at(l0, t0, 0.014), hd.at(l0 + h, t0, 0.014), hd.at(l0 + h, t0 + h, 0.014), hd.at(l0, t0 + h, 0.014)]); } };
-  for (let i = -2; i <= 2; i++) sq(i * 0.27, i % 2 === 0 ? 0.6 : 0.4); // the brow: five squares, stepped
-  for (const s of [-1, 1]) { sq(s * 0.66, -0.12); sq(s * 0.93, -0.38); sq(s * 0.64, -0.62); } // each cheek: three, stepped down to the jaw
-  sq(0, -0.86); // the chin
+  const Q = []; const W = 0.05; // half a band's width, radians: a band is about 1.2 cm across on a 0.12 m head
+  // a band along lat = f(lon) (or lon = f(lat) when `up`), from a to b in n pieces
+  const band = (f, a, b, n, up = false) => { for (let i = 0; i < n; i++) { const u0 = a + (b - a) * (i / n); const u1 = a + (b - a) * ((i + 1) / n); const v0 = f(u0); const v1 = f(u1);
+    const P = up ? [[v0 - W, u0], [v0 + W, u0], [v1 + W, u1], [v1 - W, u1]] : [[u0, v0 - W], [u1, v1 - W], [u1, v1 + W], [u0, v0 + W]];
+    Q.push(P.map(([lon, lat]) => hd.at(lon, lat, 0.014))); } };
+  band((lon) => 0.66 - 0.5 * lon * lon, -0.62, 0.62, 8); // the brow: two arches, one inside the other
+  band((lon) => 0.47 - 0.42 * lon * lon, -0.5, 0.5, 8);
+  for (const s of [-1, 1]) { // each cheek: two curved bands from under the eye round the cheekbone to the jaw
+    band((lat) => s * (0.6 + 0.42 * Math.sqrt(Math.max(0, 1 - ((lat + 0.36) / 0.36) ** 2))), -0.72, -0.02, 6, true);
+    band((lat) => s * (0.6 + 0.18 * Math.sqrt(Math.max(0, 1 - ((lat + 0.36) / 0.3) ** 2))), -0.64, -0.1, 6, true);
+  }
+  band((lon) => -0.8 - 0.3 * lon * lon, -0.3, 0.3, 4); band((lon) => -0.93 - 0.2 * lon * lon, -0.22, 0.22, 4); // under the lip: two short bands
   return inkQuads(Q);
 }
-/** Three chequered bands round a forearm from elbow `a` to wrist `b` (radius r0 to r1). */
+/** Three unbroken bands round a forearm from elbow `a` to wrist `b` (radius r0 to r1): six pieces a band (18 quads, as the chequers were). */
 function armInk(a, b, r0, r1) {
   const Q = []; const ax = V().subVectors(b, a); const len = ax.length(); ax.normalize();
   const u = V().crossVectors(ax, Math.abs(ax.y) < 0.9 ? V(0, 1, 0) : V(1, 0, 0)).normalize(); const w = V().crossVectors(ax, u);
   const at = (t, ang) => { const r = (r0 + (r1 - r0) * t) * 1.07 + 0.0015; return V().copy(a).addScaledVector(ax, len * t).addScaledVector(u, Math.cos(ang) * r).addScaledVector(w, Math.sin(ang) * r); };
   const N = 6; const da = (Math.PI * 2) / N;
-  for (let ring = 0; ring < 3; ring++) { const t0 = 0.2 + ring * 0.22; const t1 = t0 + 0.14;
-    for (let k = ring % 2; k < N; k += 2) for (const half of [0, 0.5]) { const a0 = (k + half) * da; const a1 = a0 + da / 2; Q.push([at(t0, a0), at(t0, a1), at(t1, a1), at(t1, a0)]); } }
+  for (let ring = 0; ring < 3; ring++) { const t0 = 0.22 + ring * 0.22; const t1 = t0 + (ring === 1 ? 0.09 : 0.055); // a broad band between two narrow ones
+    for (let k = 0; k < N; k++) { const a0 = k * da; const a1 = a0 + da; Q.push([at(t0, a0), at(t0, a1), at(t1, a1), at(t1, a0)]); } }
   return inkQuads(Q);
 }
 

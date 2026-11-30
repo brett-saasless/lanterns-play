@@ -23,7 +23,7 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, EMBER_SEATS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
 import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
@@ -92,17 +92,12 @@ function lampHeadParts(list) {
     }
     const top = h.chain != null ? h.chain : h.arm ? h.arm[1] : null;
     if (top != null && top > y + 0.22) iron.push(strand('steelPlate', [x, top, z], [x, y + 0.21, z], 0.007, 4));
-    if (h.kind === 'hearth') {
-      for (const [dx, dz, ht] of [[0, 0, 0.42], [0.14, 0.08, 0.3], [-0.12, -0.1, 0.34], [0.05, -0.16, 0.24]]) {
-        const f = new THREE.ConeGeometry(0.09, ht, 5); f.translate(x + dx, y - 0.33 + ht / 2, z + dz); glass.push(f);
-      }
+    if (h.kind === 'hearth') { // the tavern's fire (K5: in the west wall's fireplace now): a flame over each of the ember bed's seats (tavern.js EMBER_SEATS), the tallest in the middle
+      const HT = [0.42, 0.3, 0.34, 0.22];
+      EMBER_SEATS.forEach(([dx, dz], k) => { const ht = HT[k % HT.length]; const f = new THREE.ConeGeometry(0.075, ht, 5); f.translate(x + dx, y - 0.33 + ht / 2, z + dz); glass.push(f); });
       continue;
     }
-    if (h.zone === 'tavern') { // a hung lamp with a shade, as the tavern's own two
-      const shade = new THREE.ConeGeometry(0.2, 0.14, 10, 1, true); shade.translate(x, y + 0.12, z); iron.push(shade);
-      const globe = new THREE.SphereGeometry(0.1, 10, 8); globe.translate(x, y, z); glass.push(globe);
-      continue;
-    }
+    // (K5: the tavern's third seat was a shade over a bare globe; it is the same four-paned lantern on its chain as every other, and as tavern.js hangs at the room's other two)
     // a four-paned lantern: a base, four corner bars, a cap and its ring; the glass box inside lit amber
     iron.push(box3(x - 0.1, x + 0.1, y - 0.17, y - 0.14, z - 0.1, z + 0.1));
     for (const [dx, dz] of [[-0.085, -0.085], [0.085, -0.085], [0.085, 0.085], [-0.085, 0.085]]) iron.push(box3(x + dx - 0.008, x + dx + 0.008, y - 0.14, y + 0.13, z + dz - 0.008, z + dz + 0.008));
@@ -113,6 +108,14 @@ function lampHeadParts(list) {
   return { timber, iron, glass, halos };
 }
 
+
+/**
+ * K1, the follow-up: the berth, a notch cut out of the quay's drawn plane where her stern lies: x from x0 to x1, from the quay's
+ * seaward edge (z -2) back to z. The logic keeps a warden's middle 0.4 m from the stern's boxes (the stern wall, x 4.3 to 13.7, ends
+ * at z 0; the quarters' boxes begin at x 4.3 and 13.7), so nobody can stand past z 0.4 before her transom, nor inside x 3.9 to 14.1
+ * beside her quarters; the notch's corner is drawn back to where no such middle reaches.
+ */
+export const BERTH = Object.freeze({ x0: 4.1, x1: 13.9, z: 0.25 });
 
 // the two lit ground windows on the inn's quay face (the fix round): how far the lit pane and its frame stand from the wall (both at or under INN.lowProud)
 export const GROUND_LIT_PROUD = 0.05; const GROUND_LIT_FRAME = 0.08;
@@ -396,6 +399,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const chandlerSill = dockProps().find((p) => p.kind === 'chandlerSill');
   group.add(box(new THREE.SphereGeometry(0.22, 10, 8), helmetMat, chandlerSill.x, chandlerSill.maxY + 0.22, chandlerSill.z));
   group.add(box(new THREE.CylinderGeometry(0.2, 0.24, 0.12, 10), helmetMat, chandlerSill.x, chandlerSill.maxY + 0.06, chandlerSill.z));
+  // K11 (the critic fix round): the brass dome on the box is this diving helmet, and it read as a bare glowing dome. It gets what
+  // makes a helmet a helmet: a round glazed face port looking out over the quay, in a brass rim (the port's glass is lamp black).
+  { const HY = chandlerSill.maxY + 0.24; const rim = new THREE.CylinderGeometry(0.1, 0.1, 0.05, 8); rim.rotateZ(Math.PI / 2); const m = box(rim, helmetMat, chandlerSill.x + 0.2, HY, chandlerSill.z); m.name = 'dock:helmet-port-rim'; group.add(m);
+    const glass = new THREE.CylinderGeometry(0.075, 0.075, 0.056, 8); glass.rotateZ(Math.PI / 2); const g = box(glass, new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.3 }), chandlerSill.x + 0.2, HY, chandlerSill.z); g.name = 'dock:helmet-port'; group.add(g); }
 
   // sea-3 R25 (02-design.md, The geometry kit): the floors are cut, not painted. The quay's cobble is domed setts
   // within the tier's band of its walkable lines (dockart.js WALK_LINES) over a lamp-black joint, the flat engraved
@@ -408,16 +415,29 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   for (const zn of ZONES) {
     for (const r of zn.rects) {
       if (zn.id === 'quay') {
-        const m = box(tilePlane(new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ), r.maxX - r.minX, r.maxZ - r.minZ, TILE.cobble), M.cobble, (r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2);
+        // K1, the follow-up (the owner: "she still meets the paving with no water showing"): the quay's plane is cut back round her
+        // berth (BERTH), so the sea itself, with its swell and its foam line, lies open between her hull and the quay's face. The plane
+        // is three pieces round the notch, tiled as the one plane was (the cobble map runs on across them).
+        const W = r.maxX - r.minX; const D = r.maxZ - r.minZ; const cx = (r.minX + r.maxX) / 2; const cz = (r.minZ + r.maxZ) / 2;
+        const piece = (x0, x1, z0, z1) => { const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.translate((x0 + x1) / 2 - cx, cz - (z0 + z1) / 2, 0); // the plane's own y is the world's -z once it is laid flat
+          const q = g.attributes.position; const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, (q.getX(i) + W / 2) / TILE.cobble, (q.getY(i) + D / 2) / TILE.cobble); return g; };
+        const m = box(mergeGeo([piece(r.minX, r.maxX, BERTH.z, r.maxZ), piece(r.minX, BERTH.x0, r.minZ, BERTH.z), piece(BERTH.x1, r.maxX, r.minZ, BERTH.z)]), M.cobble, cx, 0, cz);
         m.rotation.x = -Math.PI / 2;
         m.receiveShadow = true;
         m.userData.flat = true; flatMeshes.push(m);
         group.add(m);
         const joints = [];
-        const fine = setts({ rect: r, verts: tier.settVerts || 3, near, seed: 11, backing: joints });
-        const coarse = (tier.settOuter || 0) > (tier.settBand || 0) ? setts({ rect: r, verts: 3, near: (x, z) => !near(x, z) && outer(x, z), seed: 11, backing: joints }) : null;
+        // No sett lies over the berth's water, nor under its kerb. The setts are cut exactly as they were (the same seeded run, so every
+        // other sett on the quay is the stone it was) and those over the berth are then left out of the draw, with their joints.
+        const wet = (x, z) => x > BERTH.x0 - 0.1 && x < BERTH.x1 + 0.1 && z < BERTH.z + 0.12;
+        const dryOnly = (g) => { if (!g) return g; const q = g.attributes.position; const ix = g.index.array; const keep = [];
+          for (let i = 0; i < ix.length; i += 3) { const x = (q.getX(ix[i]) + q.getX(ix[i + 1]) + q.getX(ix[i + 2])) / 3; const z = (q.getZ(ix[i]) + q.getZ(ix[i + 1]) + q.getZ(ix[i + 2])) / 3; if (!wet(x, z)) keep.push(ix[i], ix[i + 1], ix[i + 2]); }
+          g.setIndex(keep); return g; };
+        const fine = dryOnly(setts({ rect: r, verts: tier.settVerts || 3, near, seed: 11, backing: joints }));
+        const coarse = (tier.settOuter || 0) > (tier.settBand || 0) ? dryOnly(setts({ rect: r, verts: 3, near: (x, z) => !near(x, z) && outer(x, z), seed: 11, backing: joints })) : null;
         for (const g of [fine, coarse]) if (g) cut.setts.push(g);
-        if (joints.length) cut.backing.push(jointPlane(joints)); // the lamp-black joint, 1 mm over the flat plane, only under the cut setts
+        const dryJoints = joints.filter(([x0, x1, z0, z1]) => !wet((x0 + x1) / 2, (z0 + z1) / 2));
+        if (dryJoints.length) cut.backing.push(jointPlane(dryJoints)); // the lamp-black joint, 1 mm over the flat plane, only under the cut setts
       } else {
         // boards across the pier (they run in x, 4 m), and along the tavern's long side
         const pk = planking({ x0: r.minX, x1: r.maxX, z0: r.minZ, z1: r.maxZ, y: 0, run: 'x', pairs: !!tier.plankPairs, gap: tier.plankGap || 0.006, seed: zn.id === 'pier' ? 3 : 5, lengths: zn.id === 'pier' ? [1.9, 4.1] : [2.4, 4.2] });
@@ -519,15 +539,34 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (pequod && (b.kind === 'tiller' || b.kind === 'tryworks' || b.kind === 'mastBase')) continue; // pequod.js draws these three
     if (b.kind === 'windlass' || b.kind === 'bell' || b.kind === 'foreMast' || b.kind === 'mizzenMast') continue; // the forecastle's furniture (the ship round): pequod.js draws them
     if (b.kind === 'bench' || b.kind === 'table') continue; // the tavern's furniture: solid here in the logic, drawn by tavern.js from the same table
+    if (b.kind === 'hearth') continue; // the tavern's chimney breast (K5): solid in the logic, drawn by tavern.js to the same rectangle
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
       cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
+      // K11 (the critic fix round): the two blocks before the inn (the knot board's stand and the chandler's sill) were plain dark
+      // cubes. Each is a packing case now: a lid of paler board standing a finger proud all round, and two paler battens up its quay face.
+      if (b.kind === 'knotBoard' || b.kind === 'chandlerSill') {
+        cut.boards.push(slab('plank', b.minX - 0.03, b.maxX + 0.03, b.h - 0.05, b.h + 0.012, b.minZ - 0.03, b.maxZ + 0.03));
+        for (const z of [b.minZ + 0.1, b.maxZ - 0.22]) cut.boards.push(slab('plank', b.maxX, b.maxX + 0.025, 0.02, b.h - 0.05, z, z + 0.12));
+      }
       continue;
     }
     const mat = b.kind === 'tiller' ? tillerMat : b.kind === 'tryworks' ? tryworksMat : propMat;
     const mesh = fromAabb(b, mat, onDeck ? DECK_Y : 0, TILE.timber);
     group.add(mesh);
   }
+
+  // K1 (the critic fix round, "she must float"; re-cut in the follow-up): the quay's own plane ran on under her stern (the logic's quay
+  // reaches z -2 and her transom stands at z 0), so her hull came straight down onto the paving. The plane is now cut back round her
+  // berth (BERTH, above): open sea lies between her and the quay. Round the notch runs a timber kerb whose outer face drops past the
+  // water (the quay's face), and her two rope fenders hang in the gap (pequod.js). Drawn only: no collider, no light. The warden cannot
+  // reach the notch: the stern's own boxes hold his middle 0.4 m off them, which is on the paving everywhere (tests/shipround.test.js).
+  { const K = 0.24; const y0 = -0.4; const y1 = 0.05;
+    for (const [x0, x1, z0, z1] of [[BERTH.x0 - K, BERTH.x1 + K, BERTH.z, BERTH.z + K], [BERTH.x0 - K, BERTH.x0, -2, BERTH.z], [BERTH.x1, BERTH.x1 + K, -2, BERTH.z]]) { // along the quay's edge before her transom, and down each side of the berth
+      cut.timber.push(slab('timber', x0, x1, y0, 0, z0, z1)); // the quay's face, down past the water
+      cut.bone.push(slab('bone', x0, x1, 0, y1, z0, z1)); // a pale kerb on it (the quay rails' own whalebone), so the edge is plain against the dark water
+    }
+    frontStats.berthOpen = 1; frontStats.berthX0 = BERTH.x0; frontStats.berthX1 = BERTH.x1; frontStats.berthZ = BERTH.z; }
 
   // art critique C8: a lit door, two windows, a sign and a poster on the tavern facade, and a
   // lantern post at the gangway foot - wayfinding for two stations with no figure built this pass.
@@ -656,13 +695,23 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const churchMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.8 });
   const vaneMat = new THREE.MeshStandardMaterial({ color: VERNE_BRASS, roughness: 0.5, metalness: 0.6 });
   if (marks) {
+    // K4 (the critic fix round): behind the casks the two marks were flat-topped, untapered slabs and read as tower blocks. The
+    // lighthouse tapers to 60 % of its foot at its head, carries a gallery ring, and over it a lantern room with a lit head (the
+    // shipped emissive material: no light is added) under a dark cap. The other mark is the church whose weathercock the coin's
+    // "cock" answers to (script.js: "cock on the weathervane"), so it is not made a ship's mast: it is a meeting-house steeple
+    // now, a tower, a narrower belfry stage and a spire, with the brass cock on its point where the puzzle has always had it.
     landmark(group, PLACES.mast, marks.tower.az, 90, (x, z) => {
-      group.add(box(new THREE.CylinderGeometry(1.2, 1.6, 16, 10), lighthouseMat, x, DECK_Y + 8, z));
-      group.add(box(new THREE.ConeGeometry(1.4, 1.5, 10), lighthouseTop, x, DECK_Y + 16.75, z));
+      const g = [new THREE.CylinderGeometry(0.96, 1.6, 16, 10, 1, true).translate(x, DECK_Y + 8, z), // the shaft: 1.6 m at the foot, 0.96 m at the head
+        new THREE.CylinderGeometry(1.42, 1.3, 0.3, 8).translate(x, DECK_Y + 16.15, z)]; // the gallery
+      const tower = new THREE.Mesh(mergeGeo(g), lighthouseMat); tower.name = 'dock:lighthouse'; group.add(tower);
+      const lit = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 1.3, 8, 1, true).translate(x, DECK_Y + 16.95, z), lighthouseTop); lit.name = 'dock:lighthouse-lantern'; group.add(lit); // the lantern room, lit
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.9, 8).translate(x, DECK_Y + 18.05, z), churchMat); cap.name = 'dock:lighthouse-cap'; group.add(cap);
     });
     landmark(group, PLACES.mast, marks.cock.az, 80, (x, z) => {
-      group.add(box(new THREE.BoxGeometry(3, 14, 3), churchMat, x, DECK_Y + 7, z));
-      group.add(box(new THREE.BoxGeometry(0.8, 0.12, 0.12), vaneMat, x, DECK_Y + 14.8, z));
+      const spire = new THREE.ConeGeometry(1.15, 5.2, 4, 1, true); spire.rotateY(Math.PI / 4);
+      const g = [new THREE.BoxGeometry(3, 9, 3).translate(x, DECK_Y + 4.5, z), new THREE.BoxGeometry(2.1, 2.2, 2.1).translate(x, DECK_Y + 10.1, z), spire.translate(x, DECK_Y + 13.8, z)]; // tower, belfry stage, spire
+      const steeple = new THREE.Mesh(mergeGeo(g), churchMat); steeple.name = 'dock:steeple'; group.add(steeple);
+      group.add(box(new THREE.BoxGeometry(0.8, 0.12, 0.12), vaneMat, x, DECK_Y + 16.5, z));
     });
   }
 
