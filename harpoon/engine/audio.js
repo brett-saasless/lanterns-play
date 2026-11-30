@@ -525,7 +525,9 @@ function releaseWorld() {
  * scare flag and the counts.
  */
 export function setRoom(name, cfg) {
-  room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' ? 'castle' : 'yard';
+  // (the contest feedback round: 'dock' was missing here, so the dock ran on the yard's table - none of its own cues, the
+  // harpoon's among them, nor its bed, was ever heard in play; ROOM_CUES and the bed's gain have always keyed on 'dock')
+  room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' ? 'castle' : name === 'dock' ? 'dock' : 'yard';
   chamber = 0;
   stage = 0;
   reading = false;

@@ -42,6 +42,18 @@ const WATER_Y = SEA_Y - 0.22;
 const GROUND_Y = -0.3; // ...and over the quay, the pier, the inn or the ship it has struck the ground where it always did
 /** The height at which an iron that struck nothing has landed, at (x, z): the ground's over the plan, the sea's over open water. */
 const missY = (x, z) => (zoneAt(x, z) ? GROUND_Y : WATER_Y);
+/**
+ * The contest feedback round (the owner, 2026-11-30: "i think i threw the harpoon correctly, but none of my shots counted
+ * as a hit"): a contest iron that has struck stands where it struck - in the cask, riding its bob and drift, or in the sea
+ * - for this long before the line hauls it home. It was hauled in the very step it struck, so a hit was never seen.
+ */
+export const STRUCK_STAND = 0.8;
+/**
+ * Where Ned's own iron stands for the live round, from that round's cask middle (contest.barrelAt), metres: in the cask's
+ * top when he struck it, in the sea a little short of it and to its east when he missed. Ned's iron marks the live cask:
+ * the one that counts this round. The engine draws it there (harpoonview.js createNedIron) and rides it with the cask.
+ */
+export const NED_IRON = Object.freeze({ hit: Object.freeze({ dx: 0.12, dy: 0.18, dz: 0.1 }), miss: Object.freeze({ dx: 0.85, dy: -0.12, dz: 0.6 }) });
 
 /** A fresh dock state (resetSim). */
 export function createDock(cfg, rng = () => 0.5) {
@@ -49,7 +61,9 @@ export function createDock(cfg, rng = () => 0.5) {
     stage: 0,
     kit: 'slung',
     contest: createContest(),
-    contestPhase: null, // null | 'nedThrown' | 'hauling'
+    contestPhase: null, // null | 'nedThrown' | 'struck' (the warden's iron stands where it struck, STRUCK_STAND) | 'hauling'
+    struck: null, // while contestPhase is 'struck': { left, round, hit } - seconds until the haul, the cask it stands in
+    nedIron: null, // Ned's iron for the live round: { round, hit } (NED_IRON), null when no contest is live
     harpoon: createHarpoon('none', PLACES.contestMark),
     proofs: createProofs(),
     mate: null, // created once Queequeg is won
@@ -287,8 +301,11 @@ function startNedRound(sim, events) {
   nedThrow(w.contest, cfg);
   w.contestPhase = 'nedThrown';
   const i = w.contest.round;
-  events.push({ type: 'contestRound', round: i, who: 'ned', hit: w.contest.nedStuck[i] });
-  events.push({ type: w.contest.nedStuck[i] ? 'barrelHit' : 'barrelMiss', who: 'ned', round: i });
+  const hit = !!w.contest.nedStuck[i];
+  w.nedIron = { round: i, hit };
+  events.push({ type: 'contestRound', round: i, who: 'ned', hit });
+  // each its own cue (sounds.js, dockcues.js; the owner's CF3a): barrelHit a wooden thunk, barrelMiss a splash, Ned's and the warden's alike
+  events.push(hit ? { type: 'barrelHit', who: 'ned', round: i } : { type: 'barrelMiss', who: 'ned', round: i, on: 'sea' });
   // (ned2's "Fair throw" also covers Ned's own good first throws, visually.) The newest line wins and lines never stack, so said
   // here it replaced ned1 in the very step ned1 was spoken, and Ned's challenge was never seen: it follows ned1 now (stepDock).
   if (i === 0) { if (w.line && w.line.key === 'ned1') w.lineAfter = { who: 'ned', key: 'ned2', after: 'ned1' }; else speak(sim, 'ned', 'ned2', events); }
@@ -373,7 +390,7 @@ function bumpProofsIdle(sim, progressed) {
 /** sim.js routes fire here while the weapon in hand is the harpoon. Returns true when a throw started. */
 export function fireHarpoon(sim, events) {
   const { cfg, player: pl, waves: w } = sim;
-  if (w.harpoon.flight || w.harpoon.haul) return false;
+  if (w.harpoon.flight || w.harpoon.haul || w.contestPhase === 'struck') return false; // (struck: the iron still stands where it struck)
   if (w.harpoon.held === 'contest' && !within(pl, PLACES.contestMark.x, PLACES.contestMark.z, MARK_RADIUS)) return false; // off the mark: the round pauses
   const figures = pelegEtAl(sim);
   const a = aimHarpoon(pl, figures, cfg);
@@ -397,19 +414,24 @@ function pelegEtAl(sim) {
 /** One frame of an in-flight iron: tests against the live contest round's barrel, the log boat, or the scare's monster. */
 function stepHarpoonFlight(sim, dt, events) {
   const { cfg, waves: w } = sim;
+  const f0 = w.harpoon.flight; const from = f0 ? { x: f0.x, y: f0.y, z: f0.z } : null;
   const p = stepFlight(w.harpoon, cfg, dt);
   if (!p) return;
   if (w.contest.active && w.contestPhase === 'nedThrown') {
     const b = barrelAt(w.contest.round, sim.time, cfg);
-    const d = Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
+    // (the contest feedback round, swept) the iron's whole path this frame is tested, not only where it ends: at 30 m/s a
+    // frame of 1/30 s carries it 1 m, more than the 0.9 m the hit sphere spans, so a true throw could pass through a cask
+    // between two frames (the far cask at 30 fps, the middle one at 20). The same sphere, the same radius.
+    const q = from ? closestOnSegment(from, p, b) : p;
+    const d = Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z);
     if (d <= cfg.contest.hitRadius) {
-      landHarpoon(w.harpoon, p, 'barrel', w.contest.round);
-      finishWardenThrow(sim, true, events);
+      landHarpoon(w.harpoon, q, 'barrel', w.contest.round);
+      finishWardenThrow(sim, true, events, q);
       return;
     }
     if (p.y <= missY(p.x, p.z)) {
       landHarpoon(w.harpoon, p, 'ground');
-      finishWardenThrow(sim, false, events);
+      finishWardenThrow(sim, false, events, p);
       return;
     }
     return;
@@ -437,12 +459,40 @@ function stepHarpoonFlight(sim, dt, events) {
   }
 }
 
-function finishWardenThrow(sim, hit, events) {
-  const { cfg, waves: w } = sim;
-  events.push({ type: hit ? 'barrelHit' : 'barrelMiss', who: 'warden', round: w.contest.round });
+/** The point of segment a-b nearest c. */
+function closestOnSegment(a, b, c) {
+  const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z; const L2 = dx * dx + dy * dy + dz * dz;
+  const k = L2 > 0 ? Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) / L2)) : 1;
+  return { x: a.x + dx * k, y: a.y + dy * k, z: a.z + dz * k };
+}
+
+/** The warden's iron has struck (a cask, or the sea): the result, its cue and the score now; the haul after STRUCK_STAND (stepStruck). */
+function finishWardenThrow(sim, hit, events, at) {
+  const { waves: w } = sim;
+  const round = w.contest.round;
+  // the cue's own event (CF3a): a thunk for a hit; for a miss a splash, or on the planks (`on: 'ground'`) the iron's old stick
+  events.push(hit ? { type: 'barrelHit', who: 'warden', round, x: at.x, y: at.y, z: at.z }
+    : { type: 'barrelMiss', who: 'warden', round, x: at.x, y: at.y, z: at.z, on: zoneAt(at.x, at.z) ? 'ground' : 'sea' });
   const t = tally(w.contest);
   noticeText(sim, DOCK_NOTICE_TEMPLATES.score(t.ned, hit ? t.warden + 1 : t.warden), events);
   wardenThrow(w.contest, hit);
+  w.contestPhase = 'struck';
+  w.struck = { left: STRUCK_STAND, round, hit, at: sim.time };
+}
+
+/** While a struck iron stands: in a cask it rides the cask's bob and drift (contest.barrelAt); then the line hauls it home. */
+function stepStruck(sim, dt) {
+  const { cfg, waves: w } = sim;
+  if (w.contestPhase !== 'struck' || !w.struck) return;
+  const s = w.struck; const st = w.harpoon.stands;
+  if (s.hit && st) {
+    const a = barrelAt(s.round, s.at, cfg); const b = barrelAt(s.round, sim.time, cfg);
+    st.x += b.x - a.x; st.y += b.y - a.y; st.z += b.z - a.z;
+    s.at = sim.time;
+  }
+  s.left -= dt;
+  if (s.left > 0) return;
+  w.struck = null;
   w.contestPhase = 'hauling';
   startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
 }
@@ -576,6 +626,7 @@ export function stepDock(sim, dt, events, input) {
   stepSpeaker(sim, 'elijah', dt, events);
   stepTavernHush(sim, dt);
   stepDoor(sim, dt, events);
+  stepStruck(sim, dt);
   stepHarpoonFlight(sim, dt, events);
   if (w.harpoon.haul) {
     const done = stepHaul(w.harpoon, dt);
@@ -633,6 +684,7 @@ function onHaulDone(sim, events) {
     if (contestFinished(w.contest)) {
       w.contestPhase = null;
       w.contest.active = false;
+      w.nedIron = null;
       if (w.contest.won) {
         events.push({ type: 'contestWon' });
         speak(sim, 'ned', 'ned4', events);

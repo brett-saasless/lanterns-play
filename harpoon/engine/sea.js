@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { SWELL, SCARE, ringAt, sprayCard, sprayAt } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
+import { NED_IRON } from '../logic/dock.js';
 import { PLACES, DECK, UNDER_PIER, SEA_Y } from '../logic/dockmap.js';
 
 const BOTTLE_GREEN = 0x0e2a26;
@@ -195,11 +196,19 @@ export function createSea(tier, parent) {
   const cfgOf = (cfg) => cfg;
   let t = 0;
   let farHead = { x: 0, y: 0, z: 0 };
-  function poseBarrels(cfg) {
+  // The contest feedback round (the owner, 2026-11-30): a struck cask jolts - it dips and rocks back over about half a
+  // second (JOLT: metres of dip at the start, the ring's rate and how fast it dies). Seen only; the hit test is the logic's.
+  const JOLT = { dip: 0.05, hz: 3.2, decay: 6 };
+  const jolt = [-1, -1, -1]; // seconds since each cask was struck, or -1
+  function poseBarrels(cfg, at) {
     for (let i = 0; i < 3; i++) {
-      const b = barrelAt(i, t, cfg); // the logic's own bob and drift: 0.08 m every 2.4 s, 0, 0.3 and 0.6 m each way over 6 s
+      // the logic's own bob and drift (0.08 m every 2.4 s, 0, 0.3 and 0.6 m each way over 6 s), at the logic's own clock: the
+      // contest feedback round - these were posed at this file's own clock, which runs on the title, through pauses and
+      // before the run, so a drifting cask was drawn up to its whole drift (1.2 m on the far cask) from where the hit test held it
+      const b = barrelAt(i, at, cfg);
       const lie = LIE[i]; const yaw = Math.sign(lie.q || 1) * (Math.PI / 2 - Math.abs(lie.q));
-      o.position.set(b.x, 0.14 + b.y, b.z);
+      const jt = jolt[i]; const dip = jt >= 0 ? JOLT.dip * Math.exp(-JOLT.decay * jt) * Math.cos(2 * Math.PI * JOLT.hz * jt) : 0;
+      o.position.set(b.x, 0.14 + b.y - dip, b.z);
       o.rotation.set(Math.PI / 2 - lie.tilt, yaw, 0); // on its side: the axis level but for the tilt, turned off the throwing line; the head end is the one nearer the mark
       o.scale.set(1, 1, 1); o.updateMatrixWorld(true);
       body.setMatrixAt(i, o.matrixWorld); heads.setMatrixAt(i * 2, o.matrixWorld);
@@ -266,7 +275,7 @@ export function createSea(tier, parent) {
     wakeGeo.attributes.position.needsUpdate = true;
     wakeMat.opacity = a * 0.5; wakeMesh.visible = live > 0 && a > 0;
   }
-  let splash = null; let lastStand = null; let splashT = 0;
+  let splash = null; let lastStand = null; let splashT = 0; let lastNed = null;
   const so = new THREE.Object3D();
   let cfgRef = null;
   function update(sim, dt, harbourZ, scare) {
@@ -274,7 +283,8 @@ export function createSea(tier, parent) {
     uniforms.uTime.value = t;
     uniforms.uHarbourZ.value = harbourZ || 0;
     if (sim && sim.cfg) cfgRef = sim.cfg;
-    if (cfgRef) poseBarrels(cfgOf(cfgRef));
+    for (let i = 0; i < 3; i++) if (jolt[i] >= 0) { jolt[i] += Math.max(0, dt || 0); if (jolt[i] > 1) jolt[i] = -1; }
+    if (cfgRef) poseBarrels(cfgOf(cfgRef), sim && sim.waves && Number.isFinite(sim.time) ? sim.time : t);
     const pl = sim && sim.player; const px = pl ? pl.x : 0; const pz = pl ? pl.z : 0;
     // the burst: spray from the creature's back, the ring from its place
     const on = scare && scare.on; const T = on ? scare.T : -1;
@@ -291,8 +301,19 @@ export function createSea(tier, parent) {
     }
     // splashes: a new standing iron in water (or on a barrel) starts one
     const h = sim && sim.waves && sim.waves.harpoon; const st = h && h.stands;
-    if (st && st !== lastStand && !h.haul && (st.target === 'ground' || st.target === 'barrel' || st.target === 'boat') && st.y < SEA_Y + 0.6) { splash = { x: st.x, z: st.z, y: Math.max(SEA_Y, st.y), jet: st.target === 'barrel' ? 1.5 : 1 }; splashT = 0; }
+    if (st && st !== lastStand && !h.haul && (st.target === 'ground' || st.target === 'barrel' || st.target === 'boat') && st.y < SEA_Y + 0.6) {
+      splash = { x: st.x, z: st.z, y: Math.max(SEA_Y, st.y), jet: st.target === 'barrel' ? 1.5 : 1 }; splashT = 0;
+      if (st.target === 'barrel' && st.index >= 0 && st.index < 3) jolt[st.index] = 0;
+    }
     if (st !== lastStand) lastStand = st || null;
+    // (the contest feedback round) Ned's throw lands as the warden's does: a jet and a jolt in the cask, or a splash in the sea
+    const ned = sim && sim.waves && sim.waves.nedIron;
+    if (ned && ned !== lastNed && cfgRef && ned.round >= 0 && ned.round < 3) {
+      const b = barrelAt(ned.round, sim.time || 0, cfgRef); const o = ned.hit ? NED_IRON.hit : NED_IRON.miss;
+      splash = { x: b.x + o.dx, z: b.z + o.dz, y: SEA_Y, jet: ned.hit ? 1.5 : 1 }; splashT = 0;
+      if (ned.hit) jolt[ned.round] = 0;
+    }
+    lastNed = ned || null;
     if (splash) splashT += Math.max(0, dt || 0);
     for (let j = 0; j < nSplash; j++) {
       const c = plans[nBurst + j]; const age = splashT; const q = splash ? sprayAt({ ...c, born: c.born * 0.2, vy: c.vy * 0.55 * splash.jet }, age, 0.4) : null;

@@ -3,7 +3,7 @@
 import { CONFIG } from '../logic/config.js';
 import { hostilesLeft } from '../logic/sim.js';
 import { specOf } from '../logic/weapon.js';
-import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, LABELS } from '../logic/script.js';
+import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, DOCK_NOTICES, LABELS } from '../logic/script.js';
 import { inTunnel } from '../logic/tunnelwalk.js';
 import { COURT_CONFIG } from '../logic/courtconfig.js';
 import { STAGES } from '../logic/keep.js';
@@ -293,7 +293,11 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     if (timers.toast === 0) el.toast.classList.remove('on');
     timers.banner = Math.max(0, timers.banner - dt);
     if (timers.banner === 0) el.banner.classList.remove('on');
-    timers.notice = Math.max(0, timers.notice - dt);
+    // The contest feedback round: while a speech plate is up the notice line is not shown (index.html: it would overlap the
+    // plate), so its time waits too - Ned's challenge and "Fair throw" stand about 8 s, and the first throw's score, sent
+    // under them, had run out unseen before they went. It is shown its whole time once the plate has gone.
+    const plate = $('speech'); const plateUp = !!(plate && plate.classList && plate.classList.contains('on'));
+    if (!plateUp) timers.notice = Math.max(0, timers.notice - dt);
     if (timers.notice === 0 && noticeOn) { noticeOn = false; el.notice.classList.remove('on'); }
   }
 
@@ -353,9 +357,17 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
           banner(text, sub, 2);
         }
         break;
-      case 'notice':
-        if (Object.prototype.hasOwnProperty.call(NOTICES, ev.key)) notice(NOTICES[ev.key]);
+      // A notice is a key (NOTICES, or the dock's own DOCK_NOTICES, kept apart for tests/ui.test.js's walk: script.js) or, with
+      // no key, the words themselves (the dock's DOCK_NOTICE_TEMPLATES: the contest's score, a knot's or a ticket's name, the
+      // clippings). The contest feedback round (the owner, 2026-11-30): only NOTICES keys were shown, so every dock notice - the
+      // score among them - was dropped. Set as text only, whatever it holds (security A5, notice()).
+      case 'notice': {
+        const has = (t) => typeof ev.key === 'string' && Object.prototype.hasOwnProperty.call(t, ev.key);
+        if (has(NOTICES)) notice(NOTICES[ev.key]);
+        else if (has(DOCK_NOTICES)) notice(DOCK_NOTICES[ev.key]);
+        else if (ev.key == null && typeof ev.text === 'string') notice(ev.text);
         break;
+      }
       // A place name and nothing else, save a castle stage with a line under it (the Knight's
       // Walk's goal), which stays up long enough to read.
       case 'checkpoint': banner(ev.name, ev.sub || '', ev.sub ? 4.5 : 2.5); break;

@@ -17,6 +17,9 @@
 import * as THREE from 'three';
 import { skin, merge, tint, count, materials } from './sculpt.js';
 import { BAR, dockTier } from './dockart.js';
+import { barrelAt } from '../logic/contest.js';
+import { NED_IRON } from '../logic/dock.js';
+import { SEA_Y } from '../logic/dockmap.js';
 
 const LAMP_BLACK = 0x14110f;
 const TAR_BROWN = 0x3b2a1e;
@@ -258,6 +261,74 @@ export function createIron({ tier = null } = {}) {
     group, update, setReducedFlash() { /* no light, no flash */ },
     // sea-3 R24: the world iron's and the hand iron's triangles and draws (the shipped line apart), against BAR.iron
     probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop }),
+    dispose() { freeTree(group, kitKeep()); },
+  };
+}
+
+/** Ned's staff (CF2a): metres long, and the pole's thickest radius. */
+export const NED_STAFF = Object.freeze({ L: 2.6, r: 0.04 });
+
+/**
+ * The contest feedback round (the owner, 2026-11-30): Ned Land's own iron, which marks the live cask - the one round's
+ * throws count against. It stands where logic/dock.js says (waves.nedIron: the round, and whether he struck), riding that
+ * cask's bob and drift from contest.barrelAt at the sim's own clock: in the cask's top, leaning back toward the mark,
+ * when he struck it; upright in the sea a little short of it and to its east when he missed. Hidden when no contest is
+ * live. The same forged iron as the warden's (ironMeshes: two draws), on a longer, stouter staff (NED_STAFF, CF2a), no light, no line. It flies a waif: the
+ * small pale flag a whaleman planted in a struck whale to claim it (Moby-Dick, ch. 87), two triangles and a third draw; it
+ * hangs off the pole on the side away from the warden and turns to him, so from the mark it is a pale mark over a dark sea.
+ */
+export function createNedIron({ tier = null } = {}) {
+  const group = new THREE.Group();
+  group.name = 'dock:ned-iron';
+  group.visible = false;
+  const phone = !!(tier ? tier.name === 'phone' : tierNow().name === 'phone');
+  const iron = ironMeshes(NED_STAFF.L, NED_STAFF.r, phone); // (CF2a) a longer, stouter staff than the warden's 1.9 m by 22 mm: it stands up out of the cask to be seen from the mark
+  const mine = count(iron);
+  group.add(iron);
+  const fwd = new THREE.Vector3(0, 0, -1);
+  const dir = new THREE.Vector3();
+  // (CF2a, the owner: "a player picks out at a glance") the waif is bunting now: Turkey red with a white band across its
+  // middle, 0.8 m in the fly by 0.5 m in the hoist, made fast 1.2 m up the staff, so it hangs just over its own cask from
+  // the mark. Unlit (MeshBasicMaterial, as the spray cards), so it keeps its colour in the dawn's flat light and the fog;
+  // it makes no light. Six triangles in three bands, one draw.
+  const WAIF = { w: 0.8, h: 0.5, at: 1.2, droop: 0.06 };
+  const RED = new THREE.Color(0x9a2a1f); const WHITE = new THREE.Color(0xd9cfb8);
+  const waifGeo = new THREE.BufferGeometry();
+  { const pos = []; const col = []; const yAt = (x, f) => -WAIF.h * f - WAIF.droop * (x / WAIF.w); // each band edge droops toward the fly
+    const bands = [[0, 1 / 3, RED], [1 / 3, 2 / 3, WHITE], [2 / 3, 1, RED]];
+    for (const [f0, f1, c] of bands) {
+      const q = [[0, yAt(0, f0)], [WAIF.w, yAt(WAIF.w, f0)], [WAIF.w, yAt(WAIF.w, f1)], [0, yAt(0, f1)]];
+      for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(q[k][0], q[k][1], 0); col.push(c.r, c.g, c.b); }
+    }
+    waifGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    waifGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); }
+  const waifMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const waif = new THREE.Mesh(waifGeo, waifMat); waif.name = 'dock:ned-waif'; waif.frustumCulled = false;
+  group.add(waif);
+  let nums = { state: 0, x: 0, y: 0, z: 0, round: -1 };
+  /** Where it stands now, or null: { x, y, z, dx, dy, dz } (the iron's pivot and the way its point goes). Plain numbers. */
+  function placeOf(sim) {
+    const w = sim && sim.waves; const n = w && w.nedIron;
+    if (!n || !w.contest || !w.contest.active || !sim.cfg || !sim.cfg.contest) return null;
+    const b = barrelAt(n.round, sim.time || 0, sim.cfg);
+    if (n.hit) { const o = NED_IRON.hit; return { x: b.x + o.dx, y: b.y + o.dy, z: b.z + o.dz, dx: 0.1, dy: -0.55, dz: -0.9 }; } // leaning back toward the mark, low, so the pole and its waif stand over this cask from the mark
+    const o = NED_IRON.miss; return { x: b.x + o.dx, y: Math.min(b.y + o.dy, SEA_Y + 0.1), z: b.z + o.dz, dx: 0.1, dy: -1, dz: -0.35 };
+  }
+  function update(sim) {
+    const p = placeOf(sim);
+    if (!p) { group.visible = false; nums = { state: 0, x: 0, y: 0, z: 0, round: -1 }; return; }
+    iron.position.set(p.x, p.y, p.z);
+    dir.set(p.dx, p.dy, p.dz).normalize();
+    iron.quaternion.setFromUnitVectors(fwd, dir);
+    const k = WAIF.at; const bx = p.x - dir.x * k; const by = p.y - dir.y * k; const bz = p.z - dir.z * k;
+    const pl = sim.player; const face = pl ? Math.atan2(pl.x - bx, pl.z - bz) : 0;
+    waif.position.set(bx, by, bz); waif.rotation.set(0, face + Math.PI, 0); // its fly away from the warden's right hand, its face to him
+    group.visible = true;
+    nums = { state: sim.waves.nedIron.hit ? 1 : 2, x: p.x, y: p.y, z: p.z, round: sim.waves.nedIron.round };
+  }
+  return {
+    group, update, placeOf, setReducedFlash() { /* no light, no flash */ },
+    probe: () => ({ nedIronState: nums.state, nedIronRound: nums.round, nedIronX: nums.x, nedIronY: nums.y, nedIronZ: nums.z, nedIronTris: mine.triangles, nedIronMeshes: mine.meshes }),
     dispose() { freeTree(group, kitKeep()); },
   };
 }

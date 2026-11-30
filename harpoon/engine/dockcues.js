@@ -50,6 +50,19 @@ export function createDockCues(kit) {
       tone('triangle', 180, 90, t, 0.1, 0.4);
       burst('bandpass', 1400, 2, t, 0.04, 0.3);
     },
+    // The contest feedback round (the owner, 2026-11-30: no hit read as a hit; CF3a): a contest iron's landing, the warden's
+    // throw and Ned's alike. In a cask a solid wooden thunk: the low knock of a full cask's belly and the iron's bite into
+    // the stave. In the sea a splash: a falling wash of noise and its spray; on the planks (`on: 'ground'`) the iron's stick.
+    barrelHit(t) {
+      tone('sine', 150, 72, t, 0.22, 0.6, 0.002); // the cask's belly
+      burst('lowpass', 520, 1.4, t, 0.08, 0.55); // the knock
+      tone('triangle', 420, 260, t, 0.05, 0.3, 0.002); // the iron's bite
+    },
+    barrelMiss(t, ev) {
+      if (ev && ev.on === 'ground') { cues.harpoonStick(t); return; }
+      burst('lowpass', 1400, 0.7, t, 0.38, 0.5, 260); // the wash, falling
+      burst('highpass', 2600, 0.8, t + 0.03, 0.22, 0.22); // the spray
+    },
     harpoonRing(t) {
       tone('sine', 1600, 1200, t, 0.3, 0.6);
       burst('bandpass', 2600, 4, t, 0.2, 0.45);

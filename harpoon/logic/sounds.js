@@ -254,6 +254,10 @@ export const CATALOGUE = f({
   scare: e('world', 'centre', 'world', 0.9),
   castOff: e('world', 'centre', 'world', 0.5),
   contestWon: e('world', 'centre', 'world', 0.45),
+  // The contest feedback round (the owner's CF3a, 2026-11-30): a contest iron's landing, the warden's or Ned's. Centred, so
+  // the far cask's thunk is heard as plainly as the near one's: barrelHit a solid wooden thunk, barrelMiss a splash.
+  barrelHit: e('world', 'centre', 'world', 0.5),
+  barrelMiss: e('world', 'centre', 'world', 0.45),
 });
 
 // ---- the sound-only event list --------------------------------------------------------------

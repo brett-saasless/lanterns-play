@@ -32,7 +32,7 @@ import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, cham
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
 import { createNautilus } from './nautilus.js';
-import { createIron } from './harpoonview.js';
+import { createIron, createNedIron } from './harpoonview.js';
 import { buildPequod, whaleboat, boatPaint, BOAT, BOAT_WASH } from './pequod.js';
 import { buildTavern } from './tavern.js';
 import { buildCabin } from './cabin.js';
@@ -847,6 +847,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     return { mesh, tris: geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3, probe: () => ({ logBoatX: LB.x, logBoatZ: LB.z, logBoatKeel: keel, logBoatOffLanding: UR.minX - (LB.x + BOAT.beam / 2) }), dispose() { geo.dispose(); mat.dispose(); tex.dispose(); } };
   });
   if (iron) group.add(iron.group);
+  // The contest feedback round (the owner, 2026-11-30): Ned's own iron marks the live cask (harpoonview.js createNedIron).
+  // Guarded last, so no builder's probe index moves.
+  const nedIron = guarded('ned iron', () => createNedIron({ tier }));
+  if (nedIron) group.add(nedIron.group);
 
   // sea-3, the atmosphere round: the sky dome, the fog sheets and the ground fog, the gulls, and the clock the light
   // envelope and the fog's density ride (atmosphere.js). It makes no light; if it fails the plain fog-grey sky stands.
@@ -975,6 +979,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       if (sea) sea.update(sim, dtS, harbour.position.z, scareState);
       if (cast) cast.update(sim, dtS);
       if (iron && sim.player) iron.update(sim, { x: sim.player.x, y: (sim.player.y || 0) + eyeY - 0.3, z: sim.player.z });
+      if (nedIron) nedIron.update(sim);
     } catch (err) { if (!warned) { warned = true; console.warn('a dock part stopped updating:', err && err.message); } }
   }
   // Security A1: the flag is held here and handed to every builder inside that builder's own guard,
