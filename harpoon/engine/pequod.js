@@ -665,26 +665,45 @@ function sailGeometry(i, phone) {
   for (let k = 0; k < p.count; k++) {
     const u = p.getX(k) / w + 0.5; const v = 0.5 - p.getY(k) / h; // v 0 at the yard, 1 at the foot
     const col = Math.round(u * cloths * 2); const mid = col % 2 === 1; // odd columns are a cloth's middle, even ones its seams
-    const belly = 0.32 * Math.sin(Math.PI * u) * Math.sin(Math.PI * Math.min(1, v * 0.9 + 0.1)) * (h / 3.2); // toward +z, the way she is going
-    p.setZ(k, belly + (mid ? (phone ? 0.035 : 0.022) * Math.sin(Math.PI * Math.min(1, v + 0.08)) : 0));
-    p.setY(k, p.getY(k) - h / 2); // top edge on the yard
+    const q = hungAt(i, u, v, phone);
+    p.setXYZ(k, q[0], q[1], q[2] + (mid ? (phone ? 0.035 : 0.022) * Math.sin(Math.PI * Math.min(1, v + 0.08)) : 0)); // top edge on the yard
     uv.setXY(k, uv.getX(k) * (w / TILE.canvas), uv.getY(k) * (h / TILE.canvas));
-    hang.push(v);
+    hang.push(v, q[3]);
   }
-  g.setAttribute('aHang', new THREE.Float32BufferAttribute(hang, 1)); // how far down the cloth a vertex is: the stir's weight
+  g.setAttribute('aHang', new THREE.Float32BufferAttribute(hang, 2)); // x: how far down the cloth a vertex is (the stir's weight); y: its fold's shade
   g.computeVertexNormals();
   if (phone) return g;
   const parts = [g];
-  const bandY = -h * 0.32;
-  const band = new THREE.PlaneGeometry(w * 0.98, 0.07, cloths, 1); // the reef band: a doubled strip standing a finger proud of the cloth
-  const bp = band.attributes.position; const buv = band.attributes.uv;
-  for (let k = 0; k < bp.count; k++) { const u = bp.getX(k) / w + 0.5; bp.setZ(k, 0.32 * Math.sin(Math.PI * u) * Math.sin(Math.PI * 0.39) * (h / 3.2) + 0.03); bp.setY(k, bp.getY(k) + bandY); buv.setXY(k, buv.getX(k) * (w / TILE.canvas), 0.5); }
-  band.setAttribute('aHang', new THREE.Float32BufferAttribute(new Array(bp.count).fill(0.32), 1)); band.computeVertexNormals(); parts.push(band);
+  const bandV = 0.32;
+  const band = new THREE.PlaneGeometry(w * 0.98, 0.07, cloths * 2, 1); // the reef band: a doubled strip standing a finger proud of the cloth
+  const bp = band.attributes.position; const buv = band.attributes.uv; const bh = [];
+  for (let k = 0; k < bp.count; k++) { const u = 0.01 + 0.98 * (bp.getX(k) / (w * 0.98) + 0.5); const q = hungAt(i, u, bandV - bp.getY(k) / h, phone); bp.setXYZ(k, q[0], q[1], q[2] + 0.03); buv.setXY(k, buv.getX(k) * (w / TILE.canvas), 0.5); bh.push(bandV, q[3] * 0.94); }
+  band.setAttribute('aHang', new THREE.Float32BufferAttribute(bh, 2)); band.computeVertexNormals(); parts.push(band);
   for (let c = 1; c < cloths; c++) { // reef points: a short end of line hanging at each seam
-    const x = -w / 2 + (c / cloths) * w; const z = 0.32 * Math.sin(Math.PI * (c / cloths)) * Math.sin(Math.PI * 0.39) * (h / 3.2) + 0.04;
-    { const pt = strand('canvas', [x, bandY, z], [x + 0.015, bandY - 0.3, z + 0.01], 0.012, 3); pt.setAttribute('aHang', new THREE.Float32BufferAttribute(new Array(pt.attributes.position.count).fill(0.36), 1)); parts.push(pt); }
+    const q = hungAt(i, c / cloths, bandV, phone); const x = q[0]; const bandY = q[1]; const z = q[2] + 0.04;
+    { const pt = strand('canvas', [x, bandY, z], [x + 0.015, bandY - 0.3, z + 0.01], 0.012, 3); pt.setAttribute('aHang', new THREE.Float32BufferAttribute(new Array(pt.attributes.position.count).fill(0).flatMap(() => [0.36, 0.9]), 2)); parts.push(pt); }
   }
-  return mergeGeo(parts);
+  return mergeCloth(parts);
+}
+/**
+ * Where a point of main-mast sail `i` hangs, in the sail's own space (the yard at y 0, x across, z fore and aft): u is 0..1
+ * across, v 0 at the yard and 1 at the foot. The canvas follow-up: slack cloth, not a set sail. The clews are hauled a
+ * little up so the foot hangs in a swag between them, the foot is gathered narrower than the head, the cloth lies in
+ * upright folds that deepen toward the foot (kept forward of the mast), and the foot's edge curls. Returns [x, y, z, shade].
+ */
+function hungAt(i, u, v0, phone) {
+  const { w, h } = SAIL[i]; const v = Math.max(0, Math.min(1, v0));
+  const wave = Math.sin(Math.PI * (phone ? CLOTH.foldsPhone : CLOTH.folds) * u + 0.9 + i);
+  const swag = Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.7); const foot = v > 0.999 ? 1 : 0;
+  return [(u - 0.5) * w * (1 - CLOTH.gather * v), -h * v * (1 - CLOTH.clewUp * (1 - swag)) + foot * CLOTH.curl * 0.35,
+    (CLOTH.fold - 0.04 * i) * Math.pow(v, 0.8) * (wave - 0.7) - foot * CLOTH.curl, 1 - CLOTH.shade * v * (0.5 - 0.5 * wave)];
+}
+/** Merges pieces of canvas into one geometry, keeping `aHang` (engraving.js mergeGeo carries position, normal and uv only, so a merged sail lost its stir). */
+function mergeCloth(list) {
+  const g = mergeGeo(list); const hang = [];
+  for (const q of list) { const a = q.attributes.aHang; for (let k = 0; k < q.attributes.position.count; k++) hang.push(a ? a.getX(k) : 0, a ? a.getY(k) : 1); }
+  g.setAttribute('aHang', new THREE.Float32BufferAttribute(hang, 2));
+  return g;
 }
 
 // ---- the sails addendum (the owner, 2026-11-29: "the ship need more sails. a jib, a spinakker and two mainsails
@@ -699,6 +718,12 @@ const FORE_H = 11.2; const MIZ_H = 10; // the fore mast's height above the main 
 const FORE_YARDS = Object.freeze([[5.0, 7.2], [7.8, 5.4], [10.1, 3.7]]); // [height above the deck, length]
 const FORE_SAIL = Object.freeze([{ w: 6.8, h: 3.0 }, { w: 5.0, h: 2.4 }, { w: 3.3, h: 1.8 }]);
 const HUNG = SAIL_DRY.hung; // how far down a square sail hangs while she is moored
+/** The canvas follow-up (the owner: the sails read as flat dark-grey boards): how slack cloth hangs. Folds in half-waves across a square sail; lengths in metres; `clewUp` and `gather` are parts of the sail's drop and width; `shade` is how much darker a fold's hollow is at the foot. */
+const CLOTH = Object.freeze({ folds: 4, foldsPhone: 3, fold: 0.26, curl: 0.12, clewUp: 0.2, gather: 0.14, shade: 0.4 });
+/** The canvas's look: a warm off-white, a greyer and darker foot and seams, and the fog's own light coming through the cloth (no light is added: the term is the scene's fog colour times the cloth's own). */
+const CANVAS_LOOK = Object.freeze({ tint: 0xfff4e0, through: 0.42, foot: 0.2, seam: 0.2, footTone: [0.9, 0.93, 0.97] });
+/** How many of the main mast's sails a tier carries: the phone drops the topgallant (the owner, the canvas follow-up). */
+const mainSails = (phone) => (phone ? 2 : SAIL.length);
 const GAFF = Object.freeze({ throat: [MIZ.x, POOP_Y + 6.0, MIZ.z + 0.25], peak: [MIZ.x, POOP_Y + 8.2, MIZ.z + 4.4] });
 const BOOM = Object.freeze({ tack: [MIZ.x, POOP_Y + 2.4, MIZ.z + 0.25], clew: [MIZ.x, POOP_Y + 2.4, MIZ.z + 5.9] });
 const FORE_TOP = [FORE.x, DECK_Y + FORE_H - 0.6, FORE.z]; const MIZ_TOP = [MIZ.x, POOP_Y + MIZ_H - 0.4, MIZ.z];
@@ -711,37 +736,51 @@ const boatSeat = (z) => ({ x: MID_X + hullHalfBreadthAt(z) + 0.3 + BOAT.beam / 2
 
 /**
  * A piece of canvas hung between four corners (head: tl, tr; foot: bl, br), as a small grid of quads: the foot sags
- * between its corners and the cloth lies in soft upright folds that deepen toward the foot. `across` is the way the
- * folds stand out of the cloth's own plane. `aHang` is 0 along the head and 1 at the foot (the stir's weight).
+ * between its corners and the cloth lies in soft upright folds that deepen toward the foot; the foot's edge curls.
+ * `across` is the way the folds stand out of the cloth's own plane; `bias` leans them to one side (a square sail's are
+ * kept forward of its mast). `aHang` is [0 along the head and 1 at the foot (the stir's weight), the fold's shade].
  */
-function hungCloth(tl, tr, bl, br, { nu = 3, nv = 3, sag = 0.25, fold = 0.07, across = [0, 0, 1], folds = 2.5 } = {}) {
+function hungCloth(tl, tr, bl, br, { nu = 3, nv = 3, sag = 0.25, fold = 0.07, across = [0, 0, 1], folds = 2.5, curl = 0, phase = 0.6, bias = 0 } = {}) {
   const pos = []; const uv = []; const hang = []; const idx = [];
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const wide = Math.hypot(tr[0] - tl[0], tr[1] - tl[1], tr[2] - tl[2]) || Math.hypot(br[0] - bl[0], br[1] - bl[1], br[2] - bl[2]); const deep = Math.hypot(bl[0] - tl[0], bl[1] - tl[1], bl[2] - tl[2]);
+  const deepen = Math.min(1, fold / 0.12);
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
     const u = i / nu; const v = j / nv; const q = mix(mix(tl, tr, u), mix(bl, br, u), v);
-    const f = fold * v * Math.sin(Math.PI * folds * u + 0.6);
-    pos.push(q[0] + across[0] * f, q[1] - sag * v * v * Math.sin(Math.PI * u) + across[1] * f, q[2] + across[2] * f);
-    uv.push((u * wide) / TILE.canvas, (v * deep) / TILE.canvas); hang.push(v);
+    const wave = Math.sin(Math.PI * folds * u + phase); const foot = j === nv ? curl : 0;
+    const f = fold * Math.pow(v, 0.8) * (wave - bias) - foot;
+    pos.push(q[0] + across[0] * f, q[1] - sag * v * v * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.7) + foot * 0.35 + across[1] * f, q[2] + across[2] * f);
+    uv.push((u * wide) / TILE.canvas, (v * deep) / TILE.canvas); hang.push(v, 1 - CLOTH.shade * deepen * v * (0.5 - 0.5 * wave));
   }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i; const b = a + 1; const c = a + nu + 1; const d = c + 1; idx.push(a, c, b, b, c, d); }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aHang', new THREE.Float32BufferAttribute(hang, 1));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aHang', new THREE.Float32BufferAttribute(hang, 2));
   g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-/** The canvas hung out to dry, but for the main mast's three sails (they fall at cast-off, so they are their own meshes): the fore mast's three square sails, two jibs, the spanker and its gaff topsail. Returns { geo: [...], count: { square, jibs, spanker, gaffTopsail } }. */
-function hungCanvas() {
-  const C = [];
-  FORE_SAIL.forEach((q, i) => { const y = DECK_Y + FORE_YARDS[i][0] - 0.06; const z = FORE.z - 0.38; const foot = q.w * 0.47;
-    C.push(hungCloth([FORE.x - q.w / 2, y, z], [FORE.x + q.w / 2, y, z], [FORE.x - foot, y - q.h * HUNG, z + 0.05], [FORE.x + foot, y - q.h * HUNG, z + 0.05], { sag: 0.3 - i * 0.06, fold: 0.09 })); });
-  // the jibs: each hoisted on its stay, its sheet let go, so the clew hangs down and aft of the tack
-  for (const [a, b] of JIB_STAYS()) { const on = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; const head = on(0.2); const tack = on(0.88);
-    C.push(hungCloth(head, head, tack, [tack[0], tack[1] + 0.5, tack[2] + 3.0], { nu: 2, nv: 3, sag: 0.35, fold: 0.1, across: [1, 0, 0], folds: 1.5 })); }
+/** A square sail hung from its yard at (x, y, z): its clews hauled a little up and in, the foot in a swag between them. `low` is the phone's and the far ship's simpler cloth. */
+function hungSquare(q, i, x, y, z, low) {
+  const foot = q.w * (0.5 - CLOTH.gather / 2); const clew = q.h * HUNG * (1 - CLOTH.clewUp);
+  return hungCloth([x - q.w / 2, y, z], [x + q.w / 2, y, z], [x - foot, y - clew, z + 0.05], [x + foot, y - clew, z + 0.05],
+    low ? { nu: 4, nv: 3, sag: q.h * HUNG * CLOTH.clewUp, fold: 0.2 - 0.03 * i, folds: 2, curl: 0.08, phase: 0.5 + i, bias: 0.7 }
+      : { nu: 8, nv: 4, sag: q.h * HUNG * CLOTH.clewUp, fold: CLOTH.fold - 0.04 * i, folds: CLOTH.folds, curl: CLOTH.curl, phase: 0.4 + i, bias: 0.7 });
+}
+/**
+ * The canvas hung out to dry, but for the main mast's sails (they fall at cast-off, so they are their own meshes): the
+ * fore mast's square sails, two jibs, the spanker and its gaff topsail. The phone tier carries simpler cloths and no
+ * topgallant (the owner, the canvas follow-up); `far` is the far ship's (simple cloths, the tier's own sails).
+ * Returns { geo: [...], count: { square, jibs, spanker, gaffTopsail } }.
+ */
+function hungCanvas(phone, far = false) {
+  const C = []; const low = phone || far; const squares = phone ? FORE_SAIL.slice(0, 2) : FORE_SAIL;
+  squares.forEach((q, i) => C.push(hungSquare(q, i, FORE.x, DECK_Y + FORE_YARDS[i][0] - 0.06, FORE.z - 0.38, low)));
+  // the jibs: each hoisted on its stay, its sheet let go, so the cloth hangs off the stay in loose folds and the clew droops aft of the tack
+  JIB_STAYS().forEach(([a, b], k) => { const on = (t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; const head = on(0.14); const tack = on(0.9);
+    C.push(hungCloth(head, head, tack, [tack[0], tack[1] + 0.2, tack[2] + 3.9], low ? { nu: 2, nv: 3, sag: 0.5, fold: 0.2, across: [1, 0, 0], folds: 1.5, phase: k } : { nu: 3, nv: 4, sag: 0.7, fold: 0.26, across: [1, 0, 0], folds: 2.5, curl: 0.1, phase: k })); });
   // the spanker, brailed slack between its gaff and boom, and the gaff topsail over it
-  C.push(hungCloth(GAFF.throat, [GAFF.peak[0], GAFF.peak[1] - 0.1, GAFF.peak[2] - 0.15], [BOOM.tack[0], BOOM.tack[1] + 0.12, BOOM.tack[2]], [BOOM.clew[0], BOOM.clew[1] + 0.5, BOOM.clew[2] - 0.7], { sag: 0.25, fold: 0.12, across: [1, 0, 0] }));
-  C.push(hungCloth(MIZ_TOP, MIZ_TOP, [GAFF.throat[0], GAFF.throat[1] + 0.3, GAFF.throat[2]], [GAFF.peak[0], GAFF.peak[1] + 0.25, GAFF.peak[2] - 0.3], { nu: 2, nv: 2, sag: 0.12, fold: 0.06, across: [1, 0, 0], folds: 1.5 }));
-  return { geo: C, count: { square: FORE_SAIL.length, jibs: 2, spanker: 1, gaffTopsail: 1 } };
+  C.push(hungCloth(GAFF.throat, [GAFF.peak[0], GAFF.peak[1] - 0.1, GAFF.peak[2] - 0.15], [BOOM.tack[0], BOOM.tack[1] + 0.12, BOOM.tack[2]], [BOOM.clew[0], BOOM.clew[1] + 0.75, BOOM.clew[2] - 1.3], low ? { sag: 0.4, fold: 0.22, across: [1, 0, 0], folds: 2 } : { nu: 6, nv: 4, sag: 0.5, fold: 0.28, across: [1, 0, 0], folds: 3.5, curl: 0.1 }));
+  C.push(hungCloth(MIZ_TOP, MIZ_TOP, [GAFF.throat[0], GAFF.throat[1] + 0.3, GAFF.throat[2]], [GAFF.peak[0], GAFF.peak[1] + 0.25, GAFF.peak[2] - 0.3], low ? { nu: 2, nv: 2, sag: 0.2, fold: 0.1, across: [1, 0, 0], folds: 1.5 } : { nu: 3, nv: 3, sag: 0.3, fold: 0.14, across: [1, 0, 0], folds: 2.5 }));
+  return { geo: C, count: { square: squares.length, jibs: 2, spanker: 1, gaffTopsail: 1 } };
 }
 /** The new spars, for the timber's draw: the fore mast and the mizzen, a top on each, the fore mast's three yards, the spanker's gaff and boom. */
 function barkSpars(phone) {
@@ -846,7 +885,7 @@ function farShip(phone, tone) {
   put(tone.brick, slab('brick', tw.minX, tw.maxX, DECK_Y, DECK_Y + tw.h, tw.minZ, tw.maxZ));
   put(tone.iron, ...[tw.minX + 0.52, tw.maxX - 0.52].map((x) => slab('steelPlate', x - 0.12, x + 0.12, DECK_Y + tw.h, DECK_Y + tw.h + 1.1, tw.minZ + 0.08, tw.minZ + 0.32)));
   // the canvas, hung out to dry: the main mast's three as plain cloths, the rest as the near ship's own few quads; the new spars; the boats
-  put(tone.canvas, ...SAIL.map((q, i) => { const y = DECK_Y + YARDS[i][0] - 0.06; const z = MAST.z - 0.38; return hungCloth([MAST.x - q.w / 2, y, z], [MAST.x + q.w / 2, y, z], [MAST.x - q.w * 0.47, y - q.h * HUNG, z + 0.05], [MAST.x + q.w * 0.47, y - q.h * HUNG, z + 0.05], { nu: 2, nv: 2 }); }), ...hungCanvas().geo);
+  put(tone.canvas, ...SAIL.slice(0, mainSails(phone)).map((q, i) => hungSquare(q, i, MAST.x, DECK_Y + YARDS[i][0] - 0.06, MAST.z - 0.38, true)), ...hungCanvas(phone, true).geo);
   put(tone.timber, ...barkSpars(true)); put(tone.bone, ...whaleboats());
   // the standing rigging and the hand-lines, each one line
   const L = []; const topY = DECK_Y + 11.4; const r = phone ? 0.03 : 0.024;
@@ -913,20 +952,26 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   // the canvas (the sails addendum): weathered, a little darker and greyer than new cloth, so it sits in the fog; it stirs very slowly
   // along its own normal, more toward its foot (SAIL_DRY: one sway in ten seconds, 3 cm). One material for every sail.
   const stir = { value: 0 }; let stirT = 0;
-  const sailMat = mats.canvas ? mats.canvas.clone() : flat(0xd9cfb8); sailMat.side = THREE.DoubleSide; sailMat.color.multiply(new THREE.Color(0xbdbab0));
-  sailMat.onBeforeCompile = (sh) => { sh.uniforms.uStir = stir;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aHang;\nuniform float uStir;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n  transformed += normalize(normal) * (${SAIL_DRY.amp.toFixed(3)} * aHang * sin(uStir + position.x * 0.5 + position.y * 0.3));`); };
-  sailMat.customProgramCacheKey = () => 'pequod-canvas-dry';
+  const sky = { value: new THREE.Color(0, 0, 0) }; // the fog's own colour, read off the scene each frame: the light that comes through the cloth
+  const sailMat = mats.canvas ? mats.canvas.clone() : flat(0xd9cfb8); sailMat.side = THREE.DoubleSide; sailMat.color.multiply(new THREE.Color(CANVAS_LOOK.tint));
+  sailMat.onBeforeCompile = (sh) => { sh.uniforms.uStir = stir; sh.uniforms.uSkyThrough = sky;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aHang;\nuniform float uStir;\nvarying vec3 vCloth;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n  vCloth = vec3(uv.x, aHang.x, aHang.y);\n  transformed += normalize(normal) * (${SAIL_DRY.amp.toFixed(3)} * aHang.x * sin(uStir + position.x * 0.5 + position.y * 0.3));`);
+    // weathering: a greyer, darker foot and seams (a seam every cloth's width: uv.x counts cloths), and each fold's hollow a little darker; then the fog's light through the cloth
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCloth;\nuniform vec3 uSkyThrough;')
+      .replace('#include <color_fragment>', `#include <color_fragment>\n  { float seam = 1.0 - smoothstep(0.03, 0.1, abs(fract(vCloth.x + 0.5) - 0.5)); float foot = smoothstep(0.55, 1.0, vCloth.y);\n    diffuseColor.rgb *= mix(vec3(1.0), vec3(${CANVAS_LOOK.footTone.map((v) => v.toFixed(2)).join(', ')}), max(foot, seam)) * (1.0 - ${CANVAS_LOOK.foot.toFixed(2)} * foot) * (1.0 - ${CANVAS_LOOK.seam.toFixed(2)} * seam) * vCloth.z; }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * uSkyThrough * ${CANVAS_LOOK.through.toFixed(2)};`); };
+  sailMat.customProgramCacheKey = () => 'pequod-canvas-dry-2';
   lodFade(sailMat, lod.fade, 'near');
   const sails = SAIL.map((s, i) => {
+    if (i >= mainSails(phone)) return null; // the phone carries no topgallant: its yard stands bare
     const m = add(sailGeometry(i, phone), sailMat, { cast: true, name: `pequod:sail${i}` });
     m.position.set(MAST.x, DECK_Y + YARDS[i][0] - 0.06, MAST.z - 0.34 - 0.04); m.scale.y = HUNG;
     return m;
   });
   // every other sail: one draw, never a shadow caster (a caster is drawn twice)
-  const dry = hungCanvas();
-  const canvasMesh = merged(dry.geo, sailMat, { name: 'pequod:canvas-hung' });
+  const dry = hungCanvas(phone);
+  const canvasMesh = add(mergeCloth(dry.geo), sailMat, { name: 'pequod:canvas-hung' });
   // the new rigging: one draw of line segments, no triangles; it takes the fog as everything does, and is always drawn
   const lineList = barkLines(phone); const lineGeo = linesGeometry(lineList); const lineMat = new THREE.LineBasicMaterial({ color: meanTone(mats.tarredRope, 0x1c1610) });
   const lines = new THREE.LineSegments(lineGeo, lineMat); lines.name = 'pequod:lines'; group.add(lines); own.push(lineGeo);
@@ -1060,6 +1105,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   function update(sim, dt = 0, view = null) {
     const w = sim && sim.waves;
     stirT += Math.max(0, Math.min(0.1, dt || 0)); stir.value = (2 * Math.PI * stirT) / SAIL_DRY.period; // the hung canvas stirs on the frame's own time step
+    { let root = group; while (root.parent) root = root.parent; if (root.fog && root.fog.color) sky.value.copy(root.fog.color); } // the light through the cloth is the fog's own
     // the far swap and the frustum: from the eye this frame is drawn from, and the fog's own density (the band moves out as the fog thins)
     if (view && view.camera) { band = lodBand('ship', phone ? 'phone' : 'desktop', view.density); lod.update(view.camera, dt, band); }
     if (!w) return;
@@ -1068,7 +1114,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
     const t = sc ? sc.t : (w.stage >= 4 ? 1e9 : -1);
     for (let i = 0; i < sails.length; i++) {
       drops[i] = sailDrop(i, t);
-      sails[i].scale.y = HUNG + (1 - HUNG) * drops[i]; // hung loose until cast-off, then sheeted home
+      if (sails[i]) sails[i].scale.y = HUNG + (1 - HUNG) * drops[i]; // hung loose until cast-off, then sheeted home
     }
     // the coin and the low sun, over the glass's hold; the telescope hides the try-works as it always did
     const need = (sim.cfg && sim.cfg.glass && sim.cfg.glass.hold) || 0.6;
@@ -1086,7 +1132,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
     probe: () => ({ sail0: drops[0], sail1: drops[1], sail2: drops[2], coinK, sunGain, gangCleats: GANGWAY.treads, gangStanchions: gangwayPosts(phone).length, gangWalls: 0, gangSlope: G_ANG() * 180 / Math.PI, gangWide: GX1 - GX0, gangFootZ: GZ1, gangHeadZ: GH, gangOutsideHull: GX1 <= MID_X - hullHalfBreadthAt(GZ0) + 1e-9 ? 1 : 0,
       // the ship round: open rails (how many stanchions), the raised decks' heights above the main deck, each ladder's treads, the stern's beam as a share of the midship beam
       // the sails addendum: three masts, the sails by kind, the boats, the new canvas's and the lines' counts, how the canvas hangs and stirs
-      masts: 3, squareSails: SAIL.length + dry.count.square, jibs: dry.count.jibs, spanker: dry.count.spanker, gaffTopsail: dry.count.gaffTopsail, whaleboats: BOATS.length, canvasHungTris: tris(canvasMesh.geometry), lineSegments: lineList.length, sailHung: HUNG, sailStirPeriod: SAIL_DRY.period, sailStirAmp: SAIL_DRY.amp, sailStirNow: Math.sin(stir.value) * SAIL_DRY.amp,
+      masts: 3, squareSails: mainSails(phone) + dry.count.square, jibs: dry.count.jibs, spanker: dry.count.spanker, gaffTopsail: dry.count.gaffTopsail, whaleboats: BOATS.length, canvasHungTris: tris(canvasMesh.geometry), lineSegments: lineList.length, sailHung: HUNG, sailStirPeriod: SAIL_DRY.period, sailStirAmp: SAIL_DRY.amp, sailStirNow: Math.sin(stir.value) * SAIL_DRY.amp,
       railStanchions, railOpen: 1, poopUp: POOP_Y - DECK_Y, forecastleUp: FC_Y - DECK_Y, poopTreads: ladderTreads(POOP_LADDER).length, forecastleTreads: ladderTreads(FC_LADDER).length, sternBeamShare: (HALF - STERN_IN) / HALF, hullCutouts: 0,
       // the manropes' drawn width (the dark core and its lit edge), and where the lowest span between two posts hangs, for the pass's width read
       ropeWide: ropeWidth(phone), ropeX0: G_POST_X[0], ropeX1: G_POST_X[1], ropeZ: (ropeSpan[0] + ropeSpan[1]) / 2, ropeY: (ropeTop(ropeSpan[0]) + ropeTop(ropeSpan[1])) / 2 - 0.07 + ROPE_EDGE_UP(phone) / 2,
