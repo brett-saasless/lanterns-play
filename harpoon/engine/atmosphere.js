@@ -7,7 +7,7 @@
 //   - the fog: the tier's fog sheets (8 desktop, 3 phone) as soft billowing cards that drift at 0.15 to 0.3 m/s, and a
 //     low ground fog over the water and against the quay's edge in two or three layers (thickest at the waterline, gone
 //     by about 2 m up), all one draw; the contest's throwing lane is left clear so the barrels read as they did;
-//   - gulls: one to three charcoal birds 20 to 35 m off, one instanced draw, there only while a flight is in the air.
+//   - gulls: one to three life-size herring gulls, pale with dark wingtips, 12 to 20 m off and over the water only, one instanced draw, there only while a flight is in the air.
 // The clock also drives the fog's density in space (distance.js fogNoiseOn) and the light envelope (dockart.js
 // lightEnvelopeStep): update() returns the envelope's factors for dock.js to put on the fog colour and the sky fill.
 // No light is made here and no lamp, halo or lit window is read or written. Every random number is seeded.
@@ -83,21 +83,28 @@ function cardGeometry(cards) {
   return g;
 }
 
-/** A gull, 22 triangles: a spindle body, a head, a tail, and two wings of two quads and a tip each. `aW` is how far out along its wing a vertex is (signed; 0 on the body), which the shader bends by the wing's angle. */
+/**
+ * A herring gull at life size, 26 triangles: 1.4 m across the wings and 0.6 m from bill to tail. A spindle body, a
+ * head and bill, a short tail, and a cranked wing each side: an arm of two quads out to the wrist, which stands
+ * forward of the shoulder, then a hand of one quad swept back to a pointed tip. `aW` is how far out along its wing a
+ * vertex is (signed; 0 on the body): the shader lifts the arm by the wing's angle and drops the hand from the wrist,
+ * so the wing is an M from ahead and from the side. `aTone` is 0 where the bird is pale and 1 at its dark wingtip.
+ */
 function gullGeometry() {
-  const pos = []; const aw = []; const idx = [];
-  const v = (x, y, z, w = 0) => { pos.push(x, y, z); aw.push(w); return pos.length / 3 - 1; };
-  const nose = v(0, 0, 0.3); const tail = v(0, 0, -0.26); const ring = [v(0.065, 0, 0.04), v(0, 0.06, 0.04), v(-0.065, 0, 0.04), v(0, -0.05, 0.04)];
+  const pos = []; const aw = []; const tone = []; const idx = [];
+  const v = (x, y, z, w = 0, k = 0) => { pos.push(x, y, z); aw.push(w); tone.push(k); return pos.length / 3 - 1; };
+  const nose = v(0, 0.005, 0.2); const tail = v(0, 0, -0.17); const ring = [v(0.06, 0, 0.03), v(0, 0.06, 0.03), v(-0.06, 0, 0.03), v(0, -0.055, 0.03)];
   for (let i = 0; i < 4; i++) { idx.push(nose, ring[i], ring[(i + 1) % 4]); idx.push(tail, ring[(i + 1) % 4], ring[i]); }
-  const beak = v(0, -0.01, 0.4); idx.push(beak, v(0.03, 0.02, 0.27), v(-0.03, 0.02, 0.27)); idx.push(beak, v(0, -0.03, 0.27), v(0.03, 0.02, 0.27)); idx.push(beak, v(-0.03, 0.02, 0.27), v(0, -0.03, 0.27));
-  idx.push(v(0, 0.01, -0.2), v(0.07, 0, -0.42), v(-0.07, 0, -0.42));
+  const beak = v(0, -0.005, 0.3, 0, 0.5); idx.push(beak, v(0.028, 0.02, 0.19), v(-0.028, 0.02, 0.19)); idx.push(beak, v(0, -0.028, 0.19), v(0.028, 0.02, 0.19)); idx.push(beak, v(-0.028, 0.02, 0.19), v(0, -0.028, 0.19));
+  idx.push(v(0, 0.008, -0.13), v(0.065, 0, -0.3), v(-0.065, 0, -0.3)); // a short, square tail
   for (const s of [-1, 1]) {
-    const row = [[0.04, 0.14, -0.1], [0.19, 0.15, -0.08], [0.36, 0.12, -0.05]].map(([x, zf, zb]) => [v(s * x, 0.02, zf, s * (x - 0.04)), v(s * x, 0.02, zb, s * (x - 0.04))]);
+    // [x out from the centre line, leading edge z, trailing edge z, tone]: shoulder, elbow, wrist (forward), mid-hand (swept back)
+    const row = [[0.04, 0.09, -0.07, 0], [0.2, 0.115, -0.06, 0], [0.36, 0.13, -0.03, 0], [0.56, 0.05, -0.07, 0.25]].map(([x, zf, zb, k]) => [v(s * x, 0.02, zf, s * (x - 0.04), k), v(s * x, 0.02, zb, s * (x - 0.04), k)]);
     for (let i = 0; i + 1 < row.length; i++) idx.push(row[i][0], row[i + 1][0], row[i + 1][1], row[i][0], row[i + 1][1], row[i][1]);
-    idx.push(row[2][0], v(s * 0.68, 0.02, -0.02, s * 0.64), row[2][1]);
+    idx.push(v(s * 0.56, 0.02, 0.05, s * 0.52, 1), v(s * 0.7, 0.02, -0.09, s * 0.66, 1), v(s * 0.56, 0.02, -0.07, s * 0.52, 1)); // the dark wingtip
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aW', new THREE.Float32BufferAttribute(aw, 1));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aW', new THREE.Float32BufferAttribute(aw, 1)); g.setAttribute('aTone', new THREE.Float32BufferAttribute(tone, 1));
   g.setIndex(idx);
   return g;
 }
@@ -191,22 +198,25 @@ void main() {
   birdGeo.setAttribute('aBird', birdAttr);
   const birdMat = new THREE.ShaderMaterial({
     uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false,
-    vertexShader: `attribute float aW; attribute vec2 aBird;
-varying float vA; varying float vDepth;
+    vertexShader: `attribute float aW; attribute float aTone; attribute vec2 aBird;
+varying float vA; varying float vDepth; varying float vTone; varying float vTop;
 void main() {
   vec3 p = position; float w = abs(aW);
-  if (w > 0.0) { float s = sign(aW); float inner = min(w, 0.32); float outer = max(w - 0.32, 0.0); float a = aBird.x; float b = a * 1.6 - 0.22;
+  if (w > 0.0) { float s = sign(aW); float inner = min(w, 0.32); float outer = max(w - 0.32, 0.0); float a = aBird.x; float b = a * 0.9 - 0.45; // the hand hangs from the wrist: in a glide the arm is 0.3 up and the hand 0.18 down
     p.x = s * (0.04 + cos(a) * inner + cos(b) * outer); p.y += sin(a) * inner + sin(b) * outer; }
   vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-  vA = aBird.y; vDepth = -mv.z;
+  vA = aBird.y; vDepth = -mv.z; vTone = aTone;
+  vec3 upV = normalize((modelViewMatrix * instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz); vTop = dot(upV, normalize(-mv.xyz)); // above 0: the eye sees the bird's back
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: `uniform vec3 uColor; uniform float uFogV; uniform float uDensity;
-varying float vA; varying float vDepth;
+varying float vA; varying float vDepth; varying float vTone; varying float vTop;
 #include <common>
 void main() {
   float f = 1.0 - exp(-uDensity * uDensity * vDepth * vDepth);
-  gl_FragColor = vec4(mix(vec3(${B.tone.map((v) => v.toFixed(4)).join(', ')}), uColor * uFogV, f * ${B.fogSink.toFixed(3)}), vA); // a charcoal shape that takes no light; the fog takes it only part of the way, so it stays a silhouette
+  vec3 body = mix(vec3(${B.pale.map((v) => v.toFixed(4)).join(', ')}), vec3(${B.mantle.map((v) => v.toFixed(4)).join(', ')}), smoothstep(-0.1, 0.2, vTop)); // white from below, the grey mantle from above
+  vec3 own = mix(body * uFogV, vec3(${B.tip.map((v) => v.toFixed(4)).join(', ')}), smoothstep(0.15, 0.85, vTone)); // pale grey-white, dark at the wingtip; it takes no light (the fog's own slow brightness is all that moves it)
+  gl_FragColor = vec4(mix(own, uColor * uFogV, f * ${B.fogSink.toFixed(3)}), vA);
   #include <colorspace_fragment>
 }`,
   });
@@ -220,7 +230,7 @@ void main() {
   const env = newLightEnvelope();
   let reduced = false; let clock = 0; let pinE = null; let pinT = null; let askRange = null; let showCards = true; let noiseAmp = ATMO.fogNoise.amp;
   let flight = null; let flightT = 0; let nextIn = birdGap(rng); let scareK = 1; let flights = 0; let inAir = 0; let lastSpeed = 0;
-  const m4 = new THREE.Matrix4(); const q = new THREE.Quaternion(); const e = new THREE.Euler(0, 0, 0, 'YXZ'); const v3 = new THREE.Vector3(); const one = new THREE.Vector3(1, 1, 1).multiplyScalar(B.span / B.was.span); // the gull's own geometry is 1.36 m across
+  const m4 = new THREE.Matrix4(); const q = new THREE.Quaternion(); const e = new THREE.Euler(0, 0, 0, 'YXZ'); const v3 = new THREE.Vector3(); const one = new THREE.Vector3(1, 1, 1); // the gull's own geometry is life size: 1.4 m across
   let light = lightFactors(0, env.amp);
 
   function update(sim, dt, camera, { zone = 'quay', density = ATMO.lod.fogRef } = {}) {
@@ -239,7 +249,7 @@ void main() {
     scareK = Math.max(0, Math.min(1, scareK + (scare ? -1 : 1) * d / B.scareFadeS));
     if (!flight) {
       if (!scare) nextIn -= d;
-      if (nextIn <= 0 && !scare && camera) { flight = birdFlight(rng, { x: camera.position.x, z: camera.position.z }, askRange); askRange = null; flightT = 0; flights++; lastSpeed = flight.speed; }
+      if (nextIn <= 0 && !scare && camera) { flight = birdFlight(rng, { x: camera.position.x, z: camera.position.z }, askRange); askRange = null; flightT = 0; if (flight) { flights++; lastSpeed = flight.speed; } else nextIn = 5; } // no crossing fits over water from here: look again in five seconds
     }
     inAir = 0;
     if (flight) {
@@ -249,15 +259,14 @@ void main() {
         let cx = 0; let cy = 0; let cz = 0;
         for (let i = 0; i < flight.n; i++) {
           const b = birdAt(flight, i, flightT);
-          // banked with its underside to the eye, which is below it (a level bird crossing is seen wing-tip on): the near wing up by B.bank, easing a little as it goes
-          const side = camera ? Math.sign((camera.position.x - b.x) * Math.cos(b.yaw) - (camera.position.z - b.z) * Math.sin(b.yaw)) || 1 : 1;
-          e.set(0, b.yaw, side * (B.bank + 0.1 * Math.sin(0.4 * flightT + i))); q.setFromEuler(e);
+          // banked into its turn (the inside wing down), easing a little as it goes
+          e.set(0, b.yaw, b.roll * (1 + 0.2 * Math.sin(0.4 * flightT + i))); q.setFromEuler(e);
           m4.compose(v3.set(b.x, b.y, b.z), q, one); birds.setMatrixAt(i, m4);
           birdAttr.setXY(i, b.wing, b.alpha * scareK);
           cx += b.x / flight.n; cy += b.y / flight.n; cz += b.z / flight.n;
         }
         inAir = flight.n; birds.count = flight.n; birds.instanceMatrix.needsUpdate = true; birdAttr.needsUpdate = true;
-        birds.boundingSphere.center.set(cx, cy, cz); birds.boundingSphere.radius = 14;
+        birds.boundingSphere.center.set(cx, cy, cz); birds.boundingSphere.radius = 8;
       }
     }
     birds.visible = outdoors && inAir > 0;
@@ -279,7 +288,7 @@ void main() {
     },
     hide() { FOG_NOISE.uAtmoAmp.value = 0; },
     probe: () => ({ skyDome: dome ? 1 : 0, fogNoiseAmp: ATMO.fogNoise.amp, lightEnvelope: pinE == null ? env.value : Math.max(-1, Math.min(1, pinE)) * env.amp, lightEnvelopePeriod: reduced ? Math.max(env.period, ATMO.light.reducedPeriodMin) : env.period, lightEnvelopeAmp: env.amp,
-      lightSky: light.sky, lightFog: light.fog, lightFill: light.fill, birds: inAir, birdsNextS: flight ? 0 : Math.max(0, nextIn), birdFlights: flights, birdSpeed: lastSpeed, birdT: flight ? flightT : 0, birdRange: flight ? flight.range : 0, birdSpan: B.span, birdX: inAir ? birds.boundingSphere.center.x : 0, birdY: inAir ? birds.boundingSphere.center.y : 0, birdZ: inAir ? birds.boundingSphere.center.z : 0, birdDur: flight ? flight.dur : 0,
+      lightSky: light.sky, lightFog: light.fog, lightFill: light.fill, birds: inAir, birdsNextS: flight ? 0 : Math.max(0, nextIn), birdFlights: flights, birdSpeed: lastSpeed, birdT: flight ? flightT : 0, birdNearT: flight ? flight.tNear : 0, birdRange: flight ? flight.range : 0, birdSpan: B.span, birdX: inAir ? birds.boundingSphere.center.x : 0, birdY: inAir ? birds.boundingSphere.center.y : 0, birdZ: inAir ? birds.boundingSphere.center.z : 0, birdDur: flight ? flight.dur : 0,
       birdShare: flight ? fogShareAt(flight.range, U.uDensity.value) : 0, fogSheetCount: cards.filter((c) => c.kind === 'sheet').length, groundFogLayers: ATMO.ground.layers[phone ? 'phone' : 'desktop'].length,
       fogSheetSpeedMin: Math.min(...cards.filter((c) => c.kind === 'sheet').map((c) => c.speed)), fogSheetSpeedMax: Math.max(...cards.filter((c) => c.kind === 'sheet').map((c) => c.speed)), atmoClock: clock,
       atmoTris: (dome && dome.visible ? dome.geometry.index.count / 3 : 0) + (fogMesh && fogMesh.visible ? cards.length * 2 : 0) + inAir * (birdGeo.index.count / 3), gullTris: birdGeo.index.count / 3 }),

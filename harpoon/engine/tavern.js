@@ -24,7 +24,7 @@
 
 import * as THREE from 'three';
 import { skin, head, merge, tint, noise, materials } from './sculpt.js';
-import { PLACES, LAY_SPOTS, ZONES } from '../logic/dockmap.js';
+import { PLACES, LAY_SPOTS, ZONES, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
 import { ticketPlan, TAVERN, BAR, headTurnStep } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, tilePlane, chamfer, planking, moulding } from './engraving.js';
 
@@ -370,16 +370,11 @@ const SEATS = Object.freeze([
   { x: -27.7, z: 4.6, yaw: -Math.PI / 2, s: 0.97, c: 0.78, bench: [-27.95, -27.45, 3.6, 5.6] },
   { x: -24.0, z: 7.3, yaw: 0, s: 1.0, c: 0.92, bench: [-25.0, -23.0, 7.05, 7.55] },
 ]);
-// The benches and the table before each (the fix round): { id, kind, x, z, yaw } with a footprint each, in the shape
-// the castle's tea room keeps its chairs in (logic/solids.js: a placement and a footprint make a box). A bench stands
-// where its man sits; his table is 0.65 m before him. They are drawn from this table and carry NO collider yet: making
-// them solid means adding them to logic/dockmap.js dockProps(), which this round was not permitted to touch.
-export const TAVERN_FOOT = Object.freeze({ bench: Object.freeze({ w: 2.0, d: 0.5, h: 0.46 }), table: Object.freeze({ w: 1.6, d: 0.7, h: 0.75 }) });
-const TABLE_OFF = 0.65;
-export const TAVERN_FURNITURE = Object.freeze(SEATS.flatMap((s, i) => [
-  Object.freeze({ id: `bench${i}`, kind: 'bench', x: s.x, z: s.z, yaw: s.yaw }),
-  Object.freeze({ id: `table${i}`, kind: 'table', x: Math.round((s.x - Math.sin(s.yaw) * TABLE_OFF) * 1000) / 1000, z: Math.round((s.z - Math.cos(s.yaw) * TABLE_OFF) * 1000) / 1000, yaw: s.yaw }),
-]));
+// The benches and the table before each: { id, kind, x, z, yaw } with a footprint each. The table lives in the logic
+// (dockmap.js TAVERN_FURNITURE, the ship round), where dockProps() makes each one a solid box through the one collision
+// kit; this file draws them from the same table, so what is drawn is what stops the warden. A bench stands where its
+// man sits (SEATS); his table is 0.65 m before him.
+export { TAVERN_FOOT, TAVERN_FURNITURE };
 /** A piece of furniture's rectangle on the floor: [x0, x1, z0, z1] (its footprint turned by its yaw, as solids.js footBox turns one). */
 export function furnitureRect(p) {
   const f = TAVERN_FOOT[p.kind]; const c = Math.abs(Math.cos(p.yaw)); const s = Math.abs(Math.sin(p.yaw));
@@ -609,8 +604,8 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     // sea-3 R24: each man's own triangles (his body, his head and what he holds) against the tier's floor, and the three draws the four share
     probe: () => ({ hushed, turning, maxRate, head0: st[0].head / D2R, head1: st[1].head / D2R, head2: st[2].head / D2R, head3: st[3].head / D2R, smokeX: sheets.length ? sheets[0].m.position.x : 0,
       sailor0Tris: sailorTris[0], sailor1Tris: sailorTris[1], sailor2Tris: sailorTris[2], sailor3Tris: sailorTris[3], sailorDraws: 2 + (props ? 1 : 0), sailorFloor: phone ? BAR.figure.trisPhone : BAR.figure.trisDesktop,
-      // the fix round: the pipe is part of sailor 1's head (the heads' draw), so its yaw off his body is his head's; the tables and benches drawn, and how many of them are solid (none: see TAVERN_FURNITURE)
-      pipeYaw1: st[1].head / D2R, pipeInHeads: 1, tavernTables: tables.length, tavernBenches: SEATS.length, tavernSolids: 0, wainscotLift: WAINSCOT_LIFT }),
+      // the fix round: the pipe is part of sailor 1's head (the heads' draw), so its yaw off his body is his head's; the tables and benches drawn, and how many of them are solid (all eight: dockmap.js dockProps)
+      pipeYaw1: st[1].head / D2R, pipeInHeads: 1, tavernTables: tables.length, tavernBenches: SEATS.length, tavernSolids: TAVERN_FURNITURE.length, wainscotLift: WAINSCOT_LIFT }),
     dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); },
   };
 }

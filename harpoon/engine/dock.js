@@ -23,7 +23,7 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt } from './dockart.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
 import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
@@ -342,8 +342,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // created once and never added to or removed: each zone re-seats them (0.4 s cross-fade, both flash settings).
   // The visible lamp heads stay at every named flame site; they are emissive meshes and cost no light.
   const gangwayLantern = new THREE.SpotLight(OIL_AMBER, 1.6 * Math.PI, 9, 0.9, 0.5, 2);
-  gangwayLantern.position.set(PLACES.gangwayFoot.x, 3.4, PLACES.gangwayFoot.z);
-  gangwayLantern.target.position.set(PLACES.gangwayFoot.x, 0, PLACES.gangwayFoot.z);
+  gangwayLantern.position.set(PLACES.sternLantern.x, 3.4, PLACES.sternLantern.z); // the ship round: the gangway's foot moved; this light did not
+  gangwayLantern.target.position.set(PLACES.sternLantern.x, 0, PLACES.sternLantern.z);
   gangwayLantern.castShadow = true;
   gangwayLantern.shadow.mapSize.set(tier.shadowMap, tier.shadowMap);
   group.add(gangwayLantern, gangwayLantern.target);
@@ -517,6 +517,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const tryworksMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, emissive: OIL_AMBER, emissiveIntensity: 0.9, roughness: 0.7 });
   for (const b of dockProps()) {
     if (pequod && (b.kind === 'tiller' || b.kind === 'tryworks' || b.kind === 'mastBase')) continue; // pequod.js draws these three
+    if (b.kind === 'windlass' || b.kind === 'bell' || b.kind === 'foreMast' || b.kind === 'mizzenMast') continue; // the forecastle's furniture (the ship round): pequod.js draws them
+    if (b.kind === 'bench' || b.kind === 'table') continue; // the tavern's furniture: solid here in the logic, drawn by tavern.js from the same table
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
       cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
@@ -603,8 +605,15 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     group.add(m); return m;
   };
   const jointMat = new THREE.MeshBasicMaterial({ color: LAMP_BLACK });
-  cutMesh(cut.backing, jointMat, 'dock:joints');
-  cutMesh(cut.setts, M.cobble, 'dock:setts');
+  // The ship round: the forecastle and the poop are walked now, and from them the whole quay lies in view 28 m off and more,
+  // or wholly under the eye's lower edge. The cut setts and their joints (half the quay's triangles) are one near version
+  // with no far mesh: the flat cobble plane under them is what is left when they fade (the atmosphere round's dithered
+  // cross-fade, one second, latched), and their own box, not a sphere, leaves them out of a frame that cannot hold them.
+  const QUAY = ZONES.find((zn) => zn.id === 'quay').rects[0];
+  const settLod = createLod([[QUAY.minX, QUAY.maxX, 0, 0.3, QUAY.minZ, QUAY.maxZ]]);
+  const settMat = lodFade(M.cobble.clone(), settLod.fade, 'near'); lodFade(jointMat, settLod.fade, 'near');
+  const settBand = ATMO.lod.setts[tier.name === 'phone' ? 'phone' : 'desktop'];
+  for (const m of [cutMesh(cut.backing, jointMat, 'dock:joints'), cutMesh(cut.setts, settMat, 'dock:setts')]) if (m) settLod.near(m);
   cutMesh(cut.boards, M.plank, 'dock:boards');
   cutMesh(cut.timber, M.timber, 'dock:timber-cut');
   cutMesh(cut.bone, M.bone, 'dock:bone-cut');
@@ -700,7 +709,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     renderer.shadowMap.enabled = true; // art critique C10: one shadow light (the gangway lantern, then the low sun)
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
-  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; innLod.reset(); if (pequod && pequod.resetLod) pequod.resetLod(); if (atmo) atmo.hide(); }
+  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; innLod.reset(); settLod.reset(); if (pequod && pequod.resetLod) pequod.resetLod(); if (atmo) atmo.hide(); }
 
   const CASTOFF_RAMP_S = 1.5; // eases 0 to CASTOFF_SPEED over this long, then holds
   const CASTOFF_SPEED = 0.6; // m/s, the design's own castOff.shipSpeed (dockconfig.js)
@@ -730,7 +739,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       } catch (err) { if (!warned) { warned = true; console.warn('the sky and fog stopped updating:', err && err.message); } }
     }
     // the atmosphere round: the inn's far swap and what the frustum leaves out, from the camera this frame is drawn with
-    if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); }
+    if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); settLod.update(camera, dtS, settBand, harbour.position); }
     if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') { try { if (pequod && camera) pequod.update(sim, dtS, { camera, density: lastDensity }); } catch { /* the title's fly-through has no sim: the ship still sorts its sections */ } return; }
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
     lastDensity = fogDensity;
@@ -835,6 +844,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)
     // the atmosphere round: the inn's fade (0 its carved fronts, 1 the far version), the band now, the two versions' triangles, and what the frustum left out this frame
     { const q = innLod.probe(); const t = innLod.tris(); const culledMeshes = culledCount();
+      { const sq = settLod.probe(); Object.assign(out, { lodSetts: sq.fades[0], lodSettsDist: sq.dist[0], lodSettsSwapStart: settBand[0], lodSettsSwapEnd: settBand[1], settsDrawn: settLod.tris().near }); }
       Object.assign(out, { lodInn: q.fades[0], lodInnDist: q.dist[0], lodInnSwapStart: innBand[0], lodInnSwapEnd: innBand[1], innFarTris, innNearTris, innNearDrawn: t.near, innFarDrawn: t.far, culledMeshes, innCulled: q.culled }); }
     if (atmo) { try { copyNumbers(out, '', atmo.probe()); out.fogNoiseMats = fogNoiseMats; out.hemiI = hemi.intensity / Math.PI; out.lampGlassI = glassMat.emissiveIntensity; out.litWindowI = windowMat.emissiveIntensity; } catch { /* a probe never breaks the room */ } }
     copyNumbers(out, '', frontStats); // sea-3 W2a: the inn fronts' windows and doors per face, ridge height, triangles and new draws

@@ -5,7 +5,7 @@
 
 import { makeRng } from '../logic/rng.js';
 import { stairHeight } from '../logic/levels.js';
-import { GANGWAY, PLACES, DECK_Y, zoneAt, floorZoneAt } from '../logic/dockmap.js';
+import { GANGWAY, PLACES, DECK_Y, POOP_Y, zoneAt, floorZoneAt } from '../logic/dockmap.js';
 
 // ---- tier (R1, R2, R3, R5, R9) ---------------------------------------------------------------
 
@@ -277,8 +277,9 @@ export const MOTION = Object.freeze({
   fogBankDrift: Object.freeze({ label: 'Fog-bank density drift', target: 0.6, unit: 'm/s (banks about 48 m apart)', tolerancePct: 20 }),
   groundFogDrift: Object.freeze({ label: 'Ground-fog drift', target: 0.2, unit: 'm/s', tolerancePct: 15 }),
   lightEnvelope: Object.freeze({ label: 'Light envelope, shortest period', target: 25, unit: 's (25-60; 40-80 reduced)', exact: true }),
-  birdSpeed: Object.freeze({ label: 'Gull crossing speed', target: 5.05, unit: 'm/s (3.6-6.5) at 20-35 m: about 11 deg/s at the nearest, as it was at 25-80 m', tolerancePct: 29 }),
+  birdSpeed: Object.freeze({ label: 'Gull crossing speed', target: 2.95, unit: 'm/s (2.1-3.8) at 12-20 m: about 11 deg/s at the nearest, as it was at 20-35 m', tolerancePct: 29 }),
   birdInterval: Object.freeze({ label: 'Gull flights, mean gap', target: 35, unit: 's (20-50)', tolerancePct: 15 }),
+  sailStir: Object.freeze({ label: 'Hung sails stirring', target: 10, unit: 's a sway (3 cm at the foot; no flapping)', tolerancePct: 5 }),
   lodFade: Object.freeze({ label: 'Far-version cross-fade', target: 1.0, unit: 's (once the eye has crossed a 3 to 4 m band)', tolerancePct: 15 }),
 });
 
@@ -560,6 +561,14 @@ export function sprayAt(c, t, base = 1.3) {
 
 /** Cast-off, UI direction "Speeds and dwell": the three sails start at 1.0, 2.5 and 4.0 s of the 9 s scene and each takes 1.5 s to fall (course, topsail, topgallant). */
 export const SAILS = Object.freeze({ start: Object.freeze([1.0, 2.5, 4.0]), fallS: 1.5, furled: 0.07 });
+/**
+ * The sails addendum (the owner: "hung loose to dry"): moored, her canvas is let down from its yards and gaffs and hangs slack.
+ * `hung` is how far down a square sail hangs before cast-off (at cast-off the main mast's three are sheeted home on SAILS' own
+ * schedule). The canvas stirs, very slowly: `period` seconds a sway, `amp` metres at a sail's foot, nothing at its head. No flapping.
+ */
+export const SAIL_DRY = Object.freeze({ hung: 0.8, period: 10, amp: 0.03 });
+/** How far a hung sail's foot stands off its rest at t seconds, metres (a point at (x, y) on the cloth: the sway travels across it). */
+export function sailStirAt(t, x = 0, y = 0) { return SAIL_DRY.amp * Math.sin((2 * Math.PI * t) / SAIL_DRY.period + x * 0.5 + y * 0.3); }
 
 /** Sail `i`'s drop, 0 (furled on its yard) to 1 (hanging full), `t` seconds into the cast-off scene; smooth, so it starts and ends at rest. Null/NaN t is furled. */
 export function sailDrop(i, t) {
@@ -600,6 +609,37 @@ export function rampHeightAt(z) {
   return stairHeight(GANGWAY, (GANGWAY.rect.minX + GANGWAY.rect.maxX) / 2, z);
 }
 
+// ---- the ship round: the walk aboard, as data (tests/shipround.test.js and the pass's `ship` part both walk it) -----
+/**
+ * From the quay to the pier's root, up the gangway, through the port, round the main deck, up the poop's ladder, aft
+ * to the tiller and the taffrail, back down, forward and up the forecastle's ladder, along it to the bell, and all the
+ * way back to the quay. Each leg: [name, x, z, the height the warden's feet must stand at when he arrives].
+ */
+export const SHIP_WALK = Object.freeze([
+  ['quay, by the plank\'s foot', 3, 0.4, 0], ['gangway foot', 3, -2, 0], ['gangway, half way', 3, -5.3, 1.6], ['gangway head', 3, -9.3, DECK_Y], ['through the port', 5, -9.3, DECK_Y],
+  ['main deck, by the mast', 9, -12, DECK_Y], ['main deck, east side', 12, -15, DECK_Y], ['main deck, before the try-works', 9, -19.5, DECK_Y], ['main deck, west side', 6, -15, DECK_Y], ['main deck, aft', 9, -10.5, DECK_Y],
+  ['poop ladder, foot', 11.6, -9.6, DECK_Y], ['poop, at the ladder\'s head', 11.6, -7, POOP_Y], ['poop, at the tiller', 9, -4.6, POOP_Y], ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the taffrail', 9, -1.3, POOP_Y],
+  ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the ladder\'s head', 11.6, -7, POOP_Y], ['poop ladder, foot', 11.6, -9.6, DECK_Y], ['main deck, west side', 6.4, -13, DECK_Y],
+  ['forecastle ladder, foot', 6.4, -28.3, DECK_Y], ['forecastle, at the ladder\'s head', 6.4, -30.7, DECK_Y + 1.2], ['forecastle, west of the windlass', 5.6, -33.6, DECK_Y + 1.2], ['forecastle, at the bell', 9, -34.6, DECK_Y + 1.2],
+  ['forecastle, west of the windlass', 5.6, -33.6, DECK_Y + 1.2], ['forecastle, at the ladder\'s head', 6.4, -30.7, DECK_Y + 1.2], ['forecastle ladder, foot', 6.4, -28.3, DECK_Y],
+  ['through the port', 5, -9.3, DECK_Y], ['gangway head', 3, -9.3, DECK_Y], ['gangway foot', 3, -2, 0], ['quay, by the plank\'s foot', 3, 0.4, 0],
+].map(Object.freeze));
+/**
+ * Walks `sim`'s warden to (x, z) with the game's own step (stepSim and its idle input are passed in: this file holds no
+ * rule), holding forward and facing the mark. Returns the track: every tenth frame's { x, z, y }, and the last.
+ */
+export function walkTo(sim, stepSim, idle, x, z, maxFrames = 1500) {
+  const pl = sim.player; const track = [];
+  const wrap = (a) => { let v = a; while (v > Math.PI) v -= 2 * Math.PI; while (v < -Math.PI) v += 2 * Math.PI; return v; };
+  for (let i = 0; i < maxFrames; i++) {
+    const dx = x - pl.x; const dz = z - pl.z; if (Math.hypot(dx, dz) < 0.12) break;
+    stepSim(sim, { ...idle, lookDX: wrap(pl.yaw - Math.atan2(-dx, -dz)), moveZ: 1 }, 1 / 60);
+    if (i % 10 === 9) track.push({ x: pl.x, z: pl.z, y: pl.y, yaw: pl.yaw });
+  }
+  track.push({ x: pl.x, z: pl.z, y: pl.y, yaw: pl.yaw });
+  return track;
+}
+
 // ---- sea-3 wave 1: the bar, the light seats, the lamp heads, fog by zone (02-design.md, Data) ---------------------
 
 /**
@@ -638,7 +678,7 @@ export const LIGHT_SEATS = Object.freeze({
   quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
   tavern: Object.freeze([[-24, 1.0, -1, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
   underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
-  deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, DECK_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [6.2, 4.4, PLACES.gangwayHead.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
+  deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, POOP_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
 });
 /** The sea-2 intensity of every seat (the reduced-flash table's ceiling: no seat may rise above it). */
 export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]) });
@@ -673,7 +713,7 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'underPier', seat: 4, kind: 'bracket', by: 'dock', at: [2.3, -1.0, -22], arm: [2.62, -0.75, -22] },
   { zone: 'deck', seat: 0, kind: 'fire', by: 'pequod', at: [PLACES.tryworks.x, DECK_Y + 1.0, PLACES.tryworks.z] },
   { zone: 'deck', seat: 2, kind: 'hung', by: 'pequod', at: [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z] },
-  { zone: 'deck', seat: 3, kind: 'post', by: 'pequod', at: [6.2, 4.4, PLACES.gangwayHead.z] },
+  { zone: 'deck', seat: 3, kind: 'post', by: 'pequod', at: [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z] },
   { zone: 'deck', seat: 4, kind: 'bracket', by: 'pequod', at: [13.45, DECK_Y + 1.5, -27] },
 ].map((h) => Object.freeze({ ...h, at: Object.freeze(h.at) })));
 
@@ -719,16 +759,17 @@ export const LIT_READ = Object.freeze({
   'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-12.0, -11.0, 0, 0, 4.5, 5.5]) }), // sea-3 W3a: the wave-1 shade patch fell under the HUD's health plate at 667x320 and read the plate, not the ground
   tavern: Object.freeze({ lit: Object.freeze([-23.0, -22.4, 0, 0, -1.5, -0.5]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }),
   'under-pier': Object.freeze({ lit: Object.freeze([-2.2, -1.6, -2.4, -2.4, -14.3, -13.7]), shade: Object.freeze([1.6, 2.2, -2.4, -2.4, -14.3, -13.7]) }),
-  // sea-3 wave 2: the deck's lit patch was the top of the gangway's east wall, which the gangplank took away. It is now the bone
-  // cap of the stern deck's bulwark under the gangway-head lamp, against the same bone cap on the west bulwark, clear of every pool.
-  deck: Object.freeze({ lit: Object.freeze([5.98, 6.42, DECK_Y + 1.15, DECK_Y + 1.15, -5.5, -4.5]), shade: Object.freeze([3.6, 4.05, DECK_Y + 1.15, DECK_Y + 1.15, -12.0, -10.0]) }),
+  // the ship round: the bulwarks are an open rail now and the gangway boards through a port in the west rail, its lamp on a post
+  // just forward of the port. The lit patch is the deck's own boards under that lamp; the shadowed one is the same boards on the
+  // east side under the poop's break, past every pool's reach and about as far from the eye.
+  deck: Object.freeze({ lit: Object.freeze([4.3, 5.3, DECK_Y, DECK_Y, -11.1, -10.1]), shade: Object.freeze([12.7, 13.6, DECK_Y, DECK_Y, -8.9, -8.0]) }),
 });
 
 /** The quay's walkable lines (spawn to the pier, to the tavern door, to the gangway foot; the door to the chandler; the quay's edge): the setts are cut within the tier's band of these ([[x, z], [x, z]] segments). */
 export const WALK_LINES = Object.freeze([
   [[PLACES.spawn.x, PLACES.spawn.z], [0, -1.6]],
   [[PLACES.spawn.x, PLACES.spawn.z], [PLACES.tavernDoor.x + 0.4, PLACES.tavernDoor.z]],
-  [[PLACES.spawn.x, PLACES.spawn.z], [PLACES.gangwayFoot.x - 0.6, PLACES.gangwayFoot.z + 0.6]],
+  [[PLACES.spawn.x, PLACES.spawn.z], [PLACES.sternLantern.x - 0.6, PLACES.sternLantern.z + 0.6]],
   [[PLACES.tavernDoor.x + 0.4, PLACES.tavernDoor.z], [PLACES.chandlerWindow.x, PLACES.chandlerWindow.z - 1]],
   [[-15.6, -1.4], [3.8, -1.4]],
 ].map((s) => Object.freeze(s.map(Object.freeze))));
@@ -795,7 +836,7 @@ export function innFrontPlan(phone = false) {
  *   nothing within `near` metres of the eye varies, and the full amount is reached at `far` (fogNoiseShare).
  * sheets: the fog sheets (the tier's fogSheets) drift at 0.15 to 0.3 m/s (the shipped fogSheets motion row).
  * ground: the ground fog lies from the waterline to about 2 m up and drifts at 0.2 m/s; its layers by tier.
- * birds: gulls, one to three at a time, 20 to 35 m off, 3.6 to 6.5 m/s, a flight every 20 to 50 s, wings at 2 to 3 Hz.
+ * birds: gulls, one to three at a time, real size, 12 to 20 m off over the water, 2.1 to 3.8 m/s, a flight every 20 to 50 s, wings at 2 to 3 Hz.
  * lod: where the far versions take over, as [start, end] of the cross-fade band in metres from the eye at arrival fog
  *   (density `fogRef`), by object and tier; the band moves out as the fog thins (lodScale). The band is a latch
  *   (lodLatch) and the fade itself takes `fadeMinS` seconds. `cuts` are where the ship is cut along z into its aft, mid and fore sections.
@@ -806,17 +847,25 @@ export const ATMO = Object.freeze({
   sheets: Object.freeze({ speedMin: 0.15, speedMax: 0.3, alpha: 0.26, span: 26 }),
   ground: Object.freeze({ top: 2.0, speed: 0.2, layers: Object.freeze({ desktop: Object.freeze([0.12, 0.65, 1.3]), phone: Object.freeze([0.15, 0.9]) }), alpha: Object.freeze([0.3, 0.2, 0.11]) }),
   sky: Object.freeze({ contrast: 0.3, sunLift: 0.18, sunAzDeg: 112, drift: 0.004, radius: 150 }),
-  // the owner's call on the round's review ("a2 b": closer and darker, so they read on the Pixel): 20 to 35 m off, not 25 to 80; a charcoal
-  // shape that the fog takes only `fogSink` of the way a lit thing at that range is taken; drawn `span` metres across so a bird at mid-range is
-  // 24 px wide at 844x390 even at its highest (a real herring gull is about 1.4 m: this is a stage gull, twice life size, on the owner's word); and slower by the ratio of the ranges (the harmonic mean range fell from 36.9 to 26.8 m), so it turns through the
-  // same angle a second as it did: 3.6 to 6.5 m/s where it was 5 to 9. A crossing is longer (16 to 24 s) so each end is still deep in the fog.
-  // `bank`: a level bird crossing the eye is seen wing-tip on, a line; each is banked this far (radians) with its underside to the eye, as a gull wheeling shows itself.
-  birds: Object.freeze({ max: 3, rangeMin: 20, rangeMax: 35, speedMin: 3.6, speedMax: 6.5, gapMin: 20, gapMax: 50, flapMin: 2, flapMax: 3, fadeS: 2.5, crossMinS: 6, durMin: 16, durMax: 24, heightMin: 8, heightMax: 14, scareFadeS: 0.6,
-    span: 2.9, tone: Object.freeze([0.016, 0.017, 0.019]), fogSink: 0.15, bank: 0.5, was: Object.freeze({ rangeMin: 25, rangeMax: 80, speedMin: 5, speedMax: 9, span: 1.36 }) }),
+  // The owner's call A3b (the ship round): real-size gulls with a proper gull shape, closer in, over the water only. A herring gull:
+  // 1.4 m across the wings and 0.6 m long, an M-shaped wing bent at the wrist, a white body and underwing that read
+  // against the fog (`pale`), a grey back and upper wing when seen from above (`mantle`), dark wingtips, a short tail. 12 to 20 m from the eye at the nearest, 4.5 to 9 m up. The whole of every bird's
+  // track lies over water (overWater below): never over the quay, the street, the inn, the pier or the ship. Slower by the ratio of
+  // the ranges (the harmonic mean range fell from 26.8 to 15.7 m), so a bird turns through the same angle a second as the shipped
+  // flights did: 2.1 to 3.8 m/s where it was 3.6 to 6.5. A crossing is 8 to 12 s. It fades in and out over 2.5 s.
+  // A gull crossing in a straight line is seen wing-tip on at its nearest and shows no wing. So each flight wheels: part of a circle
+  // 5 to 9 m in radius (`turnMin`, `turnMax`), banked `bank` radians into its turn, which brings the whole wing round to the eye; and the
+  // wing itself is cranked (arm up, hand down, wrist forward), so it is an M from ahead, from behind and from below.
+  birds: Object.freeze({ max: 3, rangeMin: 12, rangeMax: 20, speedMin: 2.1, speedMax: 3.8, gapMin: 20, gapMax: 50, flapMin: 2, flapMax: 3, fadeS: 2.5, crossMinS: 6, durMin: 8, durMax: 12, heightMin: 4.5, heightMax: 9, scareFadeS: 0.6,
+    span: 1.4, length: 0.6, pale: Object.freeze([0.8, 0.82, 0.8]), mantle: Object.freeze([0.2, 0.22, 0.25]), tip: Object.freeze([0.02, 0.02, 0.024]), fogSink: 0.6, bank: 0.4, turnMin: 5, turnMax: 9, margin: 1.0, tries: 1500,
+    was: Object.freeze({ rangeMin: 20, rangeMax: 35, speedMin: 3.6, speedMax: 6.5, span: 2.9 }) }),
   lod: Object.freeze({
     fogRef: 0.03, scaleMax: 2.5, fadeMinS: 1.0, cuts: Object.freeze([-10, -21]),
     ship: Object.freeze({ phone: Object.freeze([23, 27]), desktop: Object.freeze([31, 35]) }),
     inn: Object.freeze({ phone: Object.freeze([21.9, 24.9]), desktop: Object.freeze([30, 34]) }),
+    // the ship round: the quay's cut setts (and the black joint under them) give way to the flat cobble plane that already lies under
+    // them once the eye is this far from the quay's edge: from the forecastle, 28 m off and more, a sett is under two pixels. Fixed: the fog does not move it.
+    setts: Object.freeze({ phone: Object.freeze([16, 20]), desktop: Object.freeze([26, 30]) }),
   }),
 });
 
@@ -916,30 +965,47 @@ export function shipSection(z) { let s = 0; for (const c of ATMO.lod.cuts) if (z
 /** The gap to the next flight of gulls, seconds (20 to 50). */
 export function birdGap(rng) { const B = ATMO.birds; return B.gapMin + (B.gapMax - B.gapMin) * rng(); }
 
+/** Everything a gull may not fly over, as [x0, x1, z0, z1]: the quay, the wharf street and all that lies behind them, the inn's block, the pier, and the ship from her taffrail to her bowsprit's end. */
+export const GULL_LAND = Object.freeze([[-1000, 1000, -2.4, 1000], [-28.4, -16, -6.4, 8], [-3.4, 3.4, -34.4, -2], [2.4, 14.6, -48, 0.5]].map(Object.freeze)); // everything south of the quay's seaward edge is the town's side: the harbour is to the north
+/** True where (x, z) is over open water, at least `margin` metres clear of the quay, the street, the inn, the pier and the ship. */
+export function overWater(x, z, margin = 0) { return !GULL_LAND.some((r) => x > r[0] - margin && x < r[1] + margin && z > r[2] - margin && z < r[3] + margin); }
+
 /**
- * One flight of gulls as a pure plan: one to three birds on one straight crossing. `eye` is where the warden stands
- * (x, z). The line passes `range` metres from the eye at its nearest (20 to 35 m) on the seaward side, at `speed`
- * (3.6 to 6.5 m/s) for `dur` seconds (16 to 24, so no crossing is shorter than 6 s and both ends are 35 m off or more). Each bird has its own place in the flock, wing rate (2 to 3 Hz) and glide rhythm.
+ * One flight of gulls as a pure plan: one to three birds wheeling on one arc, or null where no arc fits. `eye` is
+ * where the warden stands (x, z). A gull that crosses in a straight line is seen side-on at its nearest, wing-tip to
+ * the eye, and shows no wing at all; a gull that wheels turns its whole shape to the eye as it comes round. So each
+ * flight is part of a circle 5 to 9 m in radius, flown at `speed` (2.1 to 3.8 m/s) for `dur` seconds (8 to 12), banked
+ * into its turn. Arcs are drawn until one is found that lies over water for every bird from its first moment to its
+ * last and passes 12 to 20 m from the eye at its nearest. Each bird has its own place in the flock, wing rate (2 to
+ * 3 Hz) and glide rhythm. From deep in the wharf street no water is within 20 m, and no flight sets out.
  */
-export function birdFlight(rng, eye = { x: 0, z: 0 }, at = null) {
+export function birdFlight(rng, eye = { x: 0, z: -30 }, at = null) {
   const B = ATMO.birds;
-  const drawn = B.rangeMin + (B.rangeMax - B.rangeMin) * rng();
-  const range = Number.isFinite(at) ? Math.max(B.rangeMin, Math.min(B.rangeMax, at)) : drawn; // `at`: the pass's still asks for a flight at a range it can photograph
-  const speed = B.speedMin + (B.speedMax - B.speedMin) * rng();
-  const dur = B.durMin + (B.durMax - B.durMin) * rng();
-  const bearing = (-100 + 200 * rng()) * Math.PI / 180; // of the nearest point, 0 is north (-z, out to sea)
-  const way = rng() < 0.5 ? -1 : 1;
-  const nx = Math.sin(bearing); const nz = -Math.cos(bearing); // from the eye to the nearest point
-  const dx = -nz * way; const dz = nx * way; // along the crossing
-  const half = (speed * dur) / 2;
-  const y = B.heightMin + (B.heightMax - B.heightMin) * rng();
-  const n = 1 + Math.floor(rng() * B.max * 0.999);
-  const birds = [];
-  for (let i = 0; i < n; i++) {
-    birds.push({ lag: i === 0 ? 0 : 2 + 3 * rng() + (i - 1) * 2.5, side: i === 0 ? 0 : (i % 2 ? 1 : -1) * (1.5 + 1.5 * rng()), up: i === 0 ? 0 : (rng() - 0.5) * 2,
-      flapHz: B.flapMin + (B.flapMax - B.flapMin) * rng(), flapS: 1.2 + 1.3 * rng(), glideS: 1.0 + 1.5 * rng(), phase: rng() * 4 });
+  for (let k = 0; k < B.tries; k++) {
+    const speed = B.speedMin + (B.speedMax - B.speedMin) * rng();
+    const dur = B.durMin + (B.durMax - B.durMin) * rng();
+    const rc = B.turnMin + (B.turnMax - B.turnMin) * rng(); // the circle's radius
+    const bearing = 2 * Math.PI * rng(); const rho = rc + B.rangeMin + (B.rangeMax - B.rangeMin) * rng(); // the circle's centre, from the eye
+    const cx = eye.x + Math.sin(bearing) * rho; const cz = eye.z - Math.cos(bearing) * rho;
+    const w = (rng() < 0.5 ? -1 : 1) * speed / rc; const phi0 = 2 * Math.PI * rng();
+    if (!overWater(cx, cz, B.margin)) continue; // a quick look first
+    const y = B.heightMin + (B.heightMax - B.heightMin) * rng();
+    const n = 1 + Math.floor(rng() * B.max * 0.999);
+    const birds = [];
+    for (let i = 0; i < n; i++) {
+      birds.push({ lag: i === 0 ? 0 : 0.8 + 0.8 * rng() + (i - 1) * 0.9, side: i === 0 ? 0 : (i % 2 ? 1 : -1) * (0.7 + 0.7 * rng()), up: i === 0 ? 0 : (rng() - 0.5) * 1.2,
+        flapHz: B.flapMin + (B.flapMax - B.flapMin) * rng(), flapS: 1.2 + 1.3 * rng(), glideS: 1.0 + 1.5 * rng(), phase: rng() * 4 });
+    }
+    const f = { range: 0, speed, dur, y, n, birds, cx, cz, rc, w, phi0, tNear: 0 };
+    let ok = true; let near = Infinity; let tNear = 0;
+    const N = Math.ceil(dur / 0.1);
+    for (let i = 0; i < n && ok; i++) for (let j = 0; j <= N; j++) { const t = (dur * j) / N; const p = birdAt(f, i, t); if (!overWater(p.x, p.z, B.margin)) { ok = false; break; } if (i === 0) { const d = Math.hypot(p.x - eye.x, p.z - eye.z); if (d < near) { near = d; tNear = t; } } }
+    if (!ok || near < B.rangeMin || near > B.rangeMax) continue;
+    if (Number.isFinite(at) && Math.abs(near - Math.max(B.rangeMin + 1, Math.min(B.rangeMax - 1, at))) > 1) continue; // `at`: the pass's still asks for a flight at a range it can photograph
+    f.range = near; f.tNear = tNear;
+    return f;
   }
-  return { range, speed, dur, y, n, birds, ax: eye.x + nx * range - dx * half, az: eye.z + nz * range - dz * half, dx, dz };
+  return null;
 }
 
 /** How wide a gull is drawn on screen, in CSS px, d metres off on a screen h px high (the game's 75 degree lens). */
@@ -949,18 +1015,22 @@ export function birdDegPerS(speed, range) { return (speed / range) * 180 / Math.
 /** Where bird `i` of a flight is `t` seconds in: its place, how strongly it shows (it fades in and out over fadeS, inside the fog), and its wing's angle. */
 export function birdAt(flight, i, t) {
   const B = ATMO.birds; const b = flight.birds[i];
-  const s = flight.speed * t - b.lag;
-  const x = flight.ax + flight.dx * s + (-flight.dz) * b.side; const z = flight.az + flight.dz * s + flight.dx * b.side;
+  const phi = flight.phi0 + flight.w * (t - b.lag); const r = flight.rc + b.side; // each bird on its own ring of the one turn, a little behind the leader
+  const x = flight.cx + Math.sin(phi) * r; const z = flight.cz + Math.cos(phi) * r;
   const y = flight.y + b.up + 0.3 * Math.sin(0.5 * t + b.phase);
   const alpha = _ease(t / B.fadeS) * _ease((flight.dur - t) / B.fadeS);
-  return { x, y, z, alpha: t < 0 || t > flight.dur ? 0 : alpha, wing: birdWing(b, t), yaw: Math.atan2(flight.dx, flight.dz) };
+  const turn = flight.w < 0 ? -1 : 1;
+  // heading along the arc (three.js rotation.y, the bill toward +z at 0), and banked into the turn: the inside wing down
+  return { x, y, z, alpha: t < 0 || t > flight.dur ? 0 : alpha, wing: birdWing(b, t), yaw: Math.atan2(Math.cos(phi) * turn, -Math.sin(phi) * turn), roll: -turn * B.bank };
 }
 
+/** The inner wing's angle in a glide (radians above level): with the hand cranked down from the wrist, the M a gull shows. */
+export const BIRD_GLIDE = 0.3;
 /** A gull's wing angle (radians, up positive) at t: it beats at its own 2 to 3 Hz for a spell, then glides with its wings held a little up, easing between the two over 0.3 s. */
 export function birdWing(b, t) {
   const cycle = b.flapS + b.glideS; const u = ((t + b.phase) % cycle + cycle) % cycle;
   const beat = u < b.flapS ? Math.min(1, u / 0.3, (b.flapS - u) / 0.3) : 0;
-  return 0.16 + beat * (0.62 * Math.sin(2 * Math.PI * b.flapHz * t) - 0.06);
+  return BIRD_GLIDE + beat * (0.62 * Math.sin(2 * Math.PI * b.flapHz * t) - 0.06);
 }
 
 /** The seeded source the atmosphere's flights draw from, for a pass or a test that wants its own run of them. */
