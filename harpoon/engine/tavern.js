@@ -410,7 +410,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   const group = new THREE.Group(); group.name = 'dock:tavern';
   // security A1 (a): everything the kit shares, and every material handed in (the engraving's, which dock.js owns), is kept
   const keep = new Set(Object.values(materials())); for (const m of Object.values(mats)) if (m) keep.add(m);
-  const add = (geo, mat, name) => { const m = new THREE.Mesh(geo, mat); m.name = name; m.frustumCulled = false; group.add(m); return m; };
+  const add = (geo, mat, name) => { const m = new THREE.Mesh(geo, mat); m.name = name; group.add(m); return m; }; // the atmosphere round: left out of the frame by its geometry's own sphere (nothing here moves)
   const S = PLACES.layTicketSpike;
 
   // plank: the ceiling, the board wainscot on every wall (the door left open), the bar's top and its panelled front
@@ -557,7 +557,9 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     heads.setMatrixAt(i, m4);
   };
   st.forEach((_, i) => placeHead(i));
-  for (const m of [bodies, heads]) { m.frustumCulled = false; m.castShadow = false; m.instanceMatrix.needsUpdate = true; if (m.morphTexture) m.morphTexture.needsUpdate = true; group.add(m); }
+  // the atmosphere round: the four men are left out of the frame by one sphere that holds every seat, standing height and the furthest a head can turn (the instances' own matrices move, so the sphere is given, not measured)
+  const menSphere = (() => { const c = new THREE.Vector3(); for (const s of SEATS) { c.x += s.x / SEATS.length; c.z += s.z / SEATS.length; } c.y = 1.0; let r = 0; for (const s of SEATS) r = Math.max(r, Math.hypot(s.x - c.x, s.z - c.z)); return new THREE.Sphere(c, r + 2.2); })();
+  for (const m of [bodies, heads]) { m.frustumCulled = true; m.boundingSphere = menSphere; m.castShadow = false; m.instanceMatrix.needsUpdate = true; if (m.morphTexture) m.morphTexture.needsUpdate = true; group.add(m); }
   const props = propGeo.length ? add(merge(propGeo), sMat, 'tavern:sailor-props') : null;
   for (const g of propGeo) g.dispose();
   const sailorTris = SAILORS.map((_, i) => Math.round(body.tris[i] + heads4.tris[i] + propTris[i]));
@@ -570,7 +572,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   const smokeMat = new THREE.MeshBasicMaterial({ map: smokeTex, color: 0x6a5a48, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
   for (let i = 0; i < nSheets; i++) {
     const g = new THREE.PlaneGeometry(9, 7.5); g.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(g, smokeMat); m.frustumCulled = false; m.renderOrder = 2;
+    const m = new THREE.Mesh(g, smokeMat); m.renderOrder = 2; // left out of the frame by its own sphere, which rides the sheet as it sways
     const home = { x: (TR.minX + TR.maxX) / 2 + (i - 1.5) * 0.8, z: (TR.minZ + TR.maxZ) / 2 + (i % 2 ? 1.2 : -1.2) };
     m.position.set(home.x, 2.45 + i * 0.22, home.z);
     group.add(m);

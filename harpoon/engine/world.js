@@ -444,7 +444,7 @@ export function buildWorld(canvas) {
       court.update(sim, dt, time);
       forest.update(sim, dt, time);
     } else if (room === 'castle') castle.update(sim, dt, time);
-    else if (room === 'dock' && dock) dock.update(sim, dt, time);
+    else if (room === 'dock' && dock) dock.update(sim, dt, time, camera); // the atmosphere round: the dock sorts its far versions and its sky from the camera the frame is drawn with
   }
 
   /**
@@ -575,6 +575,7 @@ export function buildWorld(canvas) {
   }
 
   return {
+    dockAtmoPin: (o) => (dock && dock.atmoPin ? dock.atmoPin(o) : false), // sea-3 atmosphere round: the pass holds the light envelope, the fog's clock or a flight of gulls for a still
     dockProbe: () => { // sea-2 R1: plain numbers only; the far barrel's head and the water above it as CSS-pixel rectangles
       const p = dock && dock.probe ? dock.probe() : null;
       if (p && Number.isFinite(p.b0_farZ)) {

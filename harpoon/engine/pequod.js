@@ -14,8 +14,9 @@
 
 import * as THREE from 'three';
 import { DECK, DECK_Y, GANGWAY, PLACES, dockProps } from '../logic/dockmap.js';
-import { SAILS, sailDrop, coinHoldK, sunGainAt, SUN_RISE, COIN_GLOW, rampHeightAt } from './dockart.js';
+import { SAILS, sailDrop, coinHoldK, sunGainAt, SUN_RISE, COIN_GLOW, rampHeightAt, ATMO, lodBand, shipSection } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, planking, chamfer, moulding, lapped } from './engraving.js';
+import { sectionGeometry, lodFade, ownClone, createLod, paint, mergePainted, meanTone } from './distance.js';
 
 const OIL_AMBER = 0xe8a040;
 const ARC_WHITE = 0xcfe9ff;
@@ -317,17 +318,22 @@ function strakeFace(p, q, o, section, strakes, lap = 0.045) {
   return lapped({ profile: section, strakes, lap, run: [[a[0], 0, a[1]], [b[0], 0, b[1]]], out: [o[0], 0, o[1]], kind: 'plank' });
 }
 
-/** The hull: lofted strakes down both sides and across the transom, the wales, the stem, and the gangway's port cut out of the west quarter. */
-function plankGeometry(phone) {
-  const n = HULL.strakes[phone ? 'phone' : 'desktop']; const rows = strakeRows(n);
+/**
+ * The hull's lofted surface in `n` strakes: both sides, the transom, the wales (left out of the far version), the stem
+ * and the return under the gangway's port. The near hull lofts the tier's own strakes; the far version (the atmosphere
+ * round) lofts the same fair surface in a few broad ones, so its outline is the near hull's.
+ */
+function hullLoft(phone, n, wales = true, lap = 0.045) {
+  const rows = strakeRows(n);
   const S = shell();
   for (const side of [-1, 1]) {
     const st = sideStations(side, phone); const P = sidePoint(side, st);
-    if (side < 0) strakeLoft(S, st.length, rows, P, sideRef(side));
+    if (side < 0) strakeLoft(S, st.length, rows, P, sideRef(side), lap);
     else { // the east side and the transom are one surface, round the quarter (the transom's last column is the side's first)
       const tc = transomCols(phone); const cols = [...tc, ...st.slice(1).map((f) => (t) => { const z = f(t); return [MID_X + hullHalf(z, t), z]; })];
-      strakeLoft(S, cols.length, rows, (k, t) => { const [x, z] = cols[k](t); return [x, HULL_Y0 + t * (railY(z) - HULL_Y0), z]; }, (p) => (p[0] < GX1 + PORT_R ? [-0.8, 0, 1] : p[2] < -3 ? [1, 0, 0] : [0.3, 0, 1]));
+      strakeLoft(S, cols.length, rows, (k, t) => { const [x, z] = cols[k](t); return [x, HULL_Y0 + t * (railY(z) - HULL_Y0), z]; }, (p) => (p[0] < GX1 + PORT_R ? [-0.8, 0, 1] : p[2] < -3 ? [1, 0, 0] : [0.3, 0, 1]), lap);
     }
+    if (!wales) continue;
     // the wale: one heavier strake a side, standing proud at the turn of the hull and following its curve and its sheer
     const mid = st.map((_, i) => P(i, (WALE_T[0] + WALE_T[1]) / 2)); const Nw = planNormals(mid, side);
     const a = st.map((_, i) => P(i, WALE_T[0] - 0.012)); const b = st.map((_, i) => lift(P(i, WALE_T[0]), Nw[i], 0.11)); const c = st.map((_, i) => lift(P(i, WALE_T[1]), Nw[i], 0.11)); const d = st.map((_, i) => P(i, WALE_T[1] + 0.012));
@@ -345,7 +351,13 @@ function plankGeometry(phone) {
   const RA = []; const RB = [];
   for (let j = 0; j <= n; j++) { const t = rows[j]; const y = HULL_Y0 + t * (railY(GZ0) - HULL_Y0); RA.push([MID_X - hullHalf(GZ0, t), y, GZ0]); RB.push([y < DECK_Y ? GX1 : X0 + 0.05, y, GZ0]); }
   S.ribbon(RA, RB, [0, 0, 1], TILE.plank);
-  const loft = S.geo();
+  return S.geo();
+}
+
+/** The hull: lofted strakes down both sides and across the transom, the wales, the stem, and the gangway's port cut out of the west quarter. */
+function plankGeometry(phone) {
+  const n = HULL.strakes[phone ? 'phone' : 'desktop'];
+  const loft = hullLoft(phone, n);
   const list = [
     loft,
     gangBoards(phone), // sea-3: the gangplank's boards; no wall stands beside them, and the slot's west side is open air
@@ -592,6 +604,90 @@ function sailGeometry(i, phone) {
   return mergeGeo(parts);
 }
 
+// ---- sea-3, the atmosphere round (sea3-atmosphere-design-note.md, item 5): the ship's far version -----------------
+// What is left of a whaler in the fog: the hull's own fair form in a few broad strakes (the same loft, the same
+// stations, so the outline is the near hull's to the centimetre), the pale rail on its sheer, the deck's dark, the
+// mast with its top, the three yards with their sails furled, the bowsprit, the standing rigging as single lines, the
+// gangplank with its hand-lines, and the try-works, binnacle, windlass and forecastle break as plain blocks. One draw,
+// painted by vertex in each kit material's own mean tone. It takes the low sun and the lamps like the near ship but
+// casts no shadow. The lit things (lamp glass, the try-works' fire, the binnacle's lamp and gauge) are never swapped:
+// they stay the near ship's own meshes at every distance, so no light changes when a section swaps.
+const FAR_STRAKES = (phone) => (phone ? 4 : 6);
+/** The ship's three sections as boxes [x0, x1, y0, y1, z0, z1]: the eye's distance to each steps that section's fade. */
+export const SHIP_SECTIONS = Object.freeze([
+  Object.freeze([WX, EX, 0, 6, ATMO.lod.cuts[0], Z1 + HULL_OUT]),
+  Object.freeze([WX, EX, 0, 6, ATMO.lod.cuts[1], ATMO.lod.cuts[0]]),
+  Object.freeze([WX, EX, 0, 6, STEM_Z, ATMO.lod.cuts[1]]),
+]);
+function farShip(phone, tone) {
+  const P = [];
+  const put = (c, ...gs) => { for (const g of gs) { if (!g.attributes.normal) g.computeVertexNormals(); P.push(paint(g, c)); } };
+  put(tone.plank, hullLoft(phone, FAR_STRAKES(phone), false, 0.06));
+  // the rail: its outboard face and its top, on the sheer, both sides and across the taffrail
+  { const R = shell(); const H = 0.14; const up = (Q) => Q.map((q) => [q[0], q[1] + H, q[2]]);
+    for (const side of [-1, 1]) {
+      const O = []; const I = [];
+      for (const f of sideStations(side, phone)) { const z = f(1); const hb = hullHalf(z, 1); const y = railY(z); O.push([MID_X + side * (hb + 0.03), y, z]); I.push([MID_X + side * Math.max(0, hb - 0.3), y, z]); }
+      R.ribbon(up(O), up(I), [0, 1, 0]); R.ribbon(O, up(O), planNormals(O, side));
+    }
+    const O = transomCols(phone).map((f) => { const [x, z] = f(1); return [x, railY(Math.max(z, Z1 - 0.3)), z + 0.03]; }); const I = O.map((q) => [q[0], q[1], q[2] - 0.3]);
+    R.ribbon(up(O), up(I), [0, 1, 0]); R.ribbon(O, up(O), [0, 0, 1]);
+    put(tone.bone, R.geo()); }
+  // the deck's dark, the forecastle deck and its break
+  put(tone.rope, new THREE.PlaneGeometry(X1 - X0, GZ0 - Z0).rotateX(-Math.PI / 2).translate((X0 + X1) / 2, DECK_Y - 0.03, (Z0 + GZ0) / 2), new THREE.PlaneGeometry(X1 - GX1, GZ1 - GZ0).rotateX(-Math.PI / 2).translate((GX1 + X1) / 2, DECK_Y - 0.03, (GZ0 + GZ1) / 2));
+  put(tone.plank, forecastleDeck(phone));
+  const T = [];
+  T.push(slab('timber', X0 + 0.05, X1 - 0.05, DECK_Y, fcY(BOW_Z), Z0 - 0.1, Z0 + 0.05));
+  T.push(slab('timber', GX1, GX1 + HULL_OUT, DECK_Y, DECK_Y + BULWARK, GZ0 + 0.07, GZ1 - 0.45)); // the stern deck's level bulwark, where the plank lands
+  // the mast, its top and cap, the three yards, the bowsprit
+  const mast = new THREE.CylinderGeometry(0.18, 0.3, 12, phone ? 5 : 6); mast.translate(MAST.x, DECK_Y + 6, MAST.z); T.push(mast);
+  T.push(slab('timber', MAST.x - 0.74, MAST.x + 0.74, DECK_Y + 6.43, DECK_Y + 6.5, MAST.z - 0.55, MAST.z + 0.7));
+  T.push(slab('timber', MAST.x - 0.24, MAST.x + 0.24, DECK_Y + 11.6, DECK_Y + 12.1, MAST.z - 0.24, MAST.z + 0.24));
+  for (const [y, len] of YARDS) T.push(strand('timber', [MAST.x - len / 2, DECK_Y + y, MAST.z - 0.34], [MAST.x + len / 2, DECK_Y + y, MAST.z - 0.34], 0.085, 4));
+  T.push(strand('timber', BOWSPRIT[0], BOWSPRIT[1], 0.15, phone ? 4 : 5));
+  const mb = dockProps().find((q) => q.kind === 'mastBase'); T.push(slab('timber', mb.minX, mb.maxX, DECK_Y, DECK_Y + mb.h, mb.minZ, mb.maxZ));
+  // catheads, channels, the windlass, the binnacle's cabinet
+  const zc = BOW_Z - 3.2;
+  for (const side of [-1, 1]) {
+    const xi = MID_X + side * (hullHalfBreadthAt(zc) - 0.5); const xo = MID_X + side * (hullHalfBreadthAt(zc) + 0.95);
+    T.push(slab('timber', Math.min(xi, xo), Math.max(xi, xo), railY(zc) + 0.14, railY(zc) + 0.36, zc - 0.11, zc + 0.11));
+    const x = sideX(side, TOP - 0.17, MAST.z) - side * 0.03; T.push(slab('timber', Math.min(x, x + side * (CHANNEL + 0.03)), Math.max(x, x + side * (CHANNEL + 0.03)), TOP - 0.2, TOP - 0.14, MAST.z - 2.25, MAST.z + 2.25));
+  }
+  const wz = BOW_Z - 2.0; T.push(slab('timber', MID_X - 1.5, MID_X + 1.5, fcY(wz) + 0.25, fcY(wz) + 0.75, wz - 0.25, wz + 0.25));
+  const tb = dockProps().find((q) => q.kind === 'tiller'); T.push(slab('timber', tb.minX, tb.maxX, DECK_Y, DECK_Y + 0.78, tb.minZ, tb.maxZ));
+  // the gangplank: its boards as one run on the logic's slope, its stanchions, the lamp post at its head
+  for (const x of G_POST_X) for (const z of gangwayPosts(phone)) T.push(slab('timber', x - 0.035, x + 0.035, rampHeightAt(z) - 0.2, rampHeightAt(z) + G_POST_H, z - 0.035, z + 0.035));
+  T.push(slab('timber', 6.17, 6.23, TOP, DECK_Y + 1.0, -5.03, -4.97));
+  put(tone.timber, ...T);
+  put(tone.plank, onSlope(slab('plank', GX0 + 0.02, GX1 - 0.02, -0.06, 0, -G_LEN(), 0)));
+  put(tone.brass, slab('brass', tb.minX - 0.04, tb.maxX + 0.04, DECK_Y + 0.78, DECK_Y + tb.h, tb.minZ - 0.04, tb.maxZ + 0.04));
+  // the try-works: the furnace as one block, its two flues
+  const tw = dockProps().find((q) => q.kind === 'tryworks');
+  put(tone.brick, slab('brick', tw.minX, tw.maxX, DECK_Y, DECK_Y + tw.h, tw.minZ, tw.maxZ));
+  put(tone.iron, ...[tw.minX + 0.52, tw.maxX - 0.52].map((x) => slab('steelPlate', x - 0.12, x + 0.12, DECK_Y + tw.h, DECK_Y + tw.h + 1.1, tw.minZ + 0.08, tw.minZ + 0.32)));
+  // the sails, furled on their yards
+  put(tone.canvas, ...SAIL.map((q, i) => slab('canvas', MAST.x - q.w / 2, MAST.x + q.w / 2, DECK_Y + YARDS[i][0] - 0.06 - q.h * SAILS.furled, DECK_Y + YARDS[i][0] - 0.06, MAST.z - 0.44, MAST.z - 0.32)));
+  // the standing rigging and the hand-lines, each one line
+  const L = []; const topY = DECK_Y + 11.4; const r = phone ? 0.03 : 0.024;
+  for (const side of [-1, 1]) {
+    const rx = sideX(side, TOP - 0.17, MAST.z) + side * (CHANNEL - 0.1);
+    for (const o of (phone ? [SHROUD_Z[0], SHROUD_Z[3]] : SHROUD_Z)) L.push(line('tarredRope', [MAST.x + side * 0.1, topY, MAST.z], [rx, TOP + 0.02, MAST.z + o], r, 3));
+    for (const [y, len] of YARDS) L.push(line('tarredRope', [MAST.x, DECK_Y + Math.min(11.5, y + 1.5), MAST.z], [MAST.x + side * len / 2, DECK_Y + y, MAST.z - 0.34], r * 0.8, 3));
+    if (!phone) for (const [y, len] of YARDS) L.push(line('tarredRope', [MAST.x + side * (len / 2 - 0.12), DECK_Y + y - 0.2, MAST.z - 0.34], [side < 0 ? X0 + 0.1 : X1 - 0.1, railY(MAST.z + 5 + y * 0.35) + 0.14, MAST.z + 5 + y * 0.35], r * 0.7, 3));
+  }
+  const bs = (f) => BOWSPRIT[0].map((v, i) => v + (BOWSPRIT[1][i] - v) * f);
+  L.push(line('tarredRope', [MAST.x, topY, MAST.z], bs(0.97), r * 1.2, 3), line('tarredRope', [MAST.x, topY, MAST.z], [MID_X, STEM_HEAD_Y(), STEM_Z + 0.2], r * 1.2, 3), line('tarredRope', [MAST.x, topY, MAST.z], [MAST.x, railY(Z1) + 0.14, Z1 - 0.4], r * 1.2, 3));
+  L.push(line('tarredRope', bs(0.86), [MID_X, 0.5, stemZAt((0.5 - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], r * 1.2, 3));
+  for (const x of G_POST_X) { // the manropes, post to post (their sag is under a pixel from where this is drawn)
+    const pts = [[x, 0.03, GZ1 + 0.42], ...gangwayPosts(phone).map((z) => [x, ropeTop(z), z]), [x, DECK_Y + BULWARK * 0.72, GZ0 - 0.02]];
+    for (let k = 0; k + 1 < pts.length; k++) L.push(line('tarredRope', pts[k], pts[k + 1], phone ? 0.04 : 0.026, 3));
+  }
+  put(tone.rope, ...L);
+  const geo = mergePainted(P);
+  for (const g of P) g.dispose();
+  return geo;
+}
+
 /** Bone belaying pins stood in a rail: `at` is a list of [x, y, z] (the rail's top where each pin goes through). */
 function pins(at, phone) {
   return at.map(([x, y, z]) => { const g = new THREE.LatheGeometry([[0.0, -0.16], [0.012, -0.15], [0.014, 0.0], [0.024, 0.02], [0.026, 0.08], [0.016, 0.1], [0.0, 0.105]].map(([r, h]) => new THREE.Vector2(r, h)), phone ? 4 : 6); g.translate(x, y, z); return g; });
@@ -604,15 +700,21 @@ function pins(at, phone) {
 export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassFaceMat = null, gaugeFaceMat = null } = {}) {
   const phone = !!(tier && tier.name === 'phone');
   const flat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 });
-  const M = (k, c) => mats[k] || flat(c);
+  // The atmosphere round: the ship swaps to its far version by section, so it draws with its own clones of the kit's
+  // materials (the maps are shared; a clone is the ship's to patch and to free), each carrying the near side of the
+  // dithered cross-fade (distance.js lodFade). The kit's own materials are never patched: the quay's timber is not the ship's.
+  const lod = createLod(SHIP_SECTIONS);
+  const shipMats = new Map();
+  const M = (k, c) => { if (!shipMats.has(k)) shipMats.set(k, lodFade(mats[k] ? ownClone(mats[k]) : flat(c), lod.fade, 'near')); return shipMats.get(k); };
+  const built = []; // every mesh the ship draws, for the sections and the far swap: [mesh, 'near' or 'always']
   const group = new THREE.Group(); group.name = 'dock:pequod';
   const onDeck = new THREE.Group(); onDeck.name = 'pequod:on-deck'; group.add(onDeck); // what lies on the deck: always drawn (the owner raised the quay's cap in the fix round, so nothing pops in on the gangplank)
   const own = []; let lowTris = 0; let deckTris = 0;
-  const add = (geo, mat, { cast = false, recv = false, name = '', to = group, flatTris = 0 } = {}) => {
-    const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv; m.name = name; m.frustumCulled = false;
+  const add = (geo, mat, { cast = false, recv = false, name = '', to = group, flatTris = 0, always = false } = {}) => {
+    const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv; m.name = name;
     m.userData.relief = true; m.userData.flatTris = flatTris; // dock.js's R25 read: what is cut, and how much of it is plain slab
     if (to !== group) m.userData.detail = true;
-    to.add(m); own.push(geo);
+    to.add(m); own.push(geo); built.push([m, always ? 'always' : 'near']);
     if (to === group) lowTris += tris(geo); else deckTris += tris(geo);
     return m;
   };
@@ -626,7 +728,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   merged([...deck.boards, forecastleDeck(phone)], M('plank', 0x5a4330), { recv: true, name: 'pequod:deck', to: onDeck });
 
   // the three sails, furled on their yards until cast-off
-  const sailMat = (mats.canvas ? mats.canvas.clone() : flat(0xd9cfb8)); sailMat.side = THREE.DoubleSide;
+  const sailMat = lodFade(mats.canvas ? mats.canvas.clone() : flat(0xd9cfb8), lod.fade, 'near'); sailMat.side = THREE.DoubleSide;
   const sails = SAIL.map((s, i) => {
     const m = add(sailGeometry(i, phone), sailMat, { cast: true, name: `pequod:sail${i}` });
     m.position.set(MAST.x, DECK_Y + YARDS[i][0] - 0.06, MAST.z - 0.34 - 0.04); m.scale.y = SAILS.furled;
@@ -637,7 +739,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   // an arched iron fire door under each on the after face, two sheet-iron flues forward (hidden while the glass is up)
   const tw = dockProps().find((p) => p.kind === 'tryworks');
   const tryworks = new THREE.Group(); tryworks.name = 'pequod:tryworks'; onDeck.add(tryworks);
-  const brickMat = M('brick', 0x5a3a2e).clone();
+  const brickMat = ownClone(M('brick', 0x5a3a2e)); // a clone of the ship's own brick: it carries the cross-fade too
   if (brickMat.map) { brickMat.emissiveMap = brickMat.map; }
   brickMat.emissive = new THREE.Color(OIL_AMBER); brickMat.emissiveIntensity = 0.5; // the flame's warmth in the brick; the map keeps the cut lines dark
   const twY = DECK_Y + tw.h; const potX = [tw.minX + 0.52, tw.maxX - 0.52]; const potZ = (tw.minZ + tw.maxZ) / 2 + 0.12;
@@ -667,7 +769,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   const fire = [box('timber', tw.x - 0.16, tw.x + 0.16, twY - 0.02, twY + 0.012, potZ - 0.5, potZ - 0.34)]; // the glow at the furnace's throat, between the pots (the deck's fire seat)
   for (const x of potX) { fire.push(box('timber', x - 0.17, x + 0.17, DECK_Y + 0.2, DECK_Y + 0.26, tw.maxZ + 0.02, tw.maxZ + 0.03)); fire.push(box('timber', x - 0.12, x + 0.12, DECK_Y + 0.34, DECK_Y + 0.38, tw.maxZ + 0.02, tw.maxZ + 0.03)); } // the draught slots in each door
   const twFire = new THREE.Mesh(mergeGeo(fire), fireMat);
-  for (const m of [twBody, twPots, twFire]) { m.frustumCulled = false; m.userData.relief = true; m.userData.detail = true; tryworks.add(m); own.push(m.geometry); deckTris += tris(m.geometry); }
+  for (const m of [twBody, twPots, twFire]) { m.userData.relief = true; m.userData.detail = true; tryworks.add(m); own.push(m.geometry); deckTris += tris(m.geometry); built.push([m, m === twFire ? 'always' : 'near']); } // the fire is lit: it is never swapped
 
   // the deck's own timber: the binnacle's cabinet (the logic's 'tiller' box, panelled, a moulded top), the fife rail at the
   // mast's foot and a pin rail inside each bulwark abreast it, the waterways, the bulwark's inboard stanchions
@@ -723,18 +825,18 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   const bell = new THREE.LatheGeometry([[0.0, 0.3], [0.05, 0.29], [0.08, 0.2], [0.1, 0.08], [0.15, 0.0], [0.13, 0.0]].map(([r, h]) => new THREE.Vector2(r, h)), phone ? 6 : 10); bell.translate(MID_X, fcY(BOW_Z) + 0.46, Z0 - 0.02); brass.push(bell); // the ship's bell, in the belfry on the forecastle's break
   merged(brass, M('brass', 0xb08a3c), { cast: true, name: 'pequod:binnacle', to: onDeck });
   const face = new THREE.CylinderGeometry(0.24, 0.24, 0.02, phone ? 10 : 16); face.translate(tb.x - 0.35, topY + 0.05, tb.z);
-  add(face, compassFaceMat || M('newsprint', 0xd9cfb8), { name: 'pequod:compass', to: onDeck });
+  add(face, compassFaceMat || M('newsprint', 0xd9cfb8), { name: 'pequod:compass', to: onDeck, always: !!compassFaceMat });
   const arcMat = new THREE.MeshStandardMaterial({ color: ARC_WHITE, emissive: ARC_WHITE, emissiveIntensity: 1.3, roughness: 0.4 }); // steady: nothing writes this
   const lamp = new THREE.CylinderGeometry(0.085, 0.085, 0.19, phone ? 6 : 8); lamp.translate(tb.x + 0.45, topY + 0.265, tb.z);
-  add(lamp, arcMat, { name: 'pequod:binnacle-lamp', to: onDeck });
+  add(lamp, arcMat, { name: 'pequod:binnacle-lamp', to: onDeck, always: true });
   const gauge = new THREE.CylinderGeometry(0.11, 0.11, 0.02, phone ? 8 : 12); gauge.rotateX(Math.PI / 2); gauge.translate(tb.x, topY - 0.35, tb.maxZ + 0.05);
-  add(gauge, gaugeFaceMat || arcMat, { name: 'pequod:depth-gauge', to: onDeck });
+  add(gauge, gaugeFaceMat || arcMat, { name: 'pequod:depth-gauge', to: onDeck, always: true });
 
   // the amber lamp heads: at the gangway head, the mast, the bulwark (each is a pool seat in dock.js; they cost no light). The glass of each lantern; its iron is in the rigging's draw.
-  add(mergeGeo(SHIP_LAMPS.map((at) => lantern(at, phone).glass)), new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.4 }), { name: 'pequod:lamps' });
+  add(mergeGeo(SHIP_LAMPS.map((at) => lantern(at, phone).glass)), new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.6, roughness: 0.4 }), { name: 'pequod:lamps', always: true });
 
   // the doubloon, nailed to the mast's face to the stern: a struck gold piece with a raised rim, a ring of device and a boss, the nail through its head; it warms over the glass's hold
-  const coinMat = (mats.brass ? mats.brass.clone() : new THREE.MeshStandardMaterial({ color: 0xb08a3c, metalness: 0.6, roughness: 0.4 }));
+  const coinMat = lodFade(mats.brass ? mats.brass.clone() : new THREE.MeshStandardMaterial({ color: 0xb08a3c, metalness: 0.6, roughness: 0.4 }), lod.fade, 'near');
   coinMat.emissive = new THREE.Color(OIL_AMBER); coinMat.emissiveIntensity = 0;
   const coinGeo = new THREE.LatheGeometry([[0.0, 0.0], [0.1, 0.0], [0.1, 0.026], [0.097, 0.034], [0.088, 0.034], [0.082, 0.024], [0.072, 0.024], [0.066, 0.032], [0.056, 0.032], [0.05, 0.026], [0.044, 0.026], [0.03, 0.036], [0.012, 0.03], [0.0, 0.03]].map(([r, h]) => new THREE.Vector2(r, h)), phone ? 12 : 22);
   const nail = new THREE.CylinderGeometry(0.011, 0.007, 0.03, 5); nail.translate(0, 0.045, -0.07);
@@ -742,10 +844,32 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   add(coinAll, coinMat, { name: 'pequod:coin', to: onDeck });
   parent.add(group);
 
+  // The atmosphere round. Every mesh is cut into the ship's aft, mid and fore sections (distance.js sectionGeometry), so a
+  // draw leaves out what is behind the eye or off the screen by each section's own box, and the near ship gives way to
+  // the far version a section at a time. The far version is one more draw, there only while a section is far or fading.
+  const tone = { plank: meanTone(mats.plank, 0x3a2c20), timber: meanTone(mats.timber, 0x30241a), bone: meanTone(mats.bone, 0xb8b09c), rope: meanTone(mats.tarredRope, 0x1c1610), canvas: meanTone(mats.canvas, 0xa8a08c),
+    brick: meanTone(mats.brick, 0x4a3026).lerp(new THREE.Color(OIL_AMBER), 0.18), iron: meanTone(mats.steelPlate, 0x2c3032), brass: meanTone(mats.brass, 0x8a6c30) };
+  const farMat = lodFade(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), lod.fade, 'far');
+  const farGeo = farShip(phone, tone);
+  const farMesh = new THREE.Mesh(farGeo, farMat); farMesh.name = 'pequod:far'; farMesh.castShadow = false; farMesh.receiveShadow = false;
+  group.add(farMesh); own.push(farGeo);
+  const farTris = tris(farGeo);
+  group.updateWorldMatrix(true, true);
+  for (const [m, kind] of built) {
+    const full = m.scale.y; if (full !== 1) { m.scale.y = 1; m.updateWorldMatrix(false, false); } // a furled sail is boxed as it hangs
+    const secs = sectionGeometry(m.geometry, shipSection, [m.position.x, m.position.y, m.position.z]);
+    if (kind === 'always') lod.always(m, secs); else lod.near(m, secs);
+    if (full !== 1) { m.scale.y = full; m.updateWorldMatrix(false, false); }
+  }
+  lod.far(farMesh, sectionGeometry(farGeo));
+  let band = lodBand('ship', phone ? 'phone' : 'desktop');
+
   let reduced = false; let coinK = 0; let sunGain = 0;
   const drops = [0, 0, 0];
-  function update(sim) {
+  function update(sim, dt = 0, view = null) {
     const w = sim && sim.waves;
+    // the far swap and the frustum: from the eye this frame is drawn from, and the fog's own density (the band moves out as the fog thins)
+    if (view && view.camera) { band = lodBand('ship', phone ? 'phone' : 'desktop', view.density); lod.update(view.camera, dt, band); }
     if (!w) return;
     // the sails: from the scene's own clock (a held or skipped scene shows the right drop for its t); after cast-off they hang; before, they are furled
     const sc = w.scene && w.scene.kind === 'castoff' ? w.scene : null;
@@ -771,11 +895,15 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
       // the manropes' drawn width (the dark core and its lit edge), and where the lowest span between two posts hangs, for the pass's width read
       ropeWide: ropeWidth(phone), ropeX0: G_POST_X[0], ropeX1: G_POST_X[1], ropeZ: (ropeSpan[0] + ropeSpan[1]) / 2, ropeY: (ropeTop(ropeSpan[0]) + ropeTop(ropeSpan[1])) / 2 - 0.07 + ROPE_EDGE_UP(phone) / 2,
       shipLowTris: lowTris, shipDeckTris: deckTris, onDeck: onDeck.visible ? 1 : 0,
+      // the atmosphere round: each section's fade (0 the near ship, 1 the far version), where the band starts and ends now, what the frustum left out, the far version's triangles beside the near ship's
+      ...(() => { const q = lod.probe(); const t = lod.tris(); return { lodAft: q.fades[0], lodMid: q.fades[1], lodFore: q.fades[2], lodDistAft: q.dist[0], lodDistMid: q.dist[1], lodDistFore: q.dist[2], lodSwapStart: band[0], lodSwapEnd: band[1],
+        shipCulled: q.culled, shipShadowHooks: q.shadowHooks, shipFarTris: farTris, shipNearDrawn: t.near + t.always, shipFarDrawn: t.far }; })(),
       // the fix round: the hull's form. The entrance's length, the sheer at stem and taffrail, half the breadth at the rail at ten stations from taffrail to stem
       // (hullHalfAt0 to 9 are the same numbers, flat, for dock.js's probe), and the built hull's triangles beside the plan's
       bowEntranceM: HULL.entrance, sheerBowM: sheerAt(STEM_Z), sheerSternM: sheerAt(Z1),
       hullHalfBreadthAt: HULL_STATIONS.map((z) => hullHalfBreadthAt(z)), ...Object.fromEntries(HULL_STATIONS.map((z, i) => [`hullHalfAt${i}`, hullHalfBreadthAt(z)])),
       hullWaterlineStemM: hullHalfBreadthAt(STEM_Z + HULL.stemRake * 0.8, 0), hullTris, hullPlanTris: hullPlan(phone).tris, hullCapTris: HULL.tris[phone ? 'phone' : 'desktop'] }),
-    dispose() { for (const g of own) g.dispose(); sailMat.dispose(); coinMat.dispose(); arcMat.dispose(); fireMat.dispose(); brickMat.dispose(); },
+    resetLod() { lod.reset(); },
+    dispose() { for (const g of own) g.dispose(); sailMat.dispose(); coinMat.dispose(); arcMat.dispose(); fireMat.dispose(); brickMat.dispose(); farMat.dispose(); for (const m of shipMats.values()) m.dispose(); }, // shipMats are the ship's own clones, never the kit's
   };
 }

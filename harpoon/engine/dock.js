@@ -23,7 +23,9 @@
 import * as THREE from 'three';
 import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan } from './dockart.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt } from './dockart.js';
+import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
+import { createAtmosphere } from './atmosphere.js';
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
@@ -227,6 +229,70 @@ export function innFrontParts(phone) {
   out.stats = { frontWindowsEast: plan.windows.east, frontWindowsNorth: plan.windows.north, frontWindowsSouth: plan.windows.south, frontDoorsEast: plan.doors.east, frontDoorsNorth: plan.doors.north, frontDoorsSouth: plan.doors.south,
     roofRidgeY: plan.roofRidgeY, frontTris: n(out.brick) + n(out.timber) + n(out.granite) + n(out.slate) + n(out.lit), frontPlanTris: plan.tris, frontDraws: 2 };
   return out;
+}
+
+/**
+ * sea-3, the atmosphere round (sea3-atmosphere-design-note.md, item 5): the inn fronts' far version, one painted draw.
+ * The big shapes only, on the same faces and the same plan as innFrontParts: each window a dark block in a plain
+ * frame with its pale sill (the lit ones keep their own lit pane, which is never swapped), the shutters and doors as
+ * panels, the eaves, the barge boards, the ridge, and the roof in a few broad courses. The brick (walls, gables,
+ * string courses, chimney) stays in the dock's brick draw at every distance. `tone`: { timber, granite, slate }.
+ */
+export function innFarParts(phone, tone) {
+  const plan = innFrontPlan(phone);
+  const P = [];
+  const lean = Math.tan((INN.leanDeg * Math.PI) / 180);
+  const up = new THREE.Vector3(0, 1, 0);
+  const FACE = {
+    east: { o: new THREE.Vector3(1, 0, 0), at: [INN.x1, 0, 0], a: (v) => -v },
+    north: { o: new THREE.Vector3(0, 0, -1), at: [0, 0, INN.z0], a: (v) => -v },
+    south: { o: new THREE.Vector3(0, 0, 1), at: [0, 0, INN.z1], a: (v) => v },
+  };
+  const put = (c, face, ...gs) => {
+    for (const g of gs) {
+      const F = FACE[face];
+      if (F) {
+        if (face === 'east') { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + Math.max(0, p.getY(i) - INN.wallH) * lean); }
+        g.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, F.o), up, F.o).setPosition(F.at[0], F.at[1], F.at[2]));
+      }
+      if (!g.attributes.normal) g.computeVertexNormals();
+      P.push(paint(g, c));
+    }
+  };
+  const block = (a, y0, w, h, m, z0, z1) => slab('timber', a - w / 2 - m, a + w / 2 + m, y0 - m, y0 + h + m, z0, z1);
+  for (const it of plan.items) {
+    const F = FACE[it.face]; const a = F ? F.a(it.a || 0) : 0;
+    if (it.kind === 'window' || it.kind === 'transom' || it.kind === 'shop') {
+      put(tone.timber, it.face, block(a, it.y0, it.w, it.h, 0.05, 0, 0.03));
+      if (!it.lit) put(tone.slate, it.face, block(a, it.y0, it.w, it.h, 0, 0.03, 0.04));
+      if (it.kind === 'window') { put(tone.granite, it.face, slab('bone', a - it.w / 2 - 0.08, a + it.w / 2 + 0.08, it.y0 - 0.1, it.y0 - 0.03, 0, 0.09)); if (!phone) put(tone.granite, it.face, slab('bone', a - it.w / 2 - 0.1, a + it.w / 2 + 0.1, it.y0 + it.h + 0.05, it.y0 + it.h + 0.2, 0, 0.05)); }
+      if (it.kind === 'shop') put(tone.timber, it.face, slab('timber', a - it.w / 2 - 0.2, a + it.w / 2 + 0.2, it.y0 + it.h + 0.14, it.y0 + it.h + 0.44, 0, 0.05));
+    } else if (it.kind === 'shutter') {
+      put(tone.timber, it.face, block(a, it.y0, it.w, it.h, 0.05, 0, 0.045));
+      put(tone.granite, it.face, slab('bone', a - it.w / 2 - 0.08, a + it.w / 2 + 0.08, it.y0 - 0.1, it.y0 - 0.03, 0, 0.09));
+    } else if (it.kind === 'door') {
+      put(tone.timber, it.face, block(a, 0, it.w, it.h, 0.06, 0, 0.045));
+    } else if (it.kind === 'cornice') {
+      const [lo, hi] = it.face === 'north' ? [-INN.x1, -INN.x0] : [INN.x0, INN.x1];
+      put(tone.timber, it.face, slab('timber', lo, hi, it.y0, it.y0 + 0.18, 0, 0.12));
+    }
+  }
+  const H0 = INN.wallH; const H1 = INN.eavesY; const RY = INN.ridgeY; const RZ = INN.ridgeZ;
+  const ex = (y) => INN.x1 + (y - H0) * lean;
+  const xm = (INN.x0 + INN.x1) / 2; const xe = ex(RY) + INN.overhang; const xw = INN.x0 - 0.1; const courses = phone ? 2 : 4;
+  for (const [o, ze] of [[1, INN.z1 + INN.overhang], [-1, INN.z0 - INN.overhang]]) {
+    const section = [[Math.abs(ze - RZ), H1 - 0.1 - RY], [0, 0]];
+    for (const [xa, ya, xb, yb] of [[xw, 0, xm, -INN.sag], [xm, -INN.sag, xe, 0]]) {
+      const run = o > 0 ? [[xa, RY + ya, RZ], [xb, RY + yb, RZ]] : [[xb, RY + yb, RZ], [xa, RY + ya, RZ]];
+      put(tone.slate, null, lapped({ profile: section, strakes: courses, lap: 0.06, run, out: [0, 0, o], kind: 'steelPlate' }));
+    }
+    const len = Math.hypot(ze - RZ, RY - H1 + 0.1); const ang = Math.atan2(H1 - 0.1 - RY, Math.abs(ze - RZ));
+    const bb = slab('timber', 0, len, -0.2, 0.02, 0, 0.05); bb.rotateZ(ang); bb.rotateY(o > 0 ? -Math.PI / 2 : Math.PI / 2); bb.translate(xe - (o > 0 ? 0.05 : 0), RY, RZ); put(tone.timber, null, bb);
+  }
+  for (const [xa, ya, xb, yb] of [[xw, 0, xm, -INN.sag], [xm, -INN.sag, xe, 0]]) { const r = slab('timber', 0, Math.hypot(xb - xa, yb - ya), -0.03, 0.09, -0.04, 0.04); r.rotateZ(Math.atan2(yb - ya, xb - xa)); r.translate(xa, RY + ya, RZ); put(tone.timber, null, r); }
+  const geo = mergePainted(P);
+  for (const g of P) g.dispose();
+  return geo;
 }
 
 /** Art critique C4: a landmark at bearing `azDeg` (the same frame as cfg.glass.marks' az, 0 = north/-z) from the mast, at `dist` metres. */
@@ -492,7 +558,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   }
   frontStats.groundLitWindowsQuay = 2; frontStats.groundLitProud = GROUND_LIT_PROUD; frontStats.groundLitFrameProud = 0.1;
   if (fronts) litWindows.push(...fronts.lit);
-  if (fronts) { cut.brick.push(...fronts.brick); cut.timber.push(...fronts.timber); Object.assign(frontStats, fronts.stats); }
+  // (the atmosphere round: the fronts' timber is its own draw now, so the inn's fine carving can give way to its far version; the brick stays with the dock's)
+  if (fronts) { cut.brick.push(...fronts.brick); Object.assign(frontStats, fronts.stats); }
   const litMesh = new THREE.Mesh(mergeGeo(litWindows), windowMat); litMesh.name = 'dock:lit-windows'; group.add(litMesh);
   const graniteMat = M.bone.clone(); graniteMat.color = new THREE.Color(0xa9acaa); graniteMat.roughness = 0.95; // pale grey, matte: the one new tone
   const slateMat = M.steelPlate.clone(); slateMat.color = new THREE.Color(0x70757c); slateMat.metalness = 0; slateMat.roughness = 0.9; // lamp-black with a cool hatch
@@ -521,7 +588,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (parts.glass.length) fixed(new THREE.Mesh(mergeGeo(parts.glass), glassMat)).name = 'dock:lamp-glass';
     if (haloTex && parts.halos.length) {
       const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(parts.halos.flat(), 3));
-      const pts = new THREE.Points(hg, haloMat); pts.name = 'dock:lamp-halos'; pts.frustumCulled = false;
+      const pts = new THREE.Points(hg, haloMat); pts.name = 'dock:lamp-halos';
+      hg.computeBoundingSphere(); hg.boundingSphere.radius += BAR.light.halo.size; // the atmosphere round: left out of the frame by its own sphere, which holds every halo's whole disc
       if (shipSide) { pts.userData.fixed = true; shipLocal.add(pts); }
       haloMeshes.push(pts); group.add(pts);
     }
@@ -541,7 +609,24 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   cutMesh(cut.timber, M.timber, 'dock:timber-cut');
   cutMesh(cut.bone, M.bone, 'dock:bone-cut');
   cutMesh(cut.brick, M.brick, 'dock:brick', false);
-  if (fronts) { cutMesh(fronts.granite, graniteMat, 'dock:inn-granite'); cutMesh(fronts.slate, slateMat, 'dock:inn-slate'); }
+  // The atmosphere round (sea3-atmosphere-design-note.md, item 5): the inn's carved fronts (timber, granite trim, slate
+  // roof) are the near version; one painted draw of the big shapes is the far one. They cross-fade by a dither over the
+  // band dockart.js lodBand gives (inside the fog), each pixel drawn by one of the two, so nothing pops. The lit windows
+  // and the brick are in neither: they are drawn the same at every distance.
+  const innLod = createLod([[INN.x0, INN.x1, 0, INN.ridgeY, INN.z0, INN.z1]]);
+  const innNear = []; let innFar = null; let innFarTris = 0; let innNearTris = 0;
+  if (fronts) {
+    const innTimberMat = lodFade(M.timber.clone(), innLod.fade, 'near'); lodFade(graniteMat, innLod.fade, 'near'); lodFade(slateMat, innLod.fade, 'near');
+    const innTimberGeo = fronts.timber;
+    innNear.push(cutMesh(innTimberGeo, innTimberMat, 'dock:inn-timber'));
+    innNear.push(cutMesh(fronts.granite, graniteMat, 'dock:inn-granite'), cutMesh(fronts.slate, slateMat, 'dock:inn-slate'));
+    try {
+      const farGeo = innFarParts(tier.name === 'phone', { timber: meanTone(M.timber, 0x30241a), granite: meanTone(graniteMat, 0x8c8f8d), slate: meanTone(slateMat, 0x2a2d30) });
+      innFar = new THREE.Mesh(farGeo, lodFade(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), innLod.fade, 'far')); innFar.name = 'dock:inn-far';
+      group.add(innFar); innFarTris = (farGeo.index ? farGeo.index.count : farGeo.attributes.position.count) / 3;
+    } catch (err) { console.warn('the inn\'s far version is not drawn:', err && err.message); }
+    for (const m of innNear) if (m) innNearTris += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3;
+  }
 
   // sea-2 R14: tavern.js draws the inside (ceiling, bar, jaw arch, hearth, lamps, tickets, four sailors, smoke); inside its own guard,
   // with a plain ceiling standing in if it fails so the room still reads as an interior.
@@ -580,6 +665,12 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const iron = guarded('iron', () => createIron({ tier }));
   if (iron) group.add(iron.group);
 
+  // sea-3, the atmosphere round: the sky dome, the fog sheets and the ground fog, the gulls, and the clock the light
+  // envelope and the fog's density ride (atmosphere.js). It makes no light; if it fails the plain fog-grey sky stands.
+  let atmo = null;
+  try { atmo = createAtmosphere(tier, group, { fogHex: fogColor }); builders.push({ setReducedFlash: (v) => atmo.setReducedFlash(v) }); fanFlash(atmo); }
+  catch (err) { console.warn('the dock\'s sky and fog are not drawn:', err && err.message); atmo = null; }
+
   // art critique B8, B9: everything the harbour owns (the quay, the wharf street, the tavern, the
   // pier and its rails, the wayfinding lights, the water) is not yet attached directly to `group`
   // above for these three things - reparent them under one node so cast-off can slide the harbour
@@ -592,6 +683,14 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (child === harbour || child.isLight || child.userData.fixed || shipLocal.has(child)) continue;
     if (child.position.z <= DECK.rect.minZ - 0.5 || (child.position.x < DECK.rect.minX - 0.5)) { harbour.add(child); }
   }
+  // the inn's two versions, now that they stand where they will be drawn from (if the far one failed, the near one is simply always drawn)
+  group.updateWorldMatrix(true, true);
+  if (innFar) { for (const m of innNear) if (m) innLod.near(m); innLod.far(innFar); }
+  const tierName = tier.name === 'phone' ? 'phone' : 'desktop';
+  // every material the dock draws with takes the fog's slow variation in space (distance.js fogNoiseOn); the strength is zero until the atmosphere's clock runs
+  let fogNoiseMats = 0;
+  try { if (atmo) fogNoiseMats = fogNoiseUnder(group); } catch (err) { console.warn('the fog stays even:', err && err.message); }
+  let innBand = lodBand('inn', tierName); let lastCamera = null; let lastDensity = (cfg.dawn && cfg.dawn.fog && cfg.dawn.fog.arrive) || 0.03;
 
   function apply(renderer) {
     group.visible = true;
@@ -601,7 +700,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     renderer.shadowMap.enabled = true; // art critique C10: one shadow light (the gangway lantern, then the low sun)
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
-  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; }
+  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; innLod.reset(); if (pequod && pequod.resetLod) pequod.resetLod(); if (atmo) atmo.hide(); }
 
   const CASTOFF_RAMP_S = 1.5; // eases 0 to CASTOFF_SPEED over this long, then holds
   const CASTOFF_SPEED = 0.6; // m/s, the design's own castOff.shipSpeed (dockconfig.js)
@@ -611,7 +710,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // breakpoints (arrive/signedOn/nailed/castOff), not a cruder two-point blend - plus the low
   // sun's colour and strength easing toward cfg.dawn.firstSun.
   let lastMs = 0;
-  function update(sim) {
+  function update(sim, _dt, _time, camera = null) {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
     lastMs = nowMs;
@@ -621,8 +720,20 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (tavern) tavern.group.visible = lastZone === 'tavern';
     if (pequod) pequod.group.visible = !(lastZone === 'tavern' || lastZone === 'underPier');
     stepSeats(dtS);
-    if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') return;
+    // the atmosphere round: one slow envelope moves the sky dome, the fog colour's value and the sky's fill together (dockart.js lightFactors).
+    // The fill only ever falls from today's; the low sun, the five pool lights, the spot, every lamp head, halo and lit window are not touched.
+    if (atmo) {
+      try {
+        const lf = atmo.update(sim, dtS, camera, { zone: lastZone, density: lastDensity * fogK });
+        fog.color.setHex(fogColor).multiplyScalar(lf.fog); background.copy(fog.color);
+        hemi.intensity = hemiFillAt(HEMI_I, fillK, lf.fill); // set from the shipped base every frame (stepSeats has just set the zone's own); never a product of the frame before
+      } catch (err) { if (!warned) { warned = true; console.warn('the sky and fog stopped updating:', err && err.message); } }
+    }
+    // the atmosphere round: the inn's far swap and what the frustum leaves out, from the camera this frame is drawn with
+    if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); }
+    if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') { try { if (pequod && camera) pequod.update(sim, dtS, { camera, density: lastDensity }); } catch { /* the title's fly-through has no sim: the ship still sorts its sections */ } return; }
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
+    lastDensity = fogDensity;
     fog.density = fogDensity * fogK; // sea-3 R27: the zone's factor, eased with the lights
     // art critique C5: fog and background used to lerp toward first-sun too, flooding the whole
     // sky amber before the coin's own beat and leaving nothing for it to catch. They now hold at
@@ -637,7 +748,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     low.castShadow = signedOn;
 
     // sea-2 R13/R14: the ship's sails, coin and the low sun's rise (through sunGainAt), and the tavern's heads and smoke.
-    try { if (pequod) pequod.update(sim, dtS); if (tavern) tavern.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the ship or tavern stopped updating:', err && err.message); } }
+    try { if (pequod) pequod.update(sim, dtS, camera ? { camera, density: fogDensity } : null); if (tavern) tavern.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the ship or tavern stopped updating:', err && err.message); } }
 
     // sea-2 R12: nautilus.js poses the creature from the sim's scare clock and sets pool light 0 only through glowAt.
     let scareState = null;
@@ -684,7 +795,16 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // Security A5: plain numbers only, composed by copying. Light counts are a traversal of the group (Security A1).
   let lastZone = '';
   const lastAt = new THREE.Vector3(0, 1.6, 16);
-  const sphere = new THREE.Sphere();
+  const sphere = new THREE.Sphere(); const cullFrustum = new THREE.Frustum(); const cullM = new THREE.Matrix4();
+  /** The atmosphere round: how many of the dock's visible meshes the frustum leaves out of this frame by their own spheres (the ship's and the inn's sections are counted by their own boxes). */
+  function culledCount() {
+    if (!lastCamera) return 0;
+    lastCamera.updateMatrixWorld();
+    cullFrustum.setFromProjectionMatrix(cullM.multiplyMatrices(lastCamera.projectionMatrix, lastCamera.matrixWorldInverse));
+    let n = 0;
+    group.traverseVisible((o) => { if ((o.isMesh || o.isPoints) && o.frustumCulled && o.geometry && !o.userData.lod && !cullFrustum.intersectsObject(o)) n++; });
+    return n;
+  }
   /** sea-3: triangles drawn by the dock's visible meshes, and of those within 12 m of the eye, the share from flat slab/tilePlane meshes (R25). */
   function triCount() {
     let all = 0; let flat = 0; let relief = 0;
@@ -713,11 +833,20 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       fogK, fillK, tris: tc.all, flatTris12: tc.flat, reliefTris12: tc.relief, flatShare12: tc.flat + tc.relief > 0 ? tc.flat / (tc.flat + tc.relief) : 0,
       heads: LAMP_HEADS.filter((h) => !h.same).length, halos: haloMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0) };
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)
+    // the atmosphere round: the inn's fade (0 its carved fronts, 1 the far version), the band now, the two versions' triangles, and what the frustum left out this frame
+    { const q = innLod.probe(); const t = innLod.tris(); const culledMeshes = culledCount();
+      Object.assign(out, { lodInn: q.fades[0], lodInnDist: q.dist[0], lodInnSwapStart: innBand[0], lodInnSwapEnd: innBand[1], innFarTris, innNearTris, innNearDrawn: t.near, innFarDrawn: t.far, culledMeshes, innCulled: q.culled }); }
+    if (atmo) { try { copyNumbers(out, '', atmo.probe()); out.fogNoiseMats = fogNoiseMats; out.hemiI = hemi.intensity / Math.PI; out.lampGlassI = glassMat.emissiveIntensity; out.litWindowI = windowMat.emissiveIntensity; } catch { /* a probe never breaks the room */ } }
     copyNumbers(out, '', frontStats); // sea-3 W2a: the inn fronts' windows and doors per face, ridge height, triangles and new draws
     haloMeshes.forEach((m, i) => { out[`haloOpacity${i}`] = m.material.opacity; out[`haloSize${i}`] = m.material.size; });
     for (const [i, b] of builders.entries()) if (b && typeof b.probe === 'function') { try { copyNumbers(out, `b${i}`, b.probe()); } catch { /* a probe never breaks the room */ } }
+    // `culled`: everything the frustum left out this frame (whole meshes by their spheres, the ship's and the inn's sections by their boxes)
+    { let shipCulled = 0; for (const k of Object.keys(out)) { if (/^b\d+_shipCulled$/.test(k)) shipCulled += out[k]; const m = /^b\d+_lod(Aft|Mid|Fore|SwapStart|SwapEnd)$/.exec(k); if (m) out[`lodShip${m[1]}`] = out[k]; }
+      out.culled = out.culledMeshes + out.innCulled + shipCulled; }
     return out;
   }
 
-  return { group, apply, hide, update, setReducedFlash, probe };
+  /** The pass's stills only: hold the light envelope or the fog's clock, or send a flight of gulls out (atmosphere.js pin). */
+  function atmoPin(o) { return atmo ? atmo.pin(o) : false; }
+  return { group, apply, hide, update, setReducedFlash, probe, atmoPin };
 }

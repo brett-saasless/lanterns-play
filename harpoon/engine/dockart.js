@@ -273,6 +273,13 @@ export const MOTION = Object.freeze({
   coinWarm: Object.freeze({ label: 'The coin warms', target: 0.6, unit: 's', tolerancePct: 15 }),
   // sea-3 wave 1: the zone fog factor cross-fades with the lights (02-design.md, Speeds and dwell)
   zoneFog: Object.freeze({ label: 'Zone fog factor cross-fade', target: 0.4, unit: 's', tolerancePct: 15 }),
+  // sea-3 atmosphere round (the atmosphere design note, Limits: "every new motion gets a row"): each is slow enough to read on a Pixel
+  fogBankDrift: Object.freeze({ label: 'Fog-bank density drift', target: 0.6, unit: 'm/s (banks about 48 m apart)', tolerancePct: 20 }),
+  groundFogDrift: Object.freeze({ label: 'Ground-fog drift', target: 0.2, unit: 'm/s', tolerancePct: 15 }),
+  lightEnvelope: Object.freeze({ label: 'Light envelope, shortest period', target: 25, unit: 's (25-60; 40-80 reduced)', exact: true }),
+  birdSpeed: Object.freeze({ label: 'Gull crossing speed', target: 5.05, unit: 'm/s (3.6-6.5) at 20-35 m: about 11 deg/s at the nearest, as it was at 25-80 m', tolerancePct: 29 }),
+  birdInterval: Object.freeze({ label: 'Gull flights, mean gap', target: 35, unit: 's (20-50)', tolerancePct: 15 }),
+  lodFade: Object.freeze({ label: 'Far-version cross-fade', target: 1.0, unit: 's (once the eye has crossed a 3 to 4 m band)', tolerancePct: 15 }),
 });
 
 /** A measured value passes if it is within the row's tolerance of target (15% default), or matches exactly when `exact`. */
@@ -772,4 +779,199 @@ export function innFrontPlan(phone = false) {
     doors: Object.freeze({ east: 2, north: 0, south: 0 }), // the tavern door (wave 1's surround, now with a transom) and the chandler's
     roofRidgeY: INN.ridgeY, tris: P.reduce((n, p) => n + p.tris, 0), draws: INN.newDraws,
   });
+}
+
+// ---- sea-3, the atmosphere round (sea3-atmosphere-design-note.md: billowing morning fog, a sky with texture, a light that
+// breathes, gulls far off, far versions hidden by the fog). Pure numbers and steps; atmosphere.js, distance.js, dock.js
+// and pequod.js read them. Nothing here reads a clock: every step takes its dt, and every random number is seeded. ----
+
+/**
+ * The round's numbers as frozen data.
+ * light: one slow "break" envelope moves the sky dome, the fog colour's value and the hemisphere fill together. Its
+ *   amplitude is 0.12 (0.06 with reduced flash) and one full period (bright to bright) is drawn from 25 to 60 s (40 to
+ *   80 s with reduced flash); `ampEase` is how fast the amplitude itself may move when the setting changes (per second).
+ * fogNoise: the shader fog's density varies by `amp` around the shipped density, as the product of two slow crossing
+ *   waves (k in rad/m, w in rad/s): banks about 48 m apart drifting at 0.5 to 0.7 m/s. It is a thing of the distance:
+ *   nothing within `near` metres of the eye varies, and the full amount is reached at `far` (fogNoiseShare).
+ * sheets: the fog sheets (the tier's fogSheets) drift at 0.15 to 0.3 m/s (the shipped fogSheets motion row).
+ * ground: the ground fog lies from the waterline to about 2 m up and drifts at 0.2 m/s; its layers by tier.
+ * birds: gulls, one to three at a time, 20 to 35 m off, 3.6 to 6.5 m/s, a flight every 20 to 50 s, wings at 2 to 3 Hz.
+ * lod: where the far versions take over, as [start, end] of the cross-fade band in metres from the eye at arrival fog
+ *   (density `fogRef`), by object and tier; the band moves out as the fog thins (lodScale). The band is a latch
+ *   (lodLatch) and the fade itself takes `fadeMinS` seconds. `cuts` are where the ship is cut along z into its aft, mid and fore sections.
+ */
+export const ATMO = Object.freeze({
+  light: Object.freeze({ amp: 0.12, periodMin: 25, periodMax: 60, reducedAmp: 0.06, reducedPeriodMin: 40, reducedPeriodMax: 80, ampEase: 0.02, swingMin: 0.6 }),
+  fogNoise: Object.freeze({ amp: 0.18, near: 10, far: 26, lane: Object.freeze({ x: 1, half: 4, soft: 6, z0: -30, z1: -36 }), waves: Object.freeze([Object.freeze({ kx: 0.11, kz: 0.07, w: 0.09 }), Object.freeze({ kx: -0.06, kz: 0.12, w: 0.065 })]) }),
+  sheets: Object.freeze({ speedMin: 0.15, speedMax: 0.3, alpha: 0.26, span: 26 }),
+  ground: Object.freeze({ top: 2.0, speed: 0.2, layers: Object.freeze({ desktop: Object.freeze([0.12, 0.65, 1.3]), phone: Object.freeze([0.15, 0.9]) }), alpha: Object.freeze([0.3, 0.2, 0.11]) }),
+  sky: Object.freeze({ contrast: 0.3, sunLift: 0.18, sunAzDeg: 112, drift: 0.004, radius: 150 }),
+  // the owner's call on the round's review ("a2 b": closer and darker, so they read on the Pixel): 20 to 35 m off, not 25 to 80; a charcoal
+  // shape that the fog takes only `fogSink` of the way a lit thing at that range is taken; drawn `span` metres across so a bird at mid-range is
+  // 24 px wide at 844x390 even at its highest (a real herring gull is about 1.4 m: this is a stage gull, twice life size, on the owner's word); and slower by the ratio of the ranges (the harmonic mean range fell from 36.9 to 26.8 m), so it turns through the
+  // same angle a second as it did: 3.6 to 6.5 m/s where it was 5 to 9. A crossing is longer (16 to 24 s) so each end is still deep in the fog.
+  // `bank`: a level bird crossing the eye is seen wing-tip on, a line; each is banked this far (radians) with its underside to the eye, as a gull wheeling shows itself.
+  birds: Object.freeze({ max: 3, rangeMin: 20, rangeMax: 35, speedMin: 3.6, speedMax: 6.5, gapMin: 20, gapMax: 50, flapMin: 2, flapMax: 3, fadeS: 2.5, crossMinS: 6, durMin: 16, durMax: 24, heightMin: 8, heightMax: 14, scareFadeS: 0.6,
+    span: 2.9, tone: Object.freeze([0.016, 0.017, 0.019]), fogSink: 0.15, bank: 0.5, was: Object.freeze({ rangeMin: 25, rangeMax: 80, speedMin: 5, speedMax: 9, span: 1.36 }) }),
+  lod: Object.freeze({
+    fogRef: 0.03, scaleMax: 2.5, fadeMinS: 1.0, cuts: Object.freeze([-10, -21]),
+    ship: Object.freeze({ phone: Object.freeze([23, 27]), desktop: Object.freeze([31, 35]) }),
+    inn: Object.freeze({ phone: Object.freeze([21.9, 24.9]), desktop: Object.freeze([30, 34]) }),
+  }),
+});
+
+const _ease = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3 - 2 * t); };
+
+/** A new light envelope: at rest in the middle, about to swing up. `seed` picks its run of periods. */
+export function newLightEnvelope(seed = 20261129) {
+  const rng = makeRng(seed >>> 0);
+  const L = ATMO.light;
+  return { rng, from: 0, to: L.swingMin + (1 - L.swingMin) * rng(), p: 0, period: L.periodMin + (L.periodMax - L.periodMin) * rng(), amp: L.amp, e: 0, value: 0 };
+}
+
+/**
+ * One step of the envelope. `e` runs between -1 and 1 in eased swings (smoothstep: it starts and ends each swing at
+ * rest, so there is never a step); each swing is half of a period drawn for it. `value` is e times the amplitude, so it
+ * stays within 0.12 of zero (0.06 with reduced flash). When the setting changes the amplitude moves at `ampEase` a
+ * second and the swing in hand is stretched to the reduced setting's shortest period at once. Mutates and returns `s`.
+ */
+export function lightEnvelopeStep(s, dt, reduced = false) {
+  const L = ATMO.light;
+  const d = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
+  const want = reduced ? L.reducedAmp : L.amp;
+  s.amp += Math.max(-L.ampEase * d, Math.min(L.ampEase * d, want - s.amp));
+  const period = reduced ? Math.max(s.period, L.reducedPeriodMin) : s.period;
+  s.p += d / (period / 2);
+  if (s.p >= 1) {
+    s.p -= 1; s.from = s.to;
+    s.to = (s.from > 0 ? -1 : 1) * (L.swingMin + (1 - L.swingMin) * s.rng());
+    s.period = reduced ? L.reducedPeriodMin + (L.reducedPeriodMax - L.reducedPeriodMin) * s.rng() : L.periodMin + (L.periodMax - L.periodMin) * s.rng();
+    if (s.p >= 1) s.p = 0; // a frame cannot be longer than a swing
+  }
+  s.e = s.from + (s.to - s.from) * _ease(s.p);
+  s.value = s.e * s.amp;
+  return s;
+}
+
+/**
+ * What the envelope's value does to each thing it drives, as a factor on today's value. The sky dome moves with it
+ * both ways (within the amplitude). The fog colour's value and the hemisphere fill only ever fall: each is today's at
+ * the envelope's brightest point and the amplitude under it at the dimmest. Measured: with either of them above
+ * today's, the quay's lit-to-shadow read (R27, 1.64 against a gate of 1.6) and the far cask's contrast (R28) fall
+ * under their gates; so the break in the fog shows in the sky, and the ground is never brighter than it was.
+ * Lamps, halos, lit windows and every reduced-flash row are not in this table: nothing here touches them.
+ */
+export function lightFactors(value, amp = ATMO.light.amp) {
+  const a = Math.max(0, Math.min(ATMO.light.amp, Number.isFinite(amp) ? amp : ATMO.light.amp));
+  const v = Math.max(-a, Math.min(a, Number.isFinite(value) ? value : 0));
+  return { sky: 1 + v, fog: 1 - (a - v) / 2, fill: 1 - (a - v) / 2 };
+}
+
+/** The fog-density factor at a world point (x, z) at time t: 1 plus or minus `amp`, the product of two slow crossing waves. The shader evaluates the same expression. */
+export function fogNoiseAt(x, z, t, amp = ATMO.fogNoise.amp) {
+  const [a, b] = ATMO.fogNoise.waves;
+  return 1 + amp * Math.sin(a.kx * x + a.kz * z + a.w * t) * Math.sin(b.kx * x + b.kz * z - b.w * t);
+}
+/**
+ * The contest's sightline is left at the shipped density: 0 on the water north of the mark within `half` metres of the
+ * line from the mark out through the casks (the far cask's contrast, R28, is read against that water), 1 everywhere
+ * else, eased over `soft` metres to the side and from z0 to z1 along the pier's end.
+ */
+export function fogNoiseLane(x, z) { const L = ATMO.fogNoise.lane; return 1 - (1 - _ease((Math.abs(x - L.x) - L.half) / L.soft)) * _ease((L.z0 - z) / (L.z0 - L.z1)); }
+/** How much of the variation a fragment d metres from the eye takes: none inside `near`, all of it from `far` on, eased between (the lamp pools at the warden's feet read as they did). */
+export function fogNoiseShare(d) { const N = ATMO.fogNoise; return _ease((d - N.near) / (N.far - N.near)); }
+/** How fast each of the two waves' banks drift, m/s (the motion table's fog-bank row is their mean). */
+export function fogBankSpeeds() { return ATMO.fogNoise.waves.map((q) => q.w / Math.hypot(q.kx, q.kz)); }
+
+/** Exponential-squared fog (three's FogExp2): the share of fog at d metres for a density. */
+export function fogShareAt(d, density) { const k = d * density; return 1 - Math.exp(-k * k); }
+
+/** How far the far versions' bands move out as the fog thins: 1 at arrival fog, never under 1, at most scaleMax. */
+export function lodScale(density) {
+  const L = ATMO.lod;
+  if (!(density > 0)) return L.scaleMax;
+  return Math.max(1, Math.min(L.scaleMax, L.fogRef / density));
+}
+/** The cross-fade band [start, end] in metres for 'ship' or 'inn' on a tier ('phone' or 'desktop') at a fog density. */
+export function lodBand(kind, tier, density = ATMO.lod.fogRef) {
+  const b = (ATMO.lod[kind] || ATMO.lod.ship)[tier === 'phone' ? 'phone' : 'desktop']; const k = lodScale(density);
+  return [b[0] * k, b[1] * k];
+}
+/** Where a fade wants to be at d metres: 0 (the near version alone) to 1 (the far version alone), eased across the band. */
+export function lodTarget(d, band) { return _ease((d - band[0]) / (band[1] - band[0])); }
+/**
+ * Which version a section wants, with the band as a latch: far once the eye is past the band's end, near once it is
+ * inside the band's start, and unchanged between the two. So the swap is a cross-fade in time that always runs to its
+ * end (lodStep), and nobody standing still inside the band is left looking at a half-made dither.
+ */
+export function lodLatch(far, d, band) { return d > band[1] ? true : d < band[0] ? false : !!far; }
+/** One step of a fade toward its target: never faster than the whole fade in fadeMinS, so a jump of the eye is still a cross-fade and never a pop. */
+export function lodStep(k, target, dt) {
+  const max = Math.max(0, Number.isFinite(dt) ? dt : 0) / ATMO.lod.fadeMinS;
+  return Math.max(0, Math.min(1, k + Math.max(-max, Math.min(max, target - k))));
+}
+/** Which of the ship's sections a point at z belongs to: 0 aft, 1 mid, 2 fore (ATMO.lod.cuts). */
+export function shipSection(z) { let s = 0; for (const c of ATMO.lod.cuts) if (z <= c) s++; return s; }
+
+/** The gap to the next flight of gulls, seconds (20 to 50). */
+export function birdGap(rng) { const B = ATMO.birds; return B.gapMin + (B.gapMax - B.gapMin) * rng(); }
+
+/**
+ * One flight of gulls as a pure plan: one to three birds on one straight crossing. `eye` is where the warden stands
+ * (x, z). The line passes `range` metres from the eye at its nearest (20 to 35 m) on the seaward side, at `speed`
+ * (3.6 to 6.5 m/s) for `dur` seconds (16 to 24, so no crossing is shorter than 6 s and both ends are 35 m off or more). Each bird has its own place in the flock, wing rate (2 to 3 Hz) and glide rhythm.
+ */
+export function birdFlight(rng, eye = { x: 0, z: 0 }, at = null) {
+  const B = ATMO.birds;
+  const drawn = B.rangeMin + (B.rangeMax - B.rangeMin) * rng();
+  const range = Number.isFinite(at) ? Math.max(B.rangeMin, Math.min(B.rangeMax, at)) : drawn; // `at`: the pass's still asks for a flight at a range it can photograph
+  const speed = B.speedMin + (B.speedMax - B.speedMin) * rng();
+  const dur = B.durMin + (B.durMax - B.durMin) * rng();
+  const bearing = (-100 + 200 * rng()) * Math.PI / 180; // of the nearest point, 0 is north (-z, out to sea)
+  const way = rng() < 0.5 ? -1 : 1;
+  const nx = Math.sin(bearing); const nz = -Math.cos(bearing); // from the eye to the nearest point
+  const dx = -nz * way; const dz = nx * way; // along the crossing
+  const half = (speed * dur) / 2;
+  const y = B.heightMin + (B.heightMax - B.heightMin) * rng();
+  const n = 1 + Math.floor(rng() * B.max * 0.999);
+  const birds = [];
+  for (let i = 0; i < n; i++) {
+    birds.push({ lag: i === 0 ? 0 : 2 + 3 * rng() + (i - 1) * 2.5, side: i === 0 ? 0 : (i % 2 ? 1 : -1) * (1.5 + 1.5 * rng()), up: i === 0 ? 0 : (rng() - 0.5) * 2,
+      flapHz: B.flapMin + (B.flapMax - B.flapMin) * rng(), flapS: 1.2 + 1.3 * rng(), glideS: 1.0 + 1.5 * rng(), phase: rng() * 4 });
+  }
+  return { range, speed, dur, y, n, birds, ax: eye.x + nx * range - dx * half, az: eye.z + nz * range - dz * half, dx, dz };
+}
+
+/** How wide a gull is drawn on screen, in CSS px, d metres off on a screen h px high (the game's 75 degree lens). */
+export function birdSpanPx(d, h) { return ATMO.birds.span * (h / 2) / Math.tan((37.5 * Math.PI) / 180) / d; }
+/** A gull's angular speed at its nearest, degrees a second. */
+export function birdDegPerS(speed, range) { return (speed / range) * 180 / Math.PI; }
+/** Where bird `i` of a flight is `t` seconds in: its place, how strongly it shows (it fades in and out over fadeS, inside the fog), and its wing's angle. */
+export function birdAt(flight, i, t) {
+  const B = ATMO.birds; const b = flight.birds[i];
+  const s = flight.speed * t - b.lag;
+  const x = flight.ax + flight.dx * s + (-flight.dz) * b.side; const z = flight.az + flight.dz * s + flight.dx * b.side;
+  const y = flight.y + b.up + 0.3 * Math.sin(0.5 * t + b.phase);
+  const alpha = _ease(t / B.fadeS) * _ease((flight.dur - t) / B.fadeS);
+  return { x, y, z, alpha: t < 0 || t > flight.dur ? 0 : alpha, wing: birdWing(b, t), yaw: Math.atan2(flight.dx, flight.dz) };
+}
+
+/** A gull's wing angle (radians, up positive) at t: it beats at its own 2 to 3 Hz for a spell, then glides with its wings held a little up, easing between the two over 0.3 s. */
+export function birdWing(b, t) {
+  const cycle = b.flapS + b.glideS; const u = ((t + b.phase) % cycle + cycle) % cycle;
+  const beat = u < b.flapS ? Math.min(1, u / 0.3, (b.flapS - u) / 0.3) : 0;
+  return 0.16 + beat * (0.62 * Math.sin(2 * Math.PI * b.flapHz * t) - 0.06);
+}
+
+/** The seeded source the atmosphere's flights draw from, for a pass or a test that wants its own run of them. */
+export function makeAtmoRng(seed = 1) { return makeRng(seed >>> 0); }
+
+/**
+ * The hemisphere fill's intensity for a frame, always from the shipped base (never from the frame before, so nothing
+ * can compound): the shipped fill, times the zone's factor (at most 1), times the envelope's fill factor (at most 1,
+ * at least 1 less the amplitude).
+ */
+export function hemiFillAt(shipped, zoneK, fill) {
+  const f = Math.max(1 - ATMO.light.amp, Math.min(1, Number.isFinite(fill) ? fill : 1));
+  return shipped * Math.min(1, zoneK) * f;
 }
