@@ -18,6 +18,7 @@ import { needsAutoReload, isGhostClick, useIcon } from './logic/touchmap.js';
 import { carried } from './logic/weapon.js';
 import { sameWeaponSwap } from './logic/lantern.js'; // the castle's hand lantern: key 6 again puts it away
 import { CUTAWAY, cutawayBlack } from './logic/cutaway.js'; // the werewolf cutaway's dip to black
+import { createFilmBubble } from './engine/filmbubble.js'; // the film's speech bubble (DOM, outside #hud)
 import { shouldWarmHeads, HEAD_ROOMS } from './logic/headrooms.js';
 
 const ENGINE_FAIL = 'Could not load the 3D engine. Check your connection and reload.';
@@ -124,6 +125,7 @@ async function boot() {
     },
   });
   const pages = createPages();
+  const filmBubble = createFilmBubble(); // the cutaway film's speech bubble, empty until its line
   const handover = createHandover(renderer); // #29: the fade and the dissolve between levels
 
   audio.setMuted(settings.muted);
@@ -1089,6 +1091,7 @@ async function boot() {
     const inScene = !!(sim.waves && sim.waves.scene) || theEnd;
     document.getElementById('hud').classList.toggle('scene', inScene);
     document.body.classList.toggle('scene', inScene);
+    filmBubble.update(sim.waves && sim.waves.scene, innerWidth, innerHeight);
     placeCamera(time);
     const animDt = state === 'TITLE' ? dt : simDt;
     world.update(sim, animDt, time);

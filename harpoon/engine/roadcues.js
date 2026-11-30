@@ -117,11 +117,12 @@ export function createRoadCues(kit) {
       burst('highpass', 2400, 1.2, t + 0.05, 0.25, L * 0.35, 1200, 0.003);
       tone('sine', 110, 80, t, 0.3, L * 0.4, 0.003);
     },
-    roadCreature(t) {
-      const L = lv('roadCreature');
-      beats('lowpass', 280, 0.8, t + 0.05, [0, 0.13, 0.52, 0.64], 0.09, L * 0.8, 0.006);
-      beats('lowpass', 190, 0.7, t + 0.05, [1.02, 1.14, 1.52, 1.63], 0.1, L * 0.4, 0.008); // further off: duller, quieter
-      tone('sine', 68, 50, t + 0.05, 1.4, L * 0.25, 0.03);
+    // One of his footfalls, played as the foot comes down (cutaway.js stepCutaway: one event to each
+    // plant); `near` (1 close, 0.25 far) dulls and quietens it as he pulls away. 2 nodes.
+    roadCreature(t, ev) {
+      const L = lv('roadCreature'); const n = ev && Number.isFinite(ev.near) ? ev.near : 1;
+      beats('lowpass', 190 + 110 * n, 0.8, t, [0], 0.09, L * (0.35 + 0.55 * n), 0.004);
+      tone('sine', 72, 50, t, 0.16, L * 0.3 * n, 0.003);
     },
   };
 
