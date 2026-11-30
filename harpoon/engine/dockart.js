@@ -289,6 +289,13 @@ export const MOTION = Object.freeze({
   innDoorClose: Object.freeze({ label: "The inn's door closes", target: 1.1, unit: 's for 90 deg, eased (123 deg/s at its fastest; the free edge 2.6 m/s)', exact: true }),
   innDoorDwell: Object.freeze({ label: "The inn's door stands open after the last of them is clear", target: 1.5, unit: 's', exact: true }),
   innDoorBounce: Object.freeze({ label: "The inn's door settles off its stop", target: 0.02, unit: 'rad (1.1 deg), over 0.25 s', exact: true }),
+  // sea-3 log-nautilus: the Nautilus reveal (the beat sheet; the phases are the logic's cfg.scare, the metres REVEAL's). The scare* rows above are the old jump scare's.
+  revealHint: Object.freeze({ label: 'Nautilus: the hint (shade, bulge, slick rings)', target: 3.5, unit: 's', exact: true }),
+  revealShadow: Object.freeze({ label: 'Nautilus: the shadow slides beneath', target: 2.0, unit: 'm/s (7 m in 3.5 s)', tolerancePct: 15 }),
+  revealRise: Object.freeze({ label: 'Nautilus: the rise', target: 0.6, unit: 'm/s average (3.0 m in 5.0 s; 0.9 at its fastest)', tolerancePct: 15 }),
+  revealHold: Object.freeze({ label: 'Nautilus: the hold, still on the surface', target: 9.0, unit: 's', exact: true }),
+  revealSink: Object.freeze({ label: 'Nautilus: the going', target: 0.67, unit: 'm/s average (3.0 m in 4.5 s; 1.0 at its fastest)', tolerancePct: 15 }),
+  revealFoam: Object.freeze({ label: 'Nautilus: the foam lingers', target: 5.0, unit: 's', exact: true }),
 });
 
 /** A measured value passes if it is within the row's tolerance of target (15% default), or matches exactly when `exact`. */
@@ -568,6 +575,86 @@ export function sprayAt(c, t, base = 1.3) {
   return { dy, side: c.vlat * age, k: Math.min(1, age / 0.12) * Math.min(1, (dy + base) / 0.3) };
 }
 
+// ---- sea-3 log-nautilus: the Nautilus reveal (docs/features/sea-3-nautilus-reveal/beat-sheet.md), pure, posed from the logic's phase clock ----
+
+/**
+ * The reveal's art numbers. The phases' seconds are the logic's (dockconfig.js cfg.scare: hint, rise, hold, sink, foam)
+ * and so is the creature's length (cfg.scare.length): nautilus.js scales its 5.4 m model to it (REVEAL.model).
+ * hidden / held: how far the plated back's top stands under / over the sea, metres (the body's half height is the model's
+ * 0.62 m times the scale). pitchDeg: the nose's lift as it breaks the surface, easing level by the end of the rise.
+ * shadow: the shade slides from `from` to `to` metres along the axis through the hint, then the body glides its last
+ * `riseGlide` metres forward through the rise and `sinkGlide` on through the going. bob: metres either way, seconds a
+ * cycle, on the hold. glow: the dim port glow's ease in and out (s), and its light's strength (the re-seated pool light,
+ * in this table's unit: intensity / pi) and reach. ring: the slick rings' and the foam ring's speed (m/s) and spacing (m).
+ */
+export const REVEAL = Object.freeze({
+  model: 5.4, halfH: 0.62, halfW: 0.85, hidden: 1.0, held: 2.0, pitchDeg: 6,
+  shadow: Object.freeze({ from: -9, to: -2 }), riseGlide: 2, sinkGlide: 1.5,
+  bob: Object.freeze({ amp: 0.03, period: 6 }),
+  glow: Object.freeze({ ease: 1.5, light: 1.1, reach: 12, lens: 1.4 }),
+  ring: Object.freeze({ slick: 1.2, gap: 2.2, wake: 1.0, foam: 1.0 }),
+});
+
+/** The model's scale for the creature cfg.scare asks for (22 m: 4.07 times the 5.4 m model). */
+export function revealScale(S) { return ((S && S.length) || REVEAL.model) / REVEAL.model; }
+
+/**
+ * The creature's pose at `t` seconds into `phase` (cfg.scare S): { shown, y (the body's middle over SEA_Y, metres), pitch
+ * (radians, nose up), slide (metres along its nose), glow (0 to 1, the dim port glow) }. shown is false through the hint
+ * (it is under the water; the shade shows it) and before and after.
+ */
+export function revealPose(phase, t, S) {
+  const k = revealScale(S); const half = REVEAL.halfH * k;
+  const yHidden = -REVEAL.hidden - half; const yHeld = REVEAL.held - half;
+  if (phase === 'rise') {
+    const e = _sm(t / S.rise);
+    return { shown: true, y: yHidden + (yHeld - yHidden) * e, pitch: (REVEAL.pitchDeg * Math.PI / 180) * (1 - e), slide: -REVEAL.riseGlide * (1 - e), glow: 0 };
+  }
+  if (phase === 'hold') {
+    const g = Math.min(_sm(t / REVEAL.glow.ease), _sm((S.hold - t) / REVEAL.glow.ease));
+    return { shown: true, y: yHeld + REVEAL.bob.amp * Math.sin((2 * Math.PI * t) / REVEAL.bob.period), pitch: 0, slide: 0, glow: g };
+  }
+  if (phase === 'sink') {
+    const e = _sm(t / S.sink);
+    return { shown: true, y: yHeld + (yHidden - yHeld) * e, pitch: 0, slide: REVEAL.sinkGlide * e, glow: 0 };
+  }
+  return { shown: false, y: yHidden, pitch: 0, slide: phase === 'hint' ? REVEAL.shadow.from + (REVEAL.shadow.to - REVEAL.shadow.from) * _sm(t / S.hint) : 0, glow: 0 };
+}
+
+/**
+ * What the water shows at `t` seconds into `phase` (or `tail` seconds after it went, phase 'done'): the shade (0 to 1:
+ * darkened, slick and on the desktop tier bulged over the body's shape) and where along the axis it lies, rings (radius
+ * out from the body's outline, metres; strength 0 to 1; spacing, 0 for one ring) and foam (0 to 1, a pale slick).
+ */
+export function revealWater(phase, t, S, tail = 0) {
+  const ease = (a, b) => _sm(a / b);
+  if (phase === 'hint') {
+    const k = ease(t, S.hint);
+    return { shade: 0.15 + 0.85 * k, bulge: k, slide: revealPose('hint', t, S).slide, ringR: REVEAL.ring.slick * t, ringA: _clamp01(t / 0.6) * 0.7, ringGap: REVEAL.ring.gap, foam: 0 };
+  }
+  if (phase === 'rise') {
+    const k = ease(t, S.rise); const p = revealPose('rise', t, S);
+    return { shade: 1 - 0.5 * k, bulge: 1 - k, slide: p.slide, ringR: 0.4 + REVEAL.ring.wake * t, ringA: 0.85 * (1 - 0.4 * k), ringGap: REVEAL.ring.gap * 1.4, foam: 0.35 + 0.4 * k };
+  }
+  if (phase === 'hold') {
+    return { shade: 0.5, bulge: 0, slide: 0, ringR: 0.4 + REVEAL.ring.wake * (S.rise + t), ringA: 0.5 * _clamp01(1 - t / 4), ringGap: REVEAL.ring.gap * 1.4, foam: 0.75 - 0.35 * _clamp01(t / 4) };
+  }
+  if (phase === 'sink') {
+    const k = ease(t, S.sink);
+    return { shade: 0.5 + 0.3 * k, bulge: 0, slide: revealPose('sink', t, S).slide, ringR: 0.3 + REVEAL.ring.foam * t * 0.6, ringA: 0.75 * _clamp01(t / 0.8), ringGap: REVEAL.ring.gap, foam: 0.4 + 0.5 * k };
+  }
+  if (phase === 'done' && tail >= 0 && tail < (S.foam || 5)) {
+    const f = 1 - tail / (S.foam || 5);
+    return { shade: 0.8 * f * f, bulge: 0, slide: REVEAL.sinkGlide, ringR: 0.3 + REVEAL.ring.foam * (S.sink * 0.6 + tail), ringA: 0.75 * f, ringGap: REVEAL.ring.gap, foam: 0.9 * f };
+  }
+  return { shade: 0, bulge: 0, slide: 0, ringR: 0, ringA: 0, ringGap: 0, foam: 0 };
+}
+
+/** The dim port glow's light (the re-seated pool light, in this table's unit), 0 to REVEAL.glow.light, halved with reduced flash on: never a flash (it eases over 1.5 s). */
+export function revealGlow(glow, reduced = false) {
+  return _clamp01(glow) * REVEAL.glow.light * (reduced ? 0.5 : 1);
+}
+
 // ---- sea-2 wave 3: the ship's sails and coin, the tavern's heads (pure; pequod.js and tavern.js read these) ----
 
 /** Cast-off, UI direction "Speeds and dwell": the three sails start at 1.0, 2.5 and 4.0 s of the 9 s scene and each takes 1.5 s to fall (course, topsail, topgallant). */
@@ -623,6 +710,26 @@ export function barkeepAt(t) {
   const ramp = (x) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
   const wipe = u < B.wipeFor ? Math.min(ramp(u / B.ramp), ramp((B.wipeFor - u) / B.ramp)) : 0;
   return { wipe, swing: Math.sin((2 * Math.PI * u) / B.sweep), glance: u >= B.glanceAt && u < B.glanceAt + B.glanceFor };
+}
+
+/**
+ * The ship chandler (the knot board round; dockmap.js CHANDLER): his idle life, all from one clock, nothing random, in the
+ * barkeep's way. Every `cycle` seconds he coils down a line for `coilFor` s: whole loops of `loop` s, his right hand
+ * carrying `reach` m out from the coil on his left forearm and back (its fastest 2 pi reach / loop = 0.40 m/s; the first
+ * and last half loop, `ramp` s, ease in and out); then he stands with the coil still for the rest of the cycle, and
+ * `glanceAt` s in he looks up the quay toward the spawn for `glanceFor` s. When the warden comes within `near` m he looks
+ * at him after `latency` s and his hands stop within `ease` s. His head turns through headTurnStep at TAVERN.turnMax
+ * (120 deg/s), as the barkeep's and the sailors'. At work he looks down at the coil, `tiltDeg` degrees.
+ */
+export const CHANDLER_IDLE = Object.freeze({ cycle: 16, coilFor: 11.2, loop: 2.8, reach: 0.18, armLen: 0.5, ramp: 1.4, ease: 0.8, glanceAt: 12.5, glanceFor: 2.5, near: 4, latency: 0.3, tiltDeg: 16 });
+
+/** Where the chandler is in his cycle at clock `t` (s): { coil: the loops' share 0 to 1 (eased in and out over `ramp`), swing: -1 to 1 (where his hand is in its loop), lift: 0 to 1 (his hand's rise as it carries the line out), glance: looking up the quay }. */
+export function chandlerAt(t) {
+  const C = CHANDLER_IDLE; const u = (((Number.isFinite(t) ? t : 0) % C.cycle) + C.cycle) % C.cycle;
+  const ramp = (x) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+  const coil = u < C.coilFor ? Math.min(ramp(u / C.ramp), ramp((C.coilFor - u) / C.ramp)) : 0;
+  const a = (2 * Math.PI * u) / C.loop;
+  return { coil, swing: Math.sin(a), lift: 0.5 - 0.5 * Math.cos(a), glance: u >= C.glanceAt && u < C.glanceAt + C.glanceFor };
 }
 
 /** One head-turn step: `yaw` moves toward `target` by at most `maxDegPerS` degrees a second over `dt`, the short way round. Radians in and out. */
@@ -843,6 +950,9 @@ export const LIT_READ = Object.freeze({
   // just forward of the port. The lit patch is the deck's own boards under that lamp; the shadowed one is the same boards on the
   // east side under the poop's break, past every pool's reach and about as far from the eye.
   deck: Object.freeze({ lit: Object.freeze([4.3, 5.3, DECK_Y, DECK_Y, -11.1, -10.1]), shade: Object.freeze([12.7, 13.6, DECK_Y, DECK_Y, -8.9, -8.0]) }),
+  // the knot board round (the owner, 2026-11-30: "it is hard to see them"): the knot board's face, its knots and pegs and names (engine/knotboard.js
+  // KNOT_BOARD), against the stand's own quay face under it in the same view, about as far from the eye; seen from 3 m before it on the quay
+  'knot-board': Object.freeze({ lit: Object.freeze([-13.33, -13.33, 1.34, 1.7, 3.2, 4.8]), shade: Object.freeze([-13.4, -13.4, 0.25, 0.7, 3.65, 4.35]) }),
 });
 
 /** The quay's walkable lines (spawn to the pier, to the tavern door, to the gangway foot; the door to the chandler; the quay's edge): the setts are cut within the tier's band of these ([[x, z], [x, z]] segments). */

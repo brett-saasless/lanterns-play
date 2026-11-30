@@ -248,10 +248,12 @@ export const CATALOGUE = f({
   harpoonRing: e('world', 'source', 'world', 0.6),
   harpoonHaul: e('world', 'source', 'world', 0.25),
   dunk: e('warden', 'centre', 'self', 0.6),
-  // The scare under the pier (R8): once a run, loud, but under LADDER.self - the Cantor's first
-  // Call (bossCall) is the one catalogue entry that ducks the mix for a true scare beat, and
-  // tests/sounds.test.js holds it to exactly one.
-  scare: e('world', 'centre', 'world', 0.9),
+  // The Nautilus (R8; sea-3 log-nautilus, the owner: "impressive more so than the jumpscare"): a slow reveal, so no
+  // scare beat and no sting. nautilusStir: a low groan through the piles and a long swell (the invitation while it waits
+  // for his look, and again under the hint). nautilusRise: a low swell and groan that builds under the 5 s rise. It was
+  // `scare`, a short low thump at the burst; bossCall stays the catalogue's one true scare.
+  nautilusStir: e('world', 'centre', 'world', 0.5),
+  nautilusRise: e('world', 'centre', 'world', 0.7),
   castOff: e('world', 'centre', 'world', 0.5),
   contestWon: e('world', 'centre', 'world', 0.45),
   // The contest feedback round (the owner's CF3a, 2026-11-30): a contest iron's landing, the warden's or Ned's. Centred, so

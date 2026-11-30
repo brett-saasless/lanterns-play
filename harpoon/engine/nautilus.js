@@ -19,14 +19,24 @@
 // timing are untouched (scarePose, glowAt, SCARE): on the surface 1.6 s, rise 1.3 m in 0.3 s, roll 20 degrees over the
 // middle 1.0 s, slide 1.2 m.
 
+//
+// sea-3 log-nautilus (the owner, 2026-11-30: "it shoud be impressive more so than the jumpscare ... an impressive view while
+// the usere is faced that way and given time to wonder what it is"; docs/features/sea-3-nautilus-reveal/beat-sheet.md): the
+// same three meshes, drawn at cfg.scare.length (22 m, 4.07 times the model: REVEAL, revealScale) and posed from the
+// logic's reveal clock (sim.waves.scare.phase and phaseT) through dockart.js revealPose: under the water through the hint
+// (the sea's shade shows it), rising bow first through the rise (3.0 m in 5 s), still on the swell through the hold with
+// one dim glow behind its ports, settling back through the going. Its place and heading are the logic's (scare.x, z, nx,
+// nz), fixed when the reveal begins: it never turns with the warden. The light is one of the pool's own, re-seated toward
+// the ports only as the glow comes up (a cross-fade on the glow's own 1.5 s ease; no new light). After the going the
+// creature is hidden and `state` keeps counting the foam's tail (cfg.scare.foam) for the sea.
+
 import * as THREE from 'three';
-import { glowAt, FLASH, SCARE, scarePose, BAR, dockTier } from './dockart.js';
+import { BAR, dockTier, REVEAL, revealScale, revealPose, revealWater, revealGlow } from './dockart.js';
 import { SEA_Y } from '../logic/dockmap.js';
 
 const VERNE_BRASS = 0xb08a3c;
 const ARC_WHITE = 0xcfe9ff;
 const HALF_L = 2.7; const HALF_H = 0.62; const HALF_W = 0.85; // metres
-const YAW_OFF = Math.PI / 4; // seen end-on a long back reads as a ball: the axis turns 45 degrees off the line to the warden, so the length shows and still fits the 6 m stage
 const HIDDEN_Y = SEA_Y - 0.6; // the hull's centre when fully under: 0.6 m below the sea's surface (the dock round: it was 0.6 m below the stage's floor, which stood for the water under the pier)
 const LAP = 0.03; // each plate stands this proud of the next at its fore edge (UI direction: a plate lap 30 mm)
 const BACK_LAP = 0.02; // the lengthwise lap at the turn of the back
@@ -197,54 +207,55 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
   hull.add(steel, brass, lens);
   parent.add(group);
 
-  let reduced = false; let sawActive = false; let tail = 0;
-  const state = { on: false, active: false, T: 0, x: 0, z: 0, ax: 0, az: -1 };
-  const pr = { y: 0, roll: 0, slide: 0, glow: 0 };
+  let reduced = false; let live = false; let tail = 0;
+  const state = { on: false, active: false, T: 0, phase: null, tail: 0, x: 0, z: 0, ax: 1, az: 0, nx: 1, nz: 0, hl: 0, hb: 0, backY: SEA_Y - 1, water: null, scale: 1 };
+  const pr = { y: 0, roll: 0, slide: 0, glow: 0, pitch: 0 };
 
-  function hide() { group.visible = false; state.on = false; state.active = false; brassMat.emissiveIntensity = glowAt('scare', -1, reduced) * BAR.creature.brassCatch; }
+  function hide() { group.visible = false; state.on = false; state.active = false; state.water = null; brassMat.emissiveIntensity = revealGlow(0, reduced) * BAR.creature.brassCatch; lensMat.emissiveIntensity = 0; }
   for (const m of [steel, brass, lens]) m.frustumCulled = false;
   const tris = [steel, brass, lens].reduce((n, m) => n + m.geometry.index.count / 3, 0);
   // the harness's reads (R26): two lines along the back, a hand's breadth either side of the spine seam, and the port frames' rectangle, in world space
-  const _v = new THREE.Vector3();
+  const _v = new THREE.Vector3(); const _c = new THREE.Color(); const _arc = new THREE.Color(ARC_WHITE);
   const mark = (o, key, x, y, z) => { hull.updateWorldMatrix(true, false); _v.set(x, y, z); hull.localToWorld(_v); o[`${key}X`] = _v.x; o[`${key}Y`] = _v.y; o[`${key}Z`] = _v.z; };
+  const PHASES = ['hint', 'rise', 'hold', 'sink'];
   function update(sim, dt) {
-    const sc = sim && sim.waves && sim.waves.scare; const pl = sim && sim.player;
-    const surface = (sim && sim.cfg && sim.cfg.scare && sim.cfg.scare.surfaceTime) || SCARE.surface;
-    if (!sc || !sc.armed) { sawActive = false; tail = 0; hide(); return state; }
-    let T = -1;
-    if (!sc.played && sc.surfaceT > 0) { T = Math.max(0, Math.min(surface, surface - sc.surfaceT)); sawActive = true; tail = 0; }
-    else if (sc.played && sawActive) { tail += Math.max(0, dt || 0); T = surface + tail; if (T > SCARE.tail) { sawActive = false; T = -1; } }
-    if (T < 0) { hide(); return state; }
-    // the dock round's follow-up (DP3a): it is drawn at the logic's own burst point, which the logic now always puts in open water (dock.js placeScareBurst); what is seen is what a thrown iron is tested against
-    const seat = sc;
-    state.on = true; state.T = T; state.x = seat.x; state.z = seat.z; state.moved = 0;
-    // the long axis: warden to burst, nose toward the warden
-    let dx = 0; let dz = -1;
-    if (pl) { const ex = seat.x - pl.x; const ez = seat.z - pl.z; const l = Math.hypot(ex, ez); if (l > 0.01) { dx = ex / l; dz = ez / l; } }
-    const pose = T <= surface ? scarePose(T, surface) : null;
-    state.active = !!pose;
-    group.visible = !!pose;
-    if (!pose) return state;
-    const yaw = Math.atan2(dz, -dx) + YAW_OFF; pivot.rotation.y = yaw;
-    state.ax = Math.cos(yaw); state.az = -Math.sin(yaw); // the nose, along the axis
-    pivot.position.set(seat.x + state.ax * pose.slide, HIDDEN_Y + pose.rise, seat.z + state.az * pose.slide);
-    hull.rotation.x = pose.roll; // rolls over about its own length
-    const g = glowAt('scare', T, reduced);
-    lensMat.emissiveIntensity = 2.6 * (g / FLASH.scare.full);
-    brassMat.emissiveIntensity = glowAt('scare', T, reduced) * BAR.creature.brassCatch; // R21: the brass catch follows the scare envelope and its reduced cap (peak 4.0 or 2.0, times 0.12)
-    if (light) {
-      light.position.set(pivot.position.x + state.ax * 1.2 + state.az * 1.5, SEA_Y + 0.45, pivot.position.z + state.az * 1.2 - state.ax * 1.5); // low, ahead of the nose: it lights the plates from beneath
-      light.color.setHex(ARC_WHITE); light.distance = 9;
-      light.intensity = glowAt('scare', T, reduced) * Math.PI;
+    const sc = sim && sim.waves && sim.waves.scare; const S = sim && sim.cfg && sim.cfg.scare;
+    if (!sc || !sc.armed || !S || !S.length) { live = false; tail = 0; hide(); return state; }
+    const phase = sc.phase;
+    if (PHASES.includes(phase)) { live = true; tail = 0; }
+    else if (phase === 'done' && live) { tail += Math.max(0, dt || 0); if (tail > (S.foam || 5)) live = false; }
+    else live = false;
+    if (!live) { hide(); return state; }
+    const k = revealScale(S); const t = phase === 'done' ? 0 : sc.phaseT || 0;
+    const pose = revealPose(phase, t, S);
+    const nx = Number.isFinite(sc.nx) ? sc.nx : 1; const nz = Number.isFinite(sc.nz) ? sc.nz : 0;
+    Object.assign(state, { on: true, active: pose.shown, T: t, phase, tail, x: sc.x, z: sc.z, ax: nx, az: nz, nx, nz, hl: S.length / 2, hb: S.beam / 2, scale: k,
+      backY: SEA_Y + pose.y + REVEAL.halfH * k, water: revealWater(phase, t, S, tail), slide: pose.slide });
+    group.visible = pose.shown;
+    if (!pose.shown) { brassMat.emissiveIntensity = 0; lensMat.emissiveIntensity = 0; return state; }
+    hull.scale.setScalar(k);
+    pivot.rotation.y = Math.atan2(-nz, nx); // the model's nose (+x) along the logic's heading
+    pivot.position.set(sc.x + nx * pose.slide, HIDDEN_Y + 0.6 + pose.y, sc.z + nz * pose.slide); // (HIDDEN_Y + 0.6 is the sea's surface)
+    hull.rotation.set(0, 0, pose.pitch); // the bow lifts as it breaks the surface
+    const g = revealGlow(pose.glow, reduced); // one dim glow behind the ports, never a flash
+    lensMat.emissiveIntensity = REVEAL.glow.lens * pose.glow * (reduced ? 0.5 : 1);
+    brassMat.emissiveIntensity = g * BAR.creature.brassCatch; // the brass catches only the dim glow
+    if (light && pose.glow > 0) { // re-seated toward the ports as the glow comes up: the seat's own place and strength cross-fade into the glow's
+      const w = pose.glow; hull.updateWorldMatrix(true, false);
+      _v.set(1.0 + 0.5 + 0.55, topAt(1.0, plates) + 0.12, 0); hull.localToWorld(_v);
+      light.position.lerp(_v, w);
+      light.intensity = light.intensity * (1 - w) + g * Math.PI * w;
+      light.distance = light.distance * (1 - w) + REVEAL.glow.reach * w;
+      light.color.lerp(_c.copy(_arc), w);
     }
-    pr.y = pivot.position.y; pr.seaY = SEA_Y; pr.seatX = seat.x; pr.seatZ = seat.z; pr.seatMoved = 0; pr.roll = pose.roll; pr.slide = pose.slide; pr.glow = g;
+    pr.y = pivot.position.y; pr.seaY = SEA_Y; pr.seatX = sc.x; pr.seatZ = sc.z; pr.seatMoved = 0; pr.roll = 0; pr.pitch = pose.pitch; pr.slide = pose.slide; pr.glow = g;
     return state;
   }
   return {
     group, update, hide, state,
     setReducedFlash(v) { reduced = !!v; },
     probe: () => {
-      const o = { T: state.T, on: state.on ? 1 : 0, drawX: state.x, drawZ: state.z, y: pr.y, roll: pr.roll, slide: pr.slide, glow: pr.glow, plates, tris, meshes: 3, brassCatch: brassMat.emissiveIntensity };
+      const o = { T: state.T, on: state.on ? 1 : 0, shown: state.active ? 1 : 0, phase: state.phase, tail: state.tail, scale: state.scale, drawX: state.x, drawZ: state.z, y: pr.y, roll: pr.roll, pitch: pr.pitch, slide: pr.slide, glow: pr.glow, backY: state.backY, plates, tris, meshes: 3, brassCatch: brassMat.emissiveIntensity };
       for (const [side, sz] of [['L', -1], ['R', 1]]) {
         const a = 0.42 * sz; const at = (x) => hullPoint(x, a, BACK_LAP + LAP * (1 - plateAt(x, plates).f) + 0.01);
         const p0 = at(HALF_L * 0.8); const p1 = at(-HALF_L * 0.8);

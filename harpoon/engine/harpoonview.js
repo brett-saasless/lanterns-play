@@ -19,7 +19,7 @@ import { skin, merge, tint, count, materials } from './sculpt.js';
 import { BAR, dockTier } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
 import { NED_IRON } from '../logic/dock.js';
-import { SEA_Y } from '../logic/dockmap.js';
+import { SEA_Y, LOG_BOAT } from '../logic/dockmap.js';
 
 const LAMP_BLACK = 0x14110f;
 const TAR_BROWN = 0x3b2a1e;
@@ -197,6 +197,37 @@ export function createHarpoonTool() {
 }
 
 /**
+ * sea-3 log-nautilus (the owner, 2026-11-30: "i got the log, but it did not register with the game that i had pulled it off the
+ * boat"): the log is seen to come off the boat. It is the boat's own pale book (it was merged into her mesh, on her after
+ * thwart, and stayed there after it was taken), drawn here now as the ship's log it is: a quarto book in tarred oilskin,
+ * wet (a low roughness), lashed twice round with tarred marline, its paper edges pale on three sides. It lies on the after
+ * thwart (LOG_REST) until the boat's haul: then the slack line draws taut (TAUT_S, the iron still), the book lifts off the
+ * thwart onto the line and rides it up under the iron into the warden's hand, where it is held a moment (IN_HAND_S) before
+ * it is stowed, and it is never in the boat again. One draw, 6 boxes (72 triangles). No light.
+ */
+const LOG_BOOK = Object.freeze({ w: 0.26, h: 0.06, d: 0.19 });
+const LOG_REST = Object.freeze({ x: LOG_BOAT.x, y: SEA_Y - 0.18 + 0.4, z: LOG_BOAT.z + 0.52 * (LOG_BOAT.len / 2), yaw: 0.25 });
+const TAUT_S = 0.3; // the boat's line draws taut before the iron moves (the haul's own clock is the logic's 2.0 s; this is its start)
+const IN_HAND_S = 2.2; // the log held before the eye once it is in, then stowed
+const SLACK = 0.45; // metres the standing line sags at its middle, before E
+
+/** The log book: covers, page block and spine, two tarred lashings; vertex colours, one geometry. */
+function logBookGeometry() {
+  const B = LOG_BOOK; const parts = [];
+  const add = (w, h, d, x, y, z, hex) => { const g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); g.translate(x, y, z); const c = new THREE.Color(hex); const n = g.attributes.position.count; const col = new Float32Array(n * 3); for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.deleteAttribute('uv'); parts.push(g); };
+  const t = 0.011; // a cover's thickness
+  add(B.w, t, B.d, 0, B.h / 2 - t / 2, 0, 0x2b2117); // the upper cover, tarred oilskin
+  add(B.w, t, B.d, 0, -B.h / 2 + t / 2, 0, 0x2b2117); // the lower cover
+  add(B.w - 0.014, B.h - 2 * t, B.d - 0.012, 0.004, 0, 0, 0xcdbf98); // the page block, pale at three edges
+  add(0.014, B.h, B.d, -B.w / 2 + 0.007, 0, 0, 0x3a2416); // the spine, leather
+  for (const z of [-0.05, 0.05]) add(B.w + 0.008, B.h + 0.008, 0.016, 0, 0, z, 0x1d1712); // two turns of tarred marline round it
+  const out = new THREE.BufferGeometry(); const pos = []; const nor = []; const col = [];
+  for (const g of parts) { pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); col.push(...g.attributes.color.array); g.dispose(); }
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
+}
+
+/**
  * The iron in the world: group to add to the dock. update(sim, eye) poses it from sim.waves.harpoon:
  * in flight along its velocity, standing where it stuck, hauled home along the line over the haul's own
  * clock. `eye` is { x, y, z } of the warden's hand. Hidden while the iron is at the mark (it is in the hand).
@@ -209,8 +240,9 @@ export function createIron({ tier = null } = {}) {
   const iron = ironMeshes(1.9, 0.022, phone);
   const mine = count(iron);
   group.add(iron);
+  const LINE_N = 17; // (sea-3 log-nautilus) the line has points along it, so a standing line can sag and then draw taut
   const lineGeo = new THREE.BufferGeometry();
-  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3));
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(LINE_N * 3).fill(0), 3));
   const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: WHALEBONE }));
   line.frustumCulled = false;
   line.visible = false;
@@ -218,6 +250,12 @@ export function createIron({ tier = null } = {}) {
   const fwd = new THREE.Vector3(0, 0, -1);
   const dir = new THREE.Vector3();
   let nums = { state: 0, x: 0, y: 0, z: 0 };
+  // sea-3 log-nautilus: the log, in the world (on the after thwart, then on the line) and briefly in hand. Its own group, beside the iron's.
+  const bookGeo = logBookGeometry();
+  const bookMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.02 }); // wet
+  const book = new THREE.Mesh(bookGeo, bookMat); book.name = 'dock:log'; book.frustumCulled = false; book.castShadow = false;
+  const logGroup = new THREE.Group(); logGroup.name = 'dock:log-book'; logGroup.add(book);
+  let haulSeen = null; let hadLog = null; let inHand = -1; let logNums = { logState: 0, logX: 0, logY: 0, logZ: 0, sag: 0 };
 
   function pose(x, y, z, dx, dy, dz) {
     iron.position.set(x, y, z);
@@ -226,42 +264,73 @@ export function createIron({ tier = null } = {}) {
     dir.normalize();
     iron.quaternion.setFromUnitVectors(fwd, dir);
   }
-  function lineTo(eye, x, y, z) {
+  function lineTo(eye, x, y, z, sag = 0) {
     const a = lineGeo.attributes.position;
-    a.setXYZ(0, eye.x, eye.y, eye.z);
-    a.setXYZ(1, x, y, z);
+    for (let i = 0; i < LINE_N; i++) { const k = i / (LINE_N - 1); a.setXYZ(i, eye.x + (x - eye.x) * k, eye.y + (y - eye.y) * k - sag * 4 * k * (1 - k), eye.z + (z - eye.z) * k); }
     a.needsUpdate = true;
     line.visible = true;
   }
+  /** The log: on the after thwart until the boat's haul, then on the line under the iron, then before the eye for IN_HAND_S, then stowed. */
+  function poseLog(sim, eye, ironAt, k, dt) {
+    const w = sim.waves; const h = w.harpoon; const has = !!(w.proofs && w.proofs.log);
+    if (has && hadLog === false) inHand = 0; // the haul has just finished: it is in his hand (not on a run that starts with it in)
+    hadLog = has;
+    if (has) {
+      if (inHand < 0 || inHand > IN_HAND_S) { logGroup.visible = false; logNums = { logState: 4, logX: 0, logY: 0, logZ: 0, sag: 0 }; return; } // stowed
+      inHand += Math.max(0, dt || 0);
+      const pl = sim.player || { yaw: 0, pitch: 0 }; const cp = Math.cos(pl.pitch || 0);
+      const f = { x: -Math.sin(pl.yaw) * cp, y: Math.sin(pl.pitch || 0), z: -Math.cos(pl.yaw) * cp }; const r = { x: Math.cos(pl.yaw), z: -Math.sin(pl.yaw) };
+      const lift = smooth(inHand / 0.35); // it comes up into view as the line brings it in
+      const x = eye.x + f.x * 0.5 + r.x * 0.12; const y = eye.y + 0.3 + f.y * 0.5 - 0.24 - (1 - lift) * 0.25; const z = eye.z + f.z * 0.5 + r.z * 0.12; // (eye is the hand: 0.3 m under the camera)
+      book.position.set(x, y, z); book.rotation.set(0.9 - (pl.pitch || 0) * 0.5, pl.yaw + 0.35, 0.15, 'YXZ'); logGroup.visible = true;
+      logNums = { logState: 3, logX: x, logY: y, logZ: z, sag: 0 }; return;
+    }
+    if (h && h.haul && h.stands && h.stands.target === 'boat' && ironAt) { // on the line: it lifts off the thwart and rides up under the iron
+      const on = smooth(k * 2.5); const hx = ironAt.x; const hy = ironAt.y - 0.22; const hz = ironAt.z;
+      const x = LOG_REST.x + (hx - LOG_REST.x) * on; const y = LOG_REST.y + (hy - LOG_REST.y) * on + Math.sin(Math.PI * on) * 0.25; const z = LOG_REST.z + (hz - LOG_REST.z) * on;
+      book.position.set(x, y, z); book.rotation.set(0.5 * on, LOG_REST.yaw * (1 - on), 0.3 * on); logGroup.visible = true;
+      logNums = { logState: 2, logX: x, logY: y, logZ: z, sag: logNums.sag }; return;
+    }
+    book.position.set(LOG_REST.x, LOG_REST.y, LOG_REST.z); book.rotation.set(0, LOG_REST.yaw, 0); logGroup.visible = true; // on the after thwart
+    logNums = { logState: 1, logX: LOG_REST.x, logY: LOG_REST.y, logZ: LOG_REST.z, sag: logNums.sag };
+  }
 
-  function update(sim, eye) {
+  function update(sim, eye, dt = 1 / 60) {
     const h = sim && sim.waves && sim.waves.harpoon;
     line.visible = false;
-    if (!h) { group.visible = false; nums.state = 0; return; }
+    if (!h) { group.visible = false; logGroup.visible = false; nums.state = 0; return; }
+    let ironAt = null; let kLog = 0;
     if (h.flight) {
       const f = h.flight;
       pose(f.x, f.y, f.z, f.vx, f.vy, f.vz);
       group.visible = true; nums = { state: 1, x: f.x, y: f.y, z: f.z };
     } else if (h.haul && h.stands) {
-      const k = smooth(h.haul.t / Math.max(0.001, h.haul.total)); // hauled home along its line
+      const boat = h.stands.target === 'boat';
+      if (haulSeen !== h.haul) haulSeen = h.haul;
+      // (sea-3 log-nautilus) the boat's line first draws taut, the iron still, then brings the iron and the log home
+      const tt = boat ? Math.max(0, h.haul.t - TAUT_S) / Math.max(0.001, h.haul.total - TAUT_S) : h.haul.t / Math.max(0.001, h.haul.total);
+      const k = smooth(tt); kLog = tt; // hauled home along its line
       const x = h.stands.x + (eye.x - h.stands.x) * k;
       const y = h.stands.y + (eye.y - h.stands.y) * k;
       const z = h.stands.z + (eye.z - h.stands.z) * k;
       pose(x, y, z, eye.x - h.stands.x, eye.y - h.stands.y, eye.z - h.stands.z);
-      lineTo(eye, x, y, z);
+      const sag = boat ? SLACK * (1 - smooth(h.haul.t / TAUT_S)) : 0; logNums.sag = sag;
+      lineTo(eye, x, y, z, sag); ironAt = { x, y, z };
       group.visible = true; nums = { state: 3, x, y, z };
     } else if (h.stands && h.stands.target !== 'mark') {
       pose(h.stands.x, h.stands.y, h.stands.z, 0.3, -0.5, -1); // stuck where it landed, slanted in
-      lineTo(eye, h.stands.x, h.stands.y, h.stands.z);
+      const sag = h.stands.target === 'boat' ? SLACK : 0; logNums.sag = sag; // (sea-3 log-nautilus) the line to the boat lies slack until E
+      lineTo(eye, h.stands.x, h.stands.y, h.stands.z, sag);
       group.visible = true; nums = { state: 2, x: h.stands.x, y: h.stands.y, z: h.stands.z };
     } else { group.visible = false; nums = { state: 0, x: 0, y: 0, z: 0 }; }
+    if (sim.cfg && sim.cfg.room === 'dock' && sim.waves.proofs) poseLog(sim, eye, ironAt, kLog, dt); else logGroup.visible = false;
   }
 
   return {
-    group, update, setReducedFlash() { /* no light, no flash */ },
-    // sea-3 R24: the world iron's and the hand iron's triangles and draws (the shipped line apart), against BAR.iron
-    probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop }),
-    dispose() { freeTree(group, kitKeep()); },
+    group, logGroup, update, setReducedFlash() { /* no light, no flash */ },
+    // sea-3 R24: the world iron's and the hand iron's triangles and draws (the shipped line apart), against BAR.iron; (log-nautilus) the log's state, place and the line's sag
+    probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop, ...logNums, logTris: bookGeo.attributes.position.count / 3 }),
+    dispose() { freeTree(group, kitKeep()); freeTree(logGroup, kitKeep()); },
   };
 }
 

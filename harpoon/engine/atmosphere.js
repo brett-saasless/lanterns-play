@@ -251,7 +251,7 @@ void main() {
     if (dome) { dome.visible = outdoors; if (camera) dome.position.copy(camera.position); }
     if (fogMesh) fogMesh.visible = outdoors && showCards;
     // the gulls: never on the creature's screen time (none sets out, and a flight in the air fades out inside the fog)
-    const sc = sim && sim.waves && sim.waves.scare; const scare = !!(sc && sc.surfaceT > 0);
+    const sc = sim && sim.waves && sim.waves.scare; const scare = !!(sc && (sc.surfaceT > 0 || (sc.armed && !sc.played && sc.stirred))); // sea-3 log-nautilus: the gulls go quiet and lift away at the first stir (the invitation, or the reveal's hint) and come back once it has gone
     scareK = Math.max(0, Math.min(1, scareK + (scare ? -1 : 1) * d / B.scareFadeS));
     if (!flight) {
       if (!scare) nextIn -= d;

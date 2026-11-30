@@ -36,6 +36,7 @@ import { createIron, createNedIron } from './harpoonview.js';
 import { buildPequod, whaleboat, boatPaint, BOAT, BOAT_WASH } from './pequod.js';
 import { buildTavern } from './tavern.js';
 import { buildCabin } from './cabin.js';
+import { buildChandlery } from './chandlery.js';
 
 // Flat palette colours (UI direction, Palette) - no canvas textures this pass.
 const LAMP_BLACK = 0x14110f;
@@ -586,6 +587,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (b.kind === 'windlass' || b.kind === 'bell' || b.kind === 'foreMast' || b.kind === 'mizzenMast') continue; // the forecastle's furniture (the ship round): pequod.js draws them
     if (b.kind === 'bench' || b.kind === 'table') continue; // the tavern's furniture: solid here in the logic, drawn by tavern.js from the same table
     if (b.kind === 'hearth') continue; // the tavern's chimney breast (K5): solid in the logic, drawn by tavern.js to the same rectangle
+    if (b.kind === 'chandler') continue; // the ship chandler (the knot board round): solid in the logic, drawn by chandlery.js where he stands
     if (b.kind === 'barkeep' || b.kind === 'bar') continue; // the Spouter-Inn's barkeep (the dock round): solid in the logic, drawn by tavern.js where he stands
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
@@ -816,7 +818,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
 
   // sea-2 wave 1: the builders, each inside its own guard (a failed part is absent and warns once; the room still plays).
   const cast = guarded('cast', () => buildCast(group, { tier, mats: M, figureMat: eng.figureMaterial(), faceMat: eng.figureMaterial('face'), glossMat: eng.figureMaterial('gloss') })); // sea-3 R24: the tier it holds, and the figures' one hatched material
-  const nautilus = guarded('creature', () => createNautilus(tier, group, { mats: M, light: slots[0].light }));
+  const nautilus = guarded('creature', () => createNautilus(tier, group, { mats: M, light: slots[4].light })); // sea-3 log-nautilus: the pool's last seat (a fill in every zone, never the lamp the warden stands under) is the one re-seated to the creature's ports, and only as its dim glow comes up
   const iron = guarded('iron', () => createIron({ tier }));
   // The log's whaleboat (the follow-up, DP4a iii; dockmap.js LOG_BOAT): one of the ship's own boats (pequod.js whaleboat(), 40
   // triangles, in the same paint), afloat along the landing's west edge with her keel 0.18 m under the surface, made fast
@@ -837,7 +839,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     for (const t of [-0.56, -0.2, 0.16, 0.52]) { const h = halfAt(t) * 0.93; const z = LB.z + t * L2; parts.push(row(slab('timber', LB.x - h, LB.x + h, keel + 0.33, keel + 0.37, z - 0.11, z + 0.11), 0.94)); } // the thwarts, scrubbed pale
     parts.push(row(slab('timber', LB.x - 0.4, LB.x + 0.4, keel + 0.1, keel + 0.13, LB.z - L2 * 0.72, LB.z + L2 * 0.72), 0.865)); // the bottom boards, dark and wet
     for (const sx of [-0.2, 0.26]) parts.push(row(strand('timber', [LB.x + sx, keel + 0.4, LB.z - L2 * 0.62], [LB.x + sx + 0.05, keel + 0.4, LB.z + L2 * 0.5], 0.028, 5), 0.94)); // two oars, shipped along the thwarts
-    parts.push(row(slab('timber', LB.x - 0.13, LB.x + 0.13, keel + 0.37, keel + 0.43, LB.z + 0.52 * L2 - 0.09, LB.z + 0.52 * L2 + 0.09), 0.3)); // the log: a pale book on the after thwart
+    // (sea-3 log-nautilus: the log itself is no longer merged into her: it is harpoonview.js createIron's own book, LOG_REST, which
+    // lies on her after thwart until the line hauls it up and into the warden's hand, and is gone from her after)
     for (const s of [-1, 1]) { // a painter from each end's stem head up to the landing's edge
       const rope = strand('tarredRope', [LB.x, keel + BOAT.depth + 0.2, LB.z + s * (BOAT.len / 2 - 0.1)], [UR.minX + 0.05, LY + 0.02, LB.z + s * (BOAT.len / 2 + 0.6)], 0.02, 4);
       parts.push(row(rope, 0.03)); // the keel's tar row of the boat's paint: a dark, tarred line
@@ -846,11 +849,14 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const mesh = new THREE.Mesh(geo, mat); mesh.name = 'dock:log-boat'; group.add(mesh);
     return { mesh, tris: geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3, probe: () => ({ logBoatX: LB.x, logBoatZ: LB.z, logBoatKeel: keel, logBoatOffLanding: UR.minX - (LB.x + BOAT.beam / 2) }), dispose() { geo.dispose(); mat.dispose(); tex.dispose(); } };
   });
-  if (iron) group.add(iron.group);
+  if (iron) { group.add(iron.group); if (iron.logGroup) group.add(iron.logGroup); } // (sea-3 log-nautilus) the log's own group: on the boat's thwart, on the line, in hand
   // The contest feedback round (the owner, 2026-11-30): Ned's own iron marks the live cask (harpoonview.js createNedIron).
   // Guarded last, so no builder's probe index moves.
   const nedIron = guarded('ned iron', () => createNedIron({ tier }));
   if (nedIron) group.add(nedIron.group);
+  // The knot board round (the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"): the chandler's knot board with its six
+  // knots, his hanging sign and the chandler himself (chandlery.js). Guarded last, so no builder's probe index moves.
+  const chandlery = guarded('chandlery', () => buildChandlery(group, tier));
 
   // sea-3, the atmosphere round: the sky dome, the fog sheets and the ground fog, the gulls, and the clock the light
   // envelope and the fog's density ride (atmosphere.js). It makes no light; if it fails the plain fog-grey sky stands.
@@ -978,8 +984,9 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     try {
       if (sea) sea.update(sim, dtS, harbour.position.z, scareState);
       if (cast) cast.update(sim, dtS);
-      if (iron && sim.player) iron.update(sim, { x: sim.player.x, y: (sim.player.y || 0) + eyeY - 0.3, z: sim.player.z });
+      if (iron && sim.player) iron.update(sim, { x: sim.player.x, y: (sim.player.y || 0) + eyeY - 0.3, z: sim.player.z }, dtS);
       if (nedIron) nedIron.update(sim);
+      if (chandlery) chandlery.update(sim, dtS);
     } catch (err) { if (!warned) { warned = true; console.warn('a dock part stopped updating:', err && err.message); } }
   }
   // Security A1: the flag is held here and handed to every builder inside that builder's own guard,
@@ -1002,7 +1009,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   let lastZone = '';
   // the dock round: what stands on the land (the quay, the pier, the inn, their lamps), by name: everything of the dock's own but the sea, the sky and the fog
   let landHidden = ''; let landWas = [];
-  const LAND_NAMES = /^dock:(joints|setts|boards|timber-cut|bone-cut|brick|inn-|lamp-|lit-windows|landing|helmet|hull-stand-in)/;
+  const LAND_NAMES = /^dock:(joints|setts|boards|timber-cut|bone-cut|brick|inn-|lamp-|lit-windows|landing|helmet|hull-stand-in|chandler)/; // (the knot board round: the chandlery stands on the quay)
   const landMeshes = (mode) => { const out = []; const want = mode === 'setts' ? /^dock:(joints|setts)$/ : LAND_NAMES; for (const m of group.children) { if (m === (pequod && pequod.group)) continue; const walk = (o) => { if ((o.isMesh || o.isPoints) && want.test(o.name || '')) out.push(o); for (const c of o.children || []) walk(c); }; walk(m); } return out; };
   const lastAt = new THREE.Vector3(0, 1.6, 16);
   const sphere = new THREE.Sphere(); const cullFrustum = new THREE.Frustum(); const cullM = new THREE.Matrix4();

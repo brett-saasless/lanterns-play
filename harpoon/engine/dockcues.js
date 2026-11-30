@@ -87,9 +87,19 @@ export function createDockCues(kit) {
       burst('lowpass', 300, 0.7, t, 0.3, 0.6);
       tone('sine', 150, 60, t, 0.25, 0.5);
     },
-    scare(t) {
-      tone('sine', 60, 40, t, 0.6, 0.6);
-      burst('lowpass', 200, 0.6, t, 0.5, 0.5);
+    // sea-3 log-nautilus: the Nautilus is a reveal, not a jump scare (it was `scare`, a 0.6 s low thump). Nothing sharp:
+    // every attack here is a second or more. nautilusStir: a groan through the piles' timber and a long swell washing
+    // under them (the invitation, and the hint's start). nautilusRise: a swell that builds over the whole 5 s rise, a sub
+    // groan climbing under it, the iron's own long creak, and the water sheeting off its back.
+    nautilusStir(t) {
+      tone('sawtooth', 54, 41, t, 2.6, 0.1, 0.9); // the piles groan
+      burst('lowpass', 260, 0.7, t, 4.2, 0.3, 140, 1.4); // a long swell runs under the landing
+    },
+    nautilusRise(t) {
+      burst('lowpass', 170, 0.8, t, 5.6, 0.42, 420, 3.6); // the swell builds under the rise
+      tone('sine', 33, 45, t, 5.6, 0.36, 3.2); // a sub groan, climbing
+      tone('sawtooth', 47, 37, t + 1.6, 3.4, 0.07, 1.8); // the hull's long iron creak
+      burst('highpass', 1700, 0.5, t + 1.2, 4.6, 0.11, 800, 1.6); // water sheeting off its back
     },
     castOff(t) {
       burst('lowpass', 350, 0.8, t, 0.5, 0.3);

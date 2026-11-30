@@ -245,6 +245,12 @@ function sailorHeadgear(v, c, R, phone) {
     out.push(tuft(R * 0.2, R * 0.16, R * 0.16, 0, c + R * 0.12, R * 1.08, v.cap, 9, phone));
     for (const s of [-1, 1]) out.push(tuft(R * 0.09, R * 0.3, R * 0.07, s * R * 0.14, c - R * 0.22, R * 1.1, v.cap, 10 + s, phone));
   }
+  else if (v.headgear === 'peaked cap') { // the ship chandler (the knot board round, engine/chandlery.js): a dark cloth cap, flat in the crown, a short stiff peak over the brow, grey hair below it at the back
+    out.push(up(turned([[R * 0.1, R * 1.24], [R * 0.86, R * 1.22], [R * 1.17, R * 1.06], [R * 1.14, R * 0.66], [R * 1.07, R * 0.52], [R * 1.0, R * 0.5]], v.cap, v.seed, seg, 0.03), 0, -0.06));
+    const peak = new THREE.CylinderGeometry(R * 1.42, R * 1.42, R * 0.07, seg, 1, false, Math.PI / 2, Math.PI); peak.rotateX(-0.22); peak.translate(0, c + R * 0.58, -R * 0.12);
+    out.push(tint(peak, v.cap2 || v.cap, 0.08, v.seed + 3));
+    out.push(tuft(R * 0.78, R * 0.34, R * 0.3, 0, c + R * 0.1, R * 0.8, v.hair, 5, phone));
+  }
   else if (v.headgear === 'combed hair') { // the barkeep: a full head of dark hair combed back off the brow, close over the ears
     out.push(up(turned([[R * 0.1, R * 1.08], [R * 0.6, R * 1.0], [R * 0.96, R * 0.72], [R * 1.05, R * 0.4], [R * 1.03, R * 0.3]], v.hair, v.seed, seg, 0.05), R * 0.02, 0.3));
     out.push(tuft(R * 0.7, R * 0.42, R * 0.3, 0, c + R * 0.06, R * 0.8, v.hair, 5, phone));
@@ -322,7 +328,7 @@ function sailorBody(v, phone) {
  * geometry in the neck's own space. The kit's three meshes are then let go: their GEOMETRIES are disposed; their
  * materials are the kit's shared ones and are never disposed, assigned to or cloned here (security A1 a).
  */
-function sailorHead(v, phone) {
+export function sailorHead(v, phone) { // (exported for the knot board round: engine/chandlery.js makes the ship chandler's head with it, in the barkeep's way)
   const R = v.R; const tall = (v.face.skull && v.face.skull.tall) || 1.1; const c = 0.8 * tall * R;
   const skinC = new THREE.Color(v.skin);
   const hd = head({

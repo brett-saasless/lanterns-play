@@ -14,7 +14,7 @@
 import {
   PLACES, CLIPPINGS, KNOT_PEGS, LAY_SPOTS, KNOTS, LAY_TICKETS, inWater, zoneAt, floorZoneAt, SEA_Y,
   TAVERN_LEAF, tavernLeafBoxes, tavernDoorHolds,
-  DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds, nearestOpenWater, POOP_BREAK_Z, POOP_Y,
+  DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds, nearestOpenWater, POOP_BREAK_Z, POOP_Y, CHANDLER,
 } from './dockmap.js';
 import { leafAngle } from './solidkit.js';
 import { swingStep } from './solidkit.js';
@@ -29,19 +29,39 @@ import { createWeapon } from './weapon.js';
 import { speak, addEntry } from './journal.js';
 import { talkTo, greet, talkState, stepSpeaker } from './talk.js';
 import { seatCarry } from './journey.js';
+import { UNDER_PIER, LOG_BOAT, SCARE_KEEP_OUT, SCARE_SEA, scareSeenFrom } from './dockmap.js'; // sea-3 log-nautilus: the landing's floor, the log's boat, the reveal's open water
 
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 const DOCK_SPEAK_REACH = 7;
 const PELEG_UP_CLEAR = 1.0; // how far forward of the poop's break the warden must stand on the main deck to speak up to Peleg
 const PELEG_HEAD = 1.5; // Peleg's face over the poop's deck
 const PELEG_UP_CONE = 0.9; // the cosine of the half-angle (26 degrees) the warden's look must fall within to speak up to him from the main deck
+const CHANDLER_REACH = 4; // the knot board round: metres within which the ship chandler is spoken to (from the quay alone)
+const CHANDLER_CONE = 0.94; // ...and the cosine of the half-angle (20 degrees) the warden's look must fall within
 const MARK_RADIUS = 3; // metres of the contest mark the warden must stand within to throw its iron
 // Below this, a thrown iron that struck nothing has gone into the sea (a miss): 0.22 m under the sea's surface, as it
 // was under the old surface (-0.3 under a sea at -0.08). The dock round: the sea lies at SEA_Y, 3.05 m below the dock.
 const WATER_Y = SEA_Y - 0.22;
 const GROUND_Y = -0.3; // ...and over the quay, the pier, the inn or the ship it has struck the ground where it always did
-/** The height at which an iron that struck nothing has landed, at (x, z): the ground's over the plan, the sea's over open water. */
-const missY = (x, z) => (zoneAt(x, z) ? GROUND_Y : WATER_Y);
+/**
+ * sea-3 log-nautilus (the owner, 2026-11-30: "i got the log, but it did not register"): whether an iron that struck nothing
+ * has come down this frame, from height fromY a frame ago to p now, on the real surface under it at its height. The pier's
+ * planking (GROUND_Y) only when it comes down onto it from above; an iron below the planking (thrown from the landing under
+ * the pier) goes on to the landing's floor (UNDER_PIER.floor) over the landing, or the sea beyond it, and strikes the
+ * planking's underside if it rises into it, or the quay's face, the inn or the hull if it flies into them below their tops.
+ * (The plan's zone stood for the ground at every height, so an iron thrown from the landing's eye, 0.65 m under the
+ * planking's GROUND_Y, struck "the ground" on its first frame and was hauled home: that read as pulling in the log.)
+ */
+const PLANK_UNDER = 0.25; // metres under GROUND_Y where the planking's underside and its beams stop an iron rising from the landing
+function ironDown(fromY, p) {
+  const zone = zoneAt(p.x, p.z);
+  if (zone && fromY > GROUND_Y) return p.y <= GROUND_Y; // onto the planking (or the quay, the inn, the ship) from above
+  if (zone && zone !== 'pier' && p.y < GROUND_Y) return true; // into the quay's face, the inn or the hull, below their tops
+  if (zone === 'pier' && p.y >= GROUND_Y - PLANK_UNDER) return true; // up into the planking's underside from the landing
+  const r = UNDER_PIER.rect;
+  const floor = p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ ? UNDER_PIER.floor : WATER_Y;
+  return p.y <= floor;
+}
 /**
  * The contest feedback round (the owner, 2026-11-30: "i think i threw the harpoon correctly, but none of my shots counted
  * as a hit"): a contest iron that has struck stands where it struck - in the cask, riding its bob and drift, or in the sea
@@ -67,7 +87,7 @@ export function createDock(cfg, rng = () => 0.5) {
     harpoon: createHarpoon('none', PLACES.contestMark),
     proofs: createProofs(),
     mate: null, // created once Queequeg is won
-    scare: { armed: false, played: false, t: 0, surfaceT: 0, x: PLACES.burstSpot.x, z: PLACES.burstSpot.z },
+    scare: { armed: false, played: false, t: 0, surfaceT: 0, phase: null, phaseT: 0, x: PLACES.burstSpot.x, z: PLACES.burstSpot.z, nx: 1, nz: 0, cues: 0, nextCue: 0, stirred: false }, // sea-3 log-nautilus: the reveal (stepScare)
     glass: createGlass(),
     dawn: 0,
     talk: {},
@@ -184,6 +204,9 @@ function stowCarbine(sim) {
 
 // ---- focus (what E would act on) -------------------------------------------------------------
 
+/** The knot board's middle: the pegs' own (dockmap.js KNOT_PEGS), what focusOf scores them from. */
+const KNOT_MIDDLE = Object.freeze({ x: KNOT_PEGS.reduce((a, p) => a + p.x, 0) / KNOT_PEGS.length, z: KNOT_PEGS.reduce((a, p) => a + p.z, 0) / KNOT_PEGS.length });
+
 function within(player, x, z, reach) {
   return Math.hypot(player.x - x, player.z - z) <= reach;
 }
@@ -198,6 +221,8 @@ function within(player, x, z, reach) {
 export function focusOf(sim) {
   const { cfg, player: pl, waves: w } = sim;
   if (!w || pl.dead || w.scene) return null;
+  const haul = boatHaulFocus(w);
+  if (haul) return haul; // sea-3 log-nautilus: while the iron stands in the log's boat, E hauls her in, whatever else is near
   const ic = cfg.interact;
   let best = null;
   let bestD = Infinity;
@@ -206,12 +231,15 @@ export function focusOf(sim) {
   // cfg.interact.cone (the cosine of the half-angle: 0.8, 37 degrees either side of where he looks) - and of two the one
   // nearer the middle of his view wins (distance times 2 - cosine). Nothing behind him or beside him is offered.
   const fx = -Math.sin(pl.yaw); const fz = -Math.cos(pl.yaw);
-  const consider = (cand, x, z, reach) => {
+  // `near` (the knot board round): a cluster's own middle. Its members are scored from the warden's distance to that middle,
+  // so among them the one nearest the middle of his view wins (the peg the crosshair is on), not the one nearest him; with
+  // each peg's own distance, aimed at an outer knot from 1.5 m before the board, the next one in won.
+  const consider = (cand, x, z, reach, near = null) => {
     const dx = x - pl.x; const dz = z - pl.z; const d = Math.hypot(dx, dz);
     if (d > reach) return;
     const cos = d < 0.25 ? 1 : (dx * fx + dz * fz) / d;
     if (cos < ic.cone) return;
-    const score = d * (2 - cos);
+    const score = (near ? Math.hypot(near.x - pl.x, near.z - pl.z) : d) * (2 - cos);
     if (score >= bestD) return;
     bestD = score;
     best = { ...cand, x, z };
@@ -221,8 +249,11 @@ export function focusOf(sim) {
   const zone = zoneAt(pl.x, pl.z); const open = !w.under;
 
   if (open && (zone === 'quay' || zone === 'pier')) consider({ kind: 'elijah', verb: 'speak' }, PLACES.gangwayFoot.x, PLACES.gangwayFoot.z, DOCK_SPEAK_REACH);
+  // the knot board round: the ship chandler, beside his board, from the quay alone (not from the inn's doorway or the pier)
+  // ...and only when he is looked at: within CHANDLER_CONE (20 degrees), not the whole cone, so the knot board beside him is not taken for him from 3 m
+  if (open && zone === 'quay') { const dx = CHANDLER.x - pl.x; const dz = CHANDLER.z - pl.z; const d = Math.hypot(dx, dz); if (d < 0.25 || (dx * fx + dz * fz) / d >= CHANDLER_CONE) consider({ kind: 'chandler', verb: 'speak' }, CHANDLER.x, CHANDLER.z, CHANDLER_REACH); }
   if (w.stage < 2) {
-    for (const peg of KNOT_PEGS) consider({ kind: 'knot', verb: 'take', name: peg.name }, peg.x, peg.z, ic.reach);
+    for (const peg of KNOT_PEGS) consider({ kind: 'knot', verb: 'take', name: peg.name }, peg.x, peg.z, ic.reach, KNOT_MIDDLE);
     for (const spot of LAY_SPOTS) consider({ kind: 'lay', verb: 'take', key: spot.key }, spot.x, spot.z, ic.reach);
   }
   for (const c of CLIPPINGS) {
@@ -247,9 +278,6 @@ export function focusOf(sim) {
   // Ned: looked at, from the pier's top (he stands beside the mark; it was anywhere within 7 m of the mark, whichever way the warden faced), and not mid-round, when Speak does nothing
   if (w.stage < 1 && !w.contest.active && open && zone === 'pier') consider({ kind: 'ned', verb: 'speak' }, PLACES.nedStand.x, PLACES.nedStand.z, DOCK_SPEAK_REACH);
   if (best) return best;
-  if (!w.proofs.log && w.harpoon.stands && w.harpoon.stands.target === 'boat') {
-    return { kind: 'boat', verb: 'haul', x: PLACES.logBoat.x, z: PLACES.logBoat.z };
-  }
   if (!w.proofs.log && within(pl, PLACES.logBoat.x, PLACES.logBoat.z, ic.reach + 2)) {
     return { kind: 'boatFar', verb: null, x: PLACES.logBoat.x, z: PLACES.logBoat.z };
   }
@@ -258,6 +286,12 @@ export function focusOf(sim) {
     return { kind: 'glass', verb: w.glass.nailed ? 'nailIt' : 'lowerGlass', x: PLACES.mast.x, z: PLACES.mast.z };
   }
   return null;
+}
+
+/** The log's boat's haul, or null: offered whenever the iron stands in her and the log is not yet in (it was offered only when nothing else was in focus). */
+function boatHaulFocus(w) {
+  if (w.proofs.log || !w.harpoon.stands || w.harpoon.stands.target !== 'boat') return null;
+  return { kind: 'boat', verb: 'haul', x: PLACES.logBoat.x, z: PLACES.logBoat.z };
 }
 
 // ---- interact (E) ----------------------------------------------------------------------------
@@ -284,6 +318,13 @@ function speakPeleg(sim, events) {
   }
   speak(sim, 'peleg', 'peleg3', events);
   signOn(sim, events);
+}
+
+/** The knot board round: the ship chandler's two lines (script.js chandler1, chandler2), the first once, then the second each time. */
+function speakChandler(sim, events) {
+  const t = talkState(sim, 'chandler');
+  if (t.at === 0) { speak(sim, 'chandler', 'chandler1', events); t.at = 1; return; }
+  speak(sim, 'chandler', 'chandler2', events);
 }
 
 function signOn(sim, events) {
@@ -332,6 +373,7 @@ export function interact(sim, focus, events) {
     return;
   }
   if (focus.kind === 'peleg') { speakPeleg(sim, events); return; }
+  if (focus.kind === 'chandler') { speakChandler(sim, events); return; }
   if (focus.kind === 'ned') {
     if (w.contest.active) return; // a round is already live: fire throws, Speak does nothing mid-round
     startContestAt(sim, events);
@@ -429,23 +471,20 @@ function stepHarpoonFlight(sim, dt, events) {
       finishWardenThrow(sim, true, events, q);
       return;
     }
-    if (p.y <= missY(p.x, p.z)) {
+    if (ironDown(from ? from.y : Infinity, p)) {
       landHarpoon(w.harpoon, p, 'ground');
       finishWardenThrow(sim, false, events, p);
       return;
     }
     return;
   }
-  if (!w.proofs.log && w.harpoon.held === 'own') {
-    const boat = PLACES.logBoat;
-    if (Math.hypot(p.x - boat.x, p.z - boat.z) <= 1.2) {
-      landHarpoon(w.harpoon, p, 'boat');
-      events.push({ type: 'harpoonStick' });
-      return;
-    }
+  if (!w.proofs.log && w.harpoon.held === 'own' && inLogBoat(p)) {
+    landHarpoon(w.harpoon, p, 'boat');
+    events.push({ type: 'harpoonStick' });
+    return;
   }
   if (w.scare.armed && !w.scare.played && w.scare.surfaceT > 0) {
-    const burst = w.scare; // P5: placed relative to the warden at arming time (stepScare), not a fixed world point
+    const burst = w.scare; // the reveal point, fixed when the reveal begins (stepScare): where it is drawn
     if (Math.hypot(p.x - burst.x, p.z - burst.z) <= 2.5) {
       landHarpoon(w.harpoon, p, 'monster');
       events.push({ type: 'harpoonRing' });
@@ -453,10 +492,21 @@ function stepHarpoonFlight(sim, dt, events) {
       return;
     }
   }
-  if (p.y <= missY(p.x, p.z)) {
+  if (ironDown(from ? from.y : Infinity, p)) {
     landHarpoon(w.harpoon, p, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
   }
+}
+
+/**
+ * sea-3 log-nautilus: an iron over the log's boat. Her footprint (dockmap.js LOG_BOAT, 5.6 m by 1.5 m, moored along z) and
+ * 0.3 m about it, or within 1.2 m of her middle as before: a throw at her bow or stern from the landing sticks, as one at
+ * her middle from the pier's top always did.
+ */
+function inLogBoat(p) {
+  const B = LOG_BOAT;
+  if (Math.hypot(p.x - B.x, p.z - B.z) <= 1.2) return true;
+  return Math.abs(p.x - B.x) <= B.beam / 2 + 0.3 && Math.abs(p.z - B.z) <= B.len / 2 + 0.3;
 }
 
 /** The point of segment a-b nearest c. */
@@ -510,38 +560,119 @@ function stepDunk(sim, dt, events) {
   }
 }
 
-/** P5 (R8, "so it is seen"): where the scare breaks the surface, placed off the warden's own
- * position and facing at the moment it arms - between burstNear and burstFar metres out, dead
- * ahead (the middle of the view), not dockmap.js's fixed burstSpot.
- * The dock round's follow-up (DP3a): always in open water. With the sea 3.05 m below the dock a
- * point dead ahead can lie under the pier, its landing, the quay or the Pequod's hull; such a
- * point is moved to the nearest open water (dockmap.js nearestOpenWater), never nearer the
- * warden than SCARE_KEEP metres. This one point is where the creature is drawn and what a
- * thrown iron is tested against. */
-export const SCARE_KEEP = 3;
-export function placeScareBurst(pl, cfg) {
-  const dist = (cfg.scare.burstNear + cfg.scare.burstFar) / 2;
-  const at = nearestOpenWater(pl.x - Math.sin(pl.yaw) * dist, pl.z - Math.cos(pl.yaw) * dist, pl, SCARE_KEEP);
-  return { x: at.x, z: at.z };
+/**
+ * sea-3 log-nautilus (the owner, 2026-11-30: "the nautils scare is too quick. it shoud be impressive more so than the
+ * jumpscare ... an impressive view while the usere is faced that way and given time to wonder what it is"): the
+ * Nautilus is a slow reveal now, not a jump scare (docs/features/sea-3-nautilus-reveal/beat-sheet.md). After the log it
+ * arms; after cfg.scare.delayAfterLog seconds of calm it waits for the warden's look: it begins only when he stands on
+ * the pier's top or the landing and his look (pitch and all, within cfg.scare.lookCone degrees) takes in a reveal point
+ * in open water (placeReveal). Until then, every cueEvery seconds from cueAfter, a soft cue invites him (nautilusStir:
+ * the gulls go quiet and lift away, a groan through the piles); nothing is in the water behind his back. Then the
+ * phases run on their own clock, whatever he does: hint, rise, hold, sink (cfg.scare's seconds), and it is played.
+ * waves.scare: { armed, played, t (seconds since armed), phase (null | 'wait' | 'hint' | 'rise' | 'hold' | 'sink' |
+ * 'done'), phaseT, x, z (the reveal point: where it is drawn and what a thrown iron is tested against), nx, nz (its
+ * nose's heading, fixed when it begins), surfaceT (seconds left on the surface: > 0 through rise, hold and sink, so the
+ * monster hit and the gulls read it as they did), cues, nextCue, stirred (the invitation or the reveal has begun) }.
+ */
+export const REVEAL_PHASES = Object.freeze(['hint', 'rise', 'hold', 'sink']);
+const REVEAL_TURN = (20 * Math.PI) / 180; // its axis turned this far off square to the look, nose toward the warden: broadside, with the bow's depth
+const REVEAL_LIES = Object.freeze([[1, REVEAL_TURN], [-1, REVEAL_TURN], [1, 2 * REVEAL_TURN], [-1, 2 * REVEAL_TURN]]); // which way round it lies, and how far off square: 20 degrees, else 40
+
+/** The 3-D unit look of the warden (yaw and pitch, as fireHarpoon's throw). */
+function lookOf(pl) {
+  const cp = Math.cos(pl.pitch || 0);
+  return { x: -Math.sin(pl.yaw) * cp, y: Math.sin(pl.pitch || 0), z: -Math.cos(pl.yaw) * cp };
+}
+
+/**
+ * Where the reveal may lie for a warden at pl looking along pl.yaw, or null: { x, z, nx, nz }. Searched at cfg.scare.dist
+ * metres, then 3 m nearer, 3 and 6 m farther, each from dead ahead outward to cfg.scare.spread degrees either side, lying
+ * broadside either way round (20 degrees off square, nose toward him), else 40 degrees off; the first place where the whole body (cfg.scare.length by cfg.scare.beam, a metre about it) lies in open water (dockmap.js
+ * openWaterAt) and the ship's hull hides none of it (scareSeenFrom). Pure and the same every time.
+ */
+export function placeReveal(pl, cfg) {
+  const S = cfg.scare; const hl = S.length / 2 + 1; const hb = S.beam / 2 + 0.8;
+  const step = (5 * Math.PI) / 180; const n = Math.round(((S.spread || 25) * Math.PI) / 180 / step);
+  for (const d of [S.dist, S.dist - 3, S.dist + 3, S.dist + 6]) {
+    for (let k = 0; k <= 2 * n; k++) {
+      const a = pl.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
+      const lx = -Math.sin(a); const lz = -Math.cos(a); // the line from the warden to it
+      const x = pl.x + lx * d; const z = pl.z + lz * d;
+      for (const [side, turn] of REVEAL_LIES) { // square to the line (either way round), turned toward him; more end-on only where broadside will not fit
+        const nx = side * lz * Math.cos(turn) - lx * Math.sin(turn); const nz = -side * lx * Math.cos(turn) - lz * Math.sin(turn);
+        if (bodyInOpenWater(x, z, nx, nz, hl, hb) && [-1, -0.5, 0, 0.5, 1].every((u) => [-1, 1].every((v) => scareSeenFrom(pl, x + nx * u * hl - nz * v * hb, z + nz * u * hl + nx * v * hb)))) return { x, z, nx, nz };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The harbour the reveal may lie in: dockmap.js SCARE_SEA was cut for the old 5.4 m creature 6 to 9 m out, and stops 24 m
+ * past the pier's end; the water plane runs on far beyond it (sea.js, 800 m), so the 22 m creature may lie out to z -80.
+ */
+const REVEAL_SEA = Object.freeze({ minX: SCARE_SEA.minX - 20, maxX: SCARE_SEA.maxX + 20, minZ: -80, maxZ: SCARE_SEA.maxZ });
+/** True when the body's rectangle (middle x, z; nose nx, nz; half length hl, half beam hb) lies wholly in the harbour (REVEAL_SEA) and touches none of SCARE_KEEP_OUT: the separating-axis test, exact for two rectangles. */
+function bodyInOpenWater(x, z, nx, nz, hl, hb) {
+  const ex = Math.abs(nx) * hl + Math.abs(nz) * hb; const ez = Math.abs(nz) * hl + Math.abs(nx) * hb; // its bounding box's half sizes
+  const A = REVEAL_SEA; if (x - ex < A.minX || x + ex > A.maxX || z - ez < A.minZ || z + ez > A.maxZ) return false;
+  for (const r of SCARE_KEEP_OUT) {
+    if (x + ex <= r.minX || x - ex >= r.maxX || z + ez <= r.minZ || z - ez >= r.maxZ) continue; // apart along x or z
+    const cx = (r.minX + r.maxX) / 2 - x; const cz = (r.minZ + r.maxZ) / 2 - z; const hx = (r.maxX - r.minX) / 2; const hz = (r.maxZ - r.minZ) / 2;
+    if (Math.abs(cx * nx + cz * nz) >= hl + hx * Math.abs(nx) + hz * Math.abs(nz)) continue; // apart along its length
+    if (Math.abs(-cx * nz + cz * nx) >= hb + hx * Math.abs(nz) + hz * Math.abs(nx)) continue; // apart across its beam
+    return false;
+  }
+  return true;
+}
+
+/** The reveal point the warden is looking at now, or null: he is on the pier's top or the landing, and the point lies within cfg.scare.lookCone of his look, pitch and all (the eye to the water there). */
+export function revealInView(sim) {
+  const { cfg, player: pl } = sim;
+  const under = floorZoneAt(pl.x, pl.z, pl.y || 0).under;
+  const where = under === 'underPier' ? 'landing' : !under && zoneAt(pl.x, pl.z) === 'pier' ? 'pier' : null;
+  if (!where) return null;
+  const at = placeReveal(pl, cfg);
+  if (!at) return null;
+  const L = lookOf(pl); const ey = (pl.y || 0) + cfg.player.eyeHeight;
+  const dx = at.x - pl.x; const dy = SEA_Y - ey; const dz = at.z - pl.z; const d = Math.hypot(dx, dy, dz);
+  const cos = (dx * L.x + dy * L.y + dz * L.z) / d;
+  return cos >= Math.cos((cfg.scare.lookCone * Math.PI) / 180) ? at : null;
+}
+
+/** Seconds each reveal phase lasts (cfg.scare). */
+export function revealLength(cfg, phase) {
+  return phase === 'hint' || phase === 'rise' || phase === 'hold' || phase === 'sink' ? cfg.scare[phase] : 0;
 }
 
 function stepScare(sim, dt, events) {
   const { cfg, waves: w } = sim;
-  if (w.proofs.log && !w.scare.armed) {
-    w.scare.armed = true;
-    Object.assign(w.scare, placeScareBurst(sim.player, cfg));
+  const sc = w.scare; const S = cfg.scare;
+  if (w.proofs.log && !sc.armed) Object.assign(sc, { armed: true, t: 0, phase: 'wait', phaseT: 0, cues: 0, nextCue: S.delayAfterLog + S.cueAfter, stirred: false, surfaceT: 0 });
+  if (!sc.armed || sc.played) return;
+  sc.t += dt;
+  if (sc.phase === 'wait') {
+    if (sc.t < S.delayAfterLog) return;
+    const at = revealInView(sim);
+    if (at) {
+      Object.assign(sc, at, { phase: 'hint', phaseT: 0, stirred: true });
+      events.push({ type: 'nautilusStir', x: sc.x, z: sc.z, hint: true });
+      return;
+    }
+    if (sc.t >= sc.nextCue) { sc.nextCue += S.cueEvery; sc.cues += 1; sc.stirred = true; events.push({ type: 'nautilusStir', cue: sc.cues }); }
+    return;
   }
-  if (!w.scare.armed || w.scare.played) return;
-  w.scare.t += dt;
-  if (w.scare.t >= cfg.scare.delayAfterLog && w.scare.surfaceT <= 0 && w.scare.t < cfg.scare.delayAfterLog + 0.01) {
-    w.scare.surfaceT = cfg.scare.surfaceTime;
-    events.push({ type: 'scare' });
-    addEntry(sim, 'dockScare', events);
+  sc.phaseT += dt;
+  for (let i = 0; i < 4 && sc.phase !== 'done' && sc.phaseT >= revealLength(cfg, sc.phase); i++) {
+    sc.phaseT -= revealLength(cfg, sc.phase);
+    const next = REVEAL_PHASES[REVEAL_PHASES.indexOf(sc.phase) + 1] || 'done';
+    sc.phase = next;
+    if (next === 'rise') { events.push({ type: 'nautilusRise', x: sc.x, z: sc.z }); addEntry(sim, 'dockScare', events); }
   }
-  if (w.scare.surfaceT > 0) {
-    w.scare.surfaceT -= dt;
-    if (w.scare.surfaceT <= 0) w.scare.played = true;
-  }
+  if (sc.phase === 'done') { sc.played = true; sc.surfaceT = 0; sc.phaseT = 0; return; }
+  // seconds left on the surface (rise, hold and sink): the monster hit (stepHarpoonFlight) and the gulls read it
+  if (sc.phase === 'hint') sc.surfaceT = 0;
+  else { let left = revealLength(cfg, sc.phase) - sc.phaseT; for (let k = REVEAL_PHASES.indexOf(sc.phase) + 1; k < 4; k++) left += revealLength(cfg, REVEAL_PHASES[k]); sc.surfaceT = Math.max(1e-6, left); }
 }
 
 const PROOF_HINTS = ['plainDockKnot', 'plainDockLay'];

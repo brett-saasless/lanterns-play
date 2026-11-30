@@ -60,7 +60,7 @@ export const NAMES = f({
  * The dock's three speaker names (approved 2026-11-21). Kept apart from NAMES:
  * tests/journal.test.js pins script.NAMES to the shipped seven exactly.
  */
-export const DOCK_NAMES = f({ elijah: 'Elijah', ned: 'Ned Land', peleg: 'Captain Peleg' });
+export const DOCK_NAMES = f({ elijah: 'Elijah', ned: 'Ned Land', peleg: 'Captain Peleg', chandler: 'The Chandler' }); // (the knot board round, for the owner's review: the ship chandler beside his board)
 
 /** Renfield's lines, by key (the decisions record's text, unchanged). */
 export const LINES = f({
@@ -145,7 +145,9 @@ export const DOCK_LINES = f({
   elijahGreet1: { who: 'elijah', text: 'Shipmates, have ye shipped in that ship?' },
   elijahGreet2: { who: 'elijah', text: 'Anything down there about your souls?' },
   elijah1: { who: 'elijah', text: 'No papers yet? Then hear me. Three things Peleg asks of a green hand, and this wharf holds all three.' },
-  elijah2: { who: 'elijah', text: 'First, the loop that will not slip and will not jam. It has held drowning men. Look where rope is sold.' },
+  // the knot board round (the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"), for the owner's review: Elijah's pointer names the
+  // board and where it stands. It ended "Look where rope is sold."
+  elijah2: { who: 'elijah', text: 'First, the loop that will not slip and will not jam. It has held drowning men. Look on the chandler\'s board, by the Spouter-Inn\'s door.' },
   elijah3: { who: 'elijah', text: 'Second, your share. The harpooneer takes the fat lay and the miser offers the thin one. Yours lies between.' },
   elijah4: { who: 'elijah', text: 'Third, a book that has been where ye are going. It lies in a boat that goes nowhere, under the boards ye stand on.' },
   elijah5: { who: 'elijah', text: 'Once ye have signed, there is gold wants nailing. A tower, a flame, a cock that crows. Find all three at once.' },
@@ -160,6 +162,10 @@ export const DOCK_LINES = f({
   pelegLayFat: { who: 'peleg', text: 'The ninetieth? That is a harpooneer\'s lay. Put it back.' },
   pelegLayThin: { who: 'peleg', text: 'The seven hundred and seventy-seventh. That is Bildad\'s joke. Put it back.' },
   peleg3: { who: 'peleg', text: 'Bowline, three hundredth lay, and a log with salt in it. Sign there. Thy kit goes in the chest.' },
+  // the knot board round, for the owner's review: the ship chandler beside his board (dock.js speakChandler: the first once, then the second each time).
+  // He points at the board and at the bowline's work without naming it. (No "lad": the dock never names the warden's sex, tests/dock.test.js.)
+  chandler1: { who: 'chandler', text: 'Peleg\'ll want a knot that holds a man and never jams. Take your pick off my board, green hand.' },
+  chandler2: { who: 'chandler', text: 'Every knot on that board has its trade. Only one ties a loop you could lower a drowning man in, and untie after.' },
 });
 
 /**

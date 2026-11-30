@@ -114,8 +114,13 @@ export const DOCK_CONFIG = deepFreeze({
   // The three proofs (R6): which knot and which lay ticket is right (Melville ch. 16, the 300th).
   proofs: { knot: 'bowline', lay: 'lay300' },
 
-  // The scare under the pier (R8, Numbers).
-  scare: { delayAfterLog: 1.0, surfaceTime: 1.6, burstNear: 6, burstFar: 9 },
+  // The Nautilus (R8; sea-3 log-nautilus, docs/features/sea-3-nautilus-reveal/beat-sheet.md): a slow reveal that waits for
+  // the warden's look, not a jump scare. delayAfterLog: seconds of calm after the log before anything may begin. cueAfter,
+  // cueEvery: the soft invitation (nautilusStir) if he never looks. lookCone: degrees about his look the reveal point must
+  // fall within. dist, spread: metres out along his look, degrees either side searched. length, beam: the creature's
+  // size in metres (engine/nautilus.js draws it at this length). hint, rise, hold, sink: each phase's seconds; foam: the
+  // seconds its ring and slick linger after (the engine's). (It was { delayAfterLog: 1.0, surfaceTime: 1.6, burstNear: 6, burstFar: 9 }.)
+  scare: { delayAfterLog: 2.5, cueAfter: 8, cueEvery: 20, lookCone: 30, dist: 16, spread: 25, length: 22, beam: 6.9, hint: 3.5, rise: 5.0, hold: 9.0, sink: 4.5, foam: 5.0 },
 
   // The tavern's hush (R7, Numbers).
   tavern: { hushWithin: 3, murmurBack: 2 },

@@ -12,7 +12,7 @@
 // itself), and the foam lies at the feet of the pier's piles, the quay's faces and the hull's deeper waterline.
 
 import * as THREE from 'three';
-import { SWELL, SCARE, ringAt, sprayCard, sprayAt } from './dockart.js';
+import { SWELL, SCARE, sprayCard, sprayAt } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
 import { NED_IRON } from '../logic/dock.js';
 import { PLACES, DECK, UNDER_PIER, SEA_Y } from '../logic/dockmap.js';
@@ -68,6 +68,8 @@ export function createSea(tier, parent) {
   geo.rotateX(-Math.PI / 2);
   const uniforms = {
     uTime: { value: 0 }, uHarbourZ: { value: 0 }, uFoam: { value: null }, uVertex: { value: desktop ? 1 : 0 }, uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
+    // sea-3 log-nautilus: the reveal on the water (revealWater): A the body's middle and nose, B its half length's straight run, half beam, shade, bulge; C rings (radius out from its outline, strength, spacing) and foam
+    uRevA: { value: new THREE.Vector4(0, 0, 1, 0) }, uRevB: { value: new THREE.Vector4(0, 0, 0, 0) }, uRevC: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   let mask = null;
   try {
@@ -82,6 +84,12 @@ export function createSea(tier, parent) {
   const wave = (w, k) => `vec2(${Math.sin(rad(w.dirDeg)).toFixed(4)}, ${Math.cos(rad(w.dirDeg)).toFixed(4)}) * ${((2 * Math.PI) / w.len).toFixed(5)} * ${k}`;
   const swellFn = `
     uniform float uTime; uniform float uHarbourZ; uniform float uVertex; uniform sampler2D uFoam; uniform vec4 uRing;
+    uniform vec4 uRevA; uniform vec4 uRevB; uniform vec4 uRevC;
+    // sea-3 log-nautilus: metres outside the creature's outline on the water (a long stadium: its straight run, its beam's round ends); negative within
+    float revCap(vec2 p) {
+      vec2 d = p - uRevA.xy; float u = dot(d, uRevA.zw); float v = dot(d, vec2(-uRevA.w, uRevA.z));
+      return length(vec2(max(abs(u) - uRevB.x, 0.0), v)) - uRevB.y;
+    }
     // height and its slope in x, z from the two crossing sines (amplitude SWELL.amp each)
     vec3 swellAt(vec2 p) {
       vec2 ka = ${wave(A, '1.0')}; vec2 kb = ${wave(B, '1.0')};
@@ -100,7 +108,9 @@ export function createSea(tier, parent) {
       .replace('#include <common>', `#include <common>\n varying vec2 vWP;\n${swellFn}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 wp4 = modelMatrix * vec4(transformed, 1.0); vWP = wp4.xz;
-        transformed.y += uVertex * swellAt(wp4.xz).x;`);
+        transformed.y += uVertex * swellAt(wp4.xz).x;
+        // sea-3 log-nautilus: the water bulges over the body as it comes up (the desktop tier's moving plane; the phone tier's is flat)
+        transformed.y += uVertex * uRevB.w * 0.35 * (1.0 - smoothstep(-3.0, 3.0, revCap(wp4.xz)));`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n varying vec2 vWP;\n${swellFn}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -113,6 +123,11 @@ export function createSea(tier, parent) {
         // the scare's wake ring: one ring in the water's own surface (centre, radius, strength), half strength like all foam
         float rd = abs(distance(vWP, uRing.xy) - uRing.z);
         foam = max(foam, uRing.w * (1.0 - smoothstep(0.08, 0.3, rd)) * step(0.001, uRing.w));
+        // sea-3 log-nautilus: the reveal's slick rings and wake (up to three, out from its outline) and its pale foam slick
+        float revD = revCap(vWP);
+        if (uRevC.y > 0.0) for (int i = 0; i < 3; i++) { float rr = uRevC.x - float(i) * uRevC.z; if (rr > 0.0 && (i == 0 || uRevC.z > 0.0)) foam = max(foam, uRevC.y * (1.0 - 0.3 * float(i)) * (1.0 - smoothstep(0.12, 0.5, abs(revD - rr)))); }
+        foam = max(foam, uRevC.w * (1.0 - smoothstep(-1.5, 3.0, revD)) * (0.55 + 0.45 * sin(vWP.x * 2.3 + uTime * 0.7) * sin(vWP.y * 1.9 - uTime * 0.5)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.022, 0.024), 0.8 * uRevB.z * (1.0 - smoothstep(-3.0, 3.0, revD))); // the long shadow beneath: the water darkens over the body
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(PLATE_PAPER).toArray().map((v) => v.toFixed(3)).join(',')}), 0.5 * foam);
         // the last ${SWELL.fadeLast} m of the plane lighten toward fog grey so no edge shows (plane: x +-400, z -600 to 200)
         vec2 ee = min(vWP - vec2(-400.0, -600.0), vec2(400.0, 200.0) - vWP);
@@ -124,6 +139,7 @@ export function createSea(tier, parent) {
         gl_FragColor.rgb = mix(gl_FragColor.rgb, seaUnfogged, ${LANE.clear.toFixed(2)} * seaLane);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 sw = swellAt(vWP);
+        sw.yz *= 1.0 - 0.85 * uRevB.z * (1.0 - smoothstep(-3.0, 3.0, revCap(vWP))); // the slick: the swell lies flat over it
         // sea-3: the flat phone plane takes a stronger slope so its swell still shades (no mark is added, only shape)
         float slopeK = mix(11.0, 6.0, uVertex);
         normal = normalize(mat3(viewMatrix) * normalize(vec3(-sw.y * slopeK, 1.0, -sw.z * slopeK)));`);
@@ -286,18 +302,39 @@ export function createSea(tier, parent) {
     for (let i = 0; i < 3; i++) if (jolt[i] >= 0) { jolt[i] += Math.max(0, dt || 0); if (jolt[i] > 1) jolt[i] = -1; }
     if (cfgRef) poseBarrels(cfgOf(cfgRef), sim && sim.waves && Number.isFinite(sim.time) ? sim.time : t);
     const pl = sim && sim.player; const px = pl ? pl.x : 0; const pz = pl ? pl.z : 0;
-    // the burst: spray from the creature's back, the ring from its place
-    const on = scare && scare.on; const T = on ? scare.T : -1;
-    const ring = on ? ringAt(T) : { r: 0, a: 0 };
-    uniforms.uRing.value.set(on ? scare.x : 0, on ? scare.z : 0, ring.r, ring.a);
-    if (on && ring.a > 0 && inStage(scare.x, scare.z)) drawRing(scare.x, scare.z, ring.r, ring.a); else wakeMesh.visible = false;
-    const baseY = SEA_Y; // the spray rises from the sea, wherever the creature breaks it
+    // sea-3 log-nautilus: the reveal on the water (nautilus.js state, dockart.js revealWater), and the first nBurst cards: bubbles
+    // through the hint and the going, water sheeting off its flanks through the rise and the hold's first seconds
+    const on = scare && scare.on && scare.water; const W = on ? scare.water : null;
+    uniforms.uRing.value.set(0, 0, 0, 0);
+    if (on) {
+      const cx = scare.x + scare.nx * (W.slide || 0); const cz = scare.z + scare.nz * (W.slide || 0);
+      uniforms.uRevA.value.set(cx, cz, scare.nx, scare.nz);
+      uniforms.uRevB.value.set(Math.max(0, scare.hl - scare.hb), scare.hb, W.shade, W.bulge);
+      uniforms.uRevC.value.set(W.ringR, W.ringA, W.ringGap, W.foam);
+    } else { uniforms.uRevB.value.set(0, 0, 0, 0); uniforms.uRevC.value.set(0, 0, 0, 0); }
+    wakeMesh.visible = false;
+    const sx = -(on ? scare.nz : 0); const sz = on ? scare.nx : 0; // across the body
+    const baseY = SEA_Y; const big = on ? 0.5 + 0.5 * (scare.scale || 1) : 1; // the cards are drawn to the creature's scale
     for (let i = 0; i < nBurst; i++) {
-      const c = plans[i]; const p = on ? sprayAt(c, T) : null;
-      if (!p) { cards.setMatrixAt(i, zero); continue; }
-      const x = scare.x + scare.ax * c.u * 2.4 - scare.az * (c.lat + p.side); const z = scare.z + scare.az * c.u * 2.4 + scare.ax * (c.lat + p.side);
-      so.position.set(x, baseY + 1.2 + p.dy, z); so.rotation.set(0, Math.atan2(px - x, pz - z), 0); so.scale.setScalar(c.size * p.k); so.updateMatrix();
-      cards.setMatrixAt(i, so.matrix);
+      const c = plans[i]; let shown = false;
+      if (on) {
+        const T = scare.T || 0; const ph = scare.phase; const per = 0.7 + 0.5 * ((c.born / 0.45) % 1); const age = (T + c.born * 3.1) % per; const f = age / per;
+        const cx = scare.x + scare.nx * ((ph === 'hint' ? W.slide : scare.slide) || 0); const cz = scare.z + scare.nz * ((ph === 'hint' ? W.slide : scare.slide) || 0);
+        if (ph === 'hint' || ph === 'sink' || (ph === 'done' && scare.tail < 1.5)) { // bubbles breaking the surface over it
+          const u = c.u * scare.hl * 0.8; const v = c.lat * scare.hb * (ph === 'hint' ? 1.0 : 2.0);
+          const x = cx + scare.nx * u + sx * v; const z = cz + scare.nz * u + sz * v; const k = Math.sin(Math.PI * f) * (ph === 'hint' ? W.shade : 1);
+          so.position.set(x, baseY + 0.05 + 0.22 * Math.sin(Math.PI * f), z); so.scale.setScalar(c.size * big * (ph === 'hint' ? 0.55 : 0.8) * k); shown = k > 0.02;
+          so.rotation.set(0, Math.atan2(px - x, pz - z), 0);
+        } else if (ph === 'rise' || (ph === 'hold' && T < 3)) { // water sheeting off its flanks and back as it lifts, falling to the sea
+          const fade = ph === 'hold' ? Math.max(0, 1 - T / 3) : Math.min(1, T / 0.8);
+          const u = c.u * scare.hl * 0.92; const side = i % 2 ? 1 : -1; const v = side * scare.hb * (0.75 + 0.2 * Math.abs(c.lat));
+          const top = Math.max(baseY + 0.2, scare.backY - 0.35 * scare.scale); const drop = 0.5 * 9 * (age * 1.1) * (age * 1.1);
+          const y = top - drop; const x = cx + scare.nx * u + sx * (v + side * 0.6 * age); const z = cz + scare.nz * u + sz * (v + side * 0.6 * age);
+          if (y > baseY) { so.position.set(x, y, z); so.scale.setScalar(c.size * big * 1.2 * fade * Math.min(1, (y - baseY) / 0.3 + 0.2)); so.rotation.set(0, Math.atan2(px - x, pz - z), 0); shown = fade > 0.02; }
+        }
+      }
+      if (!shown) { cards.setMatrixAt(i, zero); continue; }
+      so.updateMatrix(); cards.setMatrixAt(i, so.matrix);
     }
     // splashes: a new standing iron in water (or on a barrel) starts one
     const h = sim && sim.waves && sim.waves.harpoon; const st = h && h.stands;

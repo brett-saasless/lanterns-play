@@ -432,6 +432,16 @@ export const TAVERN_PATHS = f([
 export const TAVERN_BARKEEP = f({ x: -20.9, z: 3.14, yaw: 0, foot: { r: 0.3, h: 1.8 } });
 
 /**
+ * The ship chandler (the knot board round; the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"): he stands on the
+ * quay beside his knot board, between it and his own shop door (the inn's east face at z 5.8), half turned from the quay
+ * toward the board (yaw 0 faces -z; -PI/2 faces the quay, +x). `foot` is his footprint: solid (dockProps below, through
+ * the kit). He keeps 0.8 m and more off the walking line from the spawn to the inn's door and off the line from the inn's
+ * door to the shop window (tests/knotboard.test.js). dock.js offers him to E from the quay alone; engine/chandlery.js
+ * draws him at the same place.
+ */
+export const CHANDLER = f({ x: -13.5, z: 5.75, yaw: -Math.PI / 2 + 0.45, foot: { r: 0.3, h: 1.8 } });
+
+/**
  * The Spouter-Inn's bar (the follow-up, DP4a iv: it was drawn and could be walked through): its top's own footprint,
  * overhang and all - 3.2 m long, centred on the lay tickets' spike (x -20), from its front edge 0.25 m behind the spike
  * to its back edge at z 3.0 - and 1.05 m high, where engine/tavern.js draws it. Solid (dockProps below, through the
@@ -441,7 +451,7 @@ export const TAVERN_BARKEEP = f({ x: -20.9, z: 3.14, yaw: 0, foot: { r: 0.3, h: 
  */
 export const TAVERN_BAR = f({ rect: R(-21.6, -18.4, 2.25, 3.0), h: 1.05 });
 
-/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; then the tavern's chimney breast, its bar, and last the barkeep. */
+/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; the ship chandler; then the tavern's chimney breast, its bar, and last the barkeep. */
 export function dockProps() {
   return [
     aabb(-14.6, -13.4, 3.4, 4.6, 1.6, 'knotBoard'),
@@ -459,6 +469,8 @@ export function dockProps() {
     aabb(PLACES_FORE.x - 0.3, PLACES_FORE.x + 0.3, PLACES_FORE.z - 0.3, PLACES_FORE.z + 0.3, 0.4, 'foreMast'),
     aabb(PLACES_MIZZEN.x - 0.3, PLACES_MIZZEN.x + 0.3, PLACES_MIZZEN.z - 0.3, PLACES_MIZZEN.z + 0.3, 0.4, 'mizzenMast'),
     aabb(PLACES_BELL.x - 0.4, PLACES_BELL.x + 0.4, PLACES_BELL.z - 0.2, PLACES_BELL.z + 0.2, 1.6, 'bell'),
+    // the knot board round: the ship chandler beside his board (CHANDLER), a man's footprint through the kit's footBox
+    footBox(CHANDLER.x, CHANDLER.z, CHANDLER.foot, CHANDLER.yaw, 'chandler', { id: 'chandler' }),
     // the critic fix round: the tavern's chimney breast on the west wall (TAVERN_HEARTH), solid like the wall it stands on
     aabb(TAVERN_HEARTH.rect.minX, TAVERN_HEARTH.rect.maxX, TAVERN_HEARTH.rect.minZ, TAVERN_HEARTH.rect.maxZ, TAVERN_HEARTH.h, 'hearth'),
     // the follow-up (DP4a iv): the bar itself
@@ -507,9 +519,15 @@ export const CLIPPINGS = f([
 /** The knot board's six pegs, named (the right one is the bowline), each on its own peg. */
 export const KNOTS = f(['bowline', 'reef', 'sheetbend', 'clove', 'figureeight', 'granny']);
 
-/** Each peg's place, left to right along the board (PLACES.knotBoard). */
+/**
+ * Each peg's place, left to right along the board as the warden sees it from the quay (PLACES.knotBoard). The knot board
+ * round (the owner, 2026-11-30: "the knots are hard to find ... the box where they are kept does not give any indication
+ * they are there"): the board hangs on the stand's quay face (+x, the stand's box ends at x -13.4) and faces the quay, so
+ * its pegs run along z, 0.3 m apart, and each knot hangs 0.1 m proud of the stand (x -13.3), where engine/chandlery.js
+ * draws it. Left to right looking west is +z to -z. They ran along x at z 4 before, through the stand, and were never drawn.
+ */
 export const KNOT_PEGS = f(KNOTS.map((name, i) => ({
-  name, x: PLACES.knotBoard.x - 0.75 + i * 0.3, z: PLACES.knotBoard.z,
+  name, x: PLACES.knotBoard.x + 0.7, z: PLACES.knotBoard.z + 0.75 - i * 0.3,
 })));
 
 /** The three lay tickets on the bar's spike (the 300th is right: Melville ch. 16). */
