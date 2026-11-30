@@ -3,7 +3,7 @@
 // read the one value and no random number is drawn. Ned Land's throws are fixed (hit, hit, miss);
 // the tally of barrels hit; win on three of three, a loss costs nothing and restarts. Pure.
 
-import { PLACES } from './dockmap.js';
+import { PLACES, SEA_Y } from './dockmap.js';
 
 const MARK = PLACES.contestMark;
 
@@ -14,6 +14,13 @@ const MARK = PLACES.contestMark;
  * hit as it was; the warden's aim turns about 2.1, 1.4 and 1.1 degrees off the line for the 8, 12 and 16 m casks.
  */
 export const CASK_SIDE = Object.freeze([-0.3, 0.3, -0.3]);
+
+/**
+ * The height a cask's middle rides at, before its bob (the dock round; the owner, 2026-11-30: the sea lies 10 ft below
+ * the dock): 0.08 m over the sea's surface, which is where it rode over the old surface (y 0 over a sea at -0.08).
+ * The casks float on the new surface, 2.97 m lower than they did; their places, bob, drift and hit radius are as they were.
+ */
+export const CASK_FLOAT = SEA_Y + 0.08;
 
 /** A fresh contest: round 0, nothing thrown yet. */
 export function createContest() {
@@ -35,7 +42,7 @@ export function startContest(c) {
  * The barrel of `round` (0 to 2) at sim time `t`: its place, bobbing up and down
  * (cfg.contest.bobPeriod, bobAmplitude) and, past the nearest, drifting side to side
  * (cfg.contest.drift[round] each way, over driftPeriod) about its own place CASK_SIDE[round] to the
- * side of the throwing line. y is the bob alone (height above the water); the hit test (dock.js,
+ * side of the throwing line. y is CASK_FLOAT and the bob (the cask rides on the sea, SEA_Y); the hit test (dock.js,
  * against harpoon.stepFlight's position) uses x, y, z and cfg.contest.hitRadius.
  */
 export function barrelAt(round, t, cfg) {
@@ -44,7 +51,7 @@ export function barrelAt(round, t, cfg) {
   const bob = Math.sin((2 * Math.PI * t) / C.bobPeriod) * C.bobAmplitude;
   const amt = C.drift[round] || 0;
   const drift = amt > 0 ? Math.sin((2 * Math.PI * t) / C.driftPeriod) * amt : 0;
-  return { x: MARK.x + (CASK_SIDE[round] || 0) + drift, y: bob, z: MARK.z - dist };
+  return { x: MARK.x + (CASK_SIDE[round] || 0) + drift, y: CASK_FLOAT + bob, z: MARK.z - dist };
 }
 
 /** Ned's throw for the current round (cfg.contest.nedHits[round]): records the hit and whether his iron stands in the barrel. */

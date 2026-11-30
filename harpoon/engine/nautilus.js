@@ -20,13 +20,14 @@
 // middle 1.0 s, slide 1.2 m.
 
 import * as THREE from 'three';
-import { glowAt, FLASH, SCARE, scarePose, BAR, dockTier } from './dockart.js';
+import { glowAt, FLASH, SCARE, scarePose, BAR, dockTier, scareSeat } from './dockart.js';
+import { SEA_Y } from '../logic/dockmap.js';
 
 const VERNE_BRASS = 0xb08a3c;
 const ARC_WHITE = 0xcfe9ff;
 const HALF_L = 2.7; const HALF_H = 0.62; const HALF_W = 0.85; // metres
 const YAW_OFF = Math.PI / 4; // seen end-on a long back reads as a ball: the axis turns 45 degrees off the line to the warden, so the length shows and still fits the 6 m stage
-const HIDDEN_Y = -3.0; // the hull's centre when fully under, relative to the stage floor of -2.4 (the carried stand-in's own depth)
+const HIDDEN_Y = SEA_Y - 0.6; // the hull's centre when fully under: 0.6 m below the sea's surface (the dock round: it was 0.6 m below the stage's floor, which stood for the water under the pier)
 const LAP = 0.03; // each plate stands this proud of the next at its fore edge (UI direction: a plate lap 30 mm)
 const BACK_LAP = 0.02; // the lengthwise lap at the turn of the back
 const BACK_TURN = 0.95; // radians from the top where the back's strake laps over the side's
@@ -214,27 +215,29 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
     if (!sc.played && sc.surfaceT > 0) { T = Math.max(0, Math.min(surface, surface - sc.surfaceT)); sawActive = true; tail = 0; }
     else if (sc.played && sawActive) { tail += Math.max(0, dt || 0); T = surface + tail; if (T > SCARE.tail) { sawActive = false; T = -1; } }
     if (T < 0) { hide(); return state; }
-    state.on = true; state.T = T; state.x = sc.x; state.z = sc.z;
+    // the dock round: it breaks the surface in open water. Where the logic's burst falls under the landing, the pier or the ship, it is drawn beside them (dockart.js scareSeat)
+    const seat = scareSeat(sc.x, sc.z);
+    state.on = true; state.T = T; state.x = seat.x; state.z = seat.z; state.moved = seat.moved;
     // the long axis: warden to burst, nose toward the warden
     let dx = 0; let dz = -1;
-    if (pl) { const ex = sc.x - pl.x; const ez = sc.z - pl.z; const l = Math.hypot(ex, ez); if (l > 0.01) { dx = ex / l; dz = ez / l; } }
+    if (pl) { const ex = seat.x - pl.x; const ez = seat.z - pl.z; const l = Math.hypot(ex, ez); if (l > 0.01) { dx = ex / l; dz = ez / l; } }
     const pose = T <= surface ? scarePose(T, surface) : null;
     state.active = !!pose;
     group.visible = !!pose;
     if (!pose) return state;
     const yaw = Math.atan2(dz, -dx) + YAW_OFF; pivot.rotation.y = yaw;
     state.ax = Math.cos(yaw); state.az = -Math.sin(yaw); // the nose, along the axis
-    pivot.position.set(sc.x + state.ax * pose.slide, HIDDEN_Y + pose.rise, sc.z + state.az * pose.slide);
+    pivot.position.set(seat.x + state.ax * pose.slide, HIDDEN_Y + pose.rise, seat.z + state.az * pose.slide);
     hull.rotation.x = pose.roll; // rolls over about its own length
     const g = glowAt('scare', T, reduced);
     lensMat.emissiveIntensity = 2.6 * (g / FLASH.scare.full);
     brassMat.emissiveIntensity = glowAt('scare', T, reduced) * BAR.creature.brassCatch; // R21: the brass catch follows the scare envelope and its reduced cap (peak 4.0 or 2.0, times 0.12)
     if (light) {
-      light.position.set(pivot.position.x + state.ax * 1.2 + state.az * 1.5, -1.95, pivot.position.z + state.az * 1.2 - state.ax * 1.5); // low, ahead of the nose: it lights the plates from beneath
+      light.position.set(pivot.position.x + state.ax * 1.2 + state.az * 1.5, SEA_Y + 0.45, pivot.position.z + state.az * 1.2 - state.ax * 1.5); // low, ahead of the nose: it lights the plates from beneath
       light.color.setHex(ARC_WHITE); light.distance = 9;
       light.intensity = glowAt('scare', T, reduced) * Math.PI;
     }
-    pr.y = pivot.position.y; pr.roll = pose.roll; pr.slide = pose.slide; pr.glow = g;
+    pr.y = pivot.position.y; pr.seaY = SEA_Y; pr.seatX = seat.x; pr.seatZ = seat.z; pr.seatMoved = seat.moved; pr.roll = pose.roll; pr.slide = pose.slide; pr.glow = g;
     return state;
   }
   return {

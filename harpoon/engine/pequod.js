@@ -14,7 +14,7 @@
 // About 14 draws from the quay and 23 on deck (8 more in the sun's shadow pass).
 
 import * as THREE from 'three';
-import { DECK, DECK_Y, POOP_Y, FC_Y, POOP_BREAK_Z, FC_BREAK_Z, GANGWAY, POOP_LADDER, FC_LADDER, PLACES, dockProps } from '../logic/dockmap.js';
+import { DECK, DECK_Y, POOP_Y, FC_Y, POOP_BREAK_Z, FC_BREAK_Z, GANGWAY, POOP_STAIRS, CABIN_DOOR, FC_LADDER, PLACES, dockProps, SEA_Y } from '../logic/dockmap.js';
 import { SAILS, SAIL_DRY, sailDrop, coinHoldK, sunGainAt, SUN_RISE, COIN_GLOW, rampHeightAt, ATMO, lodBand, shipSection } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, planking, chamfer, moulding } from './engraving.js';
 import { sectionGeometry, lodFade, ownClone, createLod, paint, mergePainted, meanTone } from './distance.js';
@@ -148,7 +148,13 @@ const flatOf = (list) => list.reduce((n, g) => n + (g.userData && g.userData.fla
 const WATERWAY = 0.15; // the covering board at the deck's edge stands this far above the deck: the hull's planking stops there
 const TOP = DECK_Y + WATERWAY; // the planking's top amidships (the ship round: above it is an open rail, not a bulwark)
 const RAIL_H = 0.9; // the rail's cap above the covering board
-const HULL_Y0 = -0.6;
+// The dock round (the owner, 2026-11-30: the sea lies 10 ft below the dock; "keep the ship's deck" where it is and
+// "extend her hull down"): her keel line goes down with the water, 0.52 m under the surface as it was (it was -0.6
+// under a sea at -0.08), so she shows 6.25 m of side from the water to the deck where she showed 3.3. Above HULL_KNEE
+// her form is the one she had, metre for metre (hullT below); under it the same turn of the bilge is drawn out over
+// the new depth, so the side falls nearly plumb from the wale and tucks in 0.75 m by the waterline.
+const OLD_Y0 = -0.6; const HULL_KNEE = 0.88;
+const HULL_Y0 = SEA_Y - 0.52;
 const WX = X0 - HULL_OUT; const EX = X1 + HULL_OUT; const BOW_Z = Z0 - HULL_OUT; // the logic's box: its outer faces
 const MID_X = (WX + EX) / 2; const HALF = (EX - WX) / 2;
 const flatSection = (y1) => [[0, HULL_Y0], [0, y1]];
@@ -202,16 +208,28 @@ const capY = (z) => topsideAt(z) + RAIL_H;
 /** The forecastle deck's height (level: the logic's FC_Y). */
 const fcY = () => FC_Y;
 /** The section's offset from the box's side at height fraction t (0 keel line, 1 covering board): a smooth curve through HULL.section. */
-function sectionOff(t) {
+/**
+ * A height fraction of the deep hull (0 the new keel line, 1 the covering board) as the fraction the form's own curves
+ * were drawn to (0 the old keel line, 0.6 m under the quay's level). Above HULL_KNEE the two are the same height, so her
+ * topsides, wale, sheer, stem and stern are unchanged; below it the old bilge (keel line to the knee) is spread over the
+ * new depth, on a square root so most of the turn stays low, near the water.
+ */
+function hullT(t) {
+  const y = HULL_Y0 + Math.max(0, Math.min(1, t)) * (TOP - HULL_Y0);
+  if (y >= HULL_KNEE) return (y - OLD_Y0) / (TOP - OLD_Y0);
+  return ((HULL_KNEE - OLD_Y0) / (TOP - OLD_Y0)) * Math.sqrt(Math.max(0, (y - HULL_Y0) / (HULL_KNEE - HULL_Y0)));
+}
+function sectionOff(t0) {
+  const t = hullT(t0);
   const P = HULL.section; const n = P.length - 1; const f = Math.max(0, Math.min(1, t)) * n; const i = Math.min(n - 1, Math.floor(f)); const u = f - i;
   const p1 = P[i]; const p2 = P[i + 1]; const p0 = i > 0 ? P[i - 1] : 2 * p1 - p2; const p3 = i + 2 <= n ? P[i + 2] : 2 * p2 - p1;
   return 0.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (3 * p1 - p0 - 3 * p2 + p3) * u * u * u);
 }
-const stemZAt = (t) => STEM_Z + HULL.stemRake * Math.pow(1 - Math.min(1, t), 1.6); // the raked stem: where the hull ends at height fraction t
-const entranceStartAt = (t) => BOW_Z + HULL.flare * Math.pow(1 - t, 1.2); // where the side starts to sweep in, at t
+const stemZAt = (t) => STEM_Z + HULL.stemRake * Math.pow(1 - Math.min(1, hullT(t)), 1.6); // the raked stem: where the hull ends at height fraction t
+const entranceStartAt = (t) => BOW_Z + HULL.flare * Math.pow(1 - hullT(t), 1.2); // where the side starts to sweep in, at t
 const sternBody = (t) => HALF + sectionOff(t) - STERN_IN; // half the stern's breadth at t, before the quarters turn
 const T_HS = HALF - STERN_IN - HULL.quarter; // half the transom's width at the covering board
-const transomZ = (x, t) => Z1 - HULL.transomRake * (1 - Math.min(1, t)) - HULL.transomCrown * Math.min(1.1, ((x - MID_X) / T_HS) ** 2);
+const transomZ = (x, t) => Z1 - HULL.transomRake * (1 - Math.min(1, hullT(t))) - HULL.transomCrown * Math.min(1.1, ((x - MID_X) / T_HS) ** 2);
 const transomEdgeZ = (t) => transomZ(MID_X + sternBody(t) - HULL.quarter, t);
 /** Half the hull's breadth at z, at height fraction t. */
 function hullHalf(z, t) {
@@ -241,8 +259,8 @@ function sideStations(phone) {
   const ne = phone ? 7 : 11; for (let k = 1; k <= ne; k++) out.push((t) => BOW_Z + (stemZAt(t) - BOW_Z) * (k / ne));
   return out;
 }
-/** The strakes' edges as height fractions, from just under the water (0.15 m down: the sea stands at -0.08 m) in even strakes to the covering board. Nothing is drawn below that: nobody sees it (the fix round's trade). */
-function strakeRows(n) { const t0 = (-0.15 - HULL_Y0) / (TOP - HULL_Y0); const r = []; for (let s = 0; s <= n; s++) r.push(t0 + (1 - t0) * (s / n)); return r; }
+/** The strakes' edges as height fractions, from just under the water (0.07 m under the sea's surface, SEA_Y) in even strakes to the covering board. Nothing is drawn below that: nobody sees it (the fix round's trade). The dock round: the same count of strakes covers the deeper side, so each is broader; the plank map tiles by height, so the planks drawn on them are the width they were. */
+function strakeRows(n) { const t0 = (SEA_Y - 0.07 - HULL_Y0) / (TOP - HULL_Y0); const r = []; for (let s = 0; s <= n; s++) r.push(t0 + (1 - t0) * (s / n)); return r; }
 const TRANSOM_COLS = (phone) => (phone ? 3 : 5);
 /**
  * The hull's columns round her whole outline, as one unbroken run: from the stem down the west side, round the west
@@ -448,8 +466,10 @@ function railRuns(phone) {
     run(fe, Math.max(fe, o.n - 4), FC_Y, fcTop), // the forecastle's east rail
   ];
   // the two breastworks: across the poop's break and the forecastle's, each with a gap at its ladder
-  const across = (z, y, lad) => { const h = railHalfAt(z); const mk = (x0, x1) => ({ pts: [[x0, z], [x1, z]], out: null, deck: y, base: () => y + 0.04, straight: true }); return [mk(MID_X - h, lad.rect.minX), mk(lad.rect.maxX, MID_X + h)]; };
-  runs.push(...across(POOP_BREAK_Z, POOP_Y, POOP_LADDER), ...across(FC_BREAK_Z, FC_Y, FC_LADDER));
+  // (the dock round: the poop's has two gaps, one at the head of each companion stair)
+  const across = (z, y, gaps) => { const h = railHalfAt(z); const mk = (x0, x1) => ({ pts: [[x0, z], [x1, z]], out: null, deck: y, base: () => y + 0.04, straight: true });
+    const out = []; let x = MID_X - h; for (const g of gaps) { out.push(mk(x, g.rect.minX)); x = g.rect.maxX; } out.push(mk(x, MID_X + h)); return out; };
+  runs.push(...across(POOP_BREAK_Z, POOP_Y, POOP_STAIRS), ...across(FC_BREAK_Z, FC_Y, [FC_LADDER]));
   return runs;
 }
 /** A turned rail stanchion, `h` tall, standing at the origin (open at both ends: the covering board and the cap close them). */
@@ -500,6 +520,39 @@ function ladderGeometry(lad, phone) {
   for (let j = 1; j < lad.treads; j++) { const y = top - j * lad.rise; const z0 = lad.head + dir * (j - 1) * lad.run; const z1 = lad.head + dir * j * lad.run; T.push(slab('timber', r.minX + 0.04, r.maxX - 0.04, y - 0.04, y, Math.min(z0, z1) + 0.02, Math.max(z0, z1) - 0.02)); }
   return T;
 }
+/**
+ * A companion stair as timber (the dock round; the owner, 2026-11-30: "two stairs going up to it, one on each side, instead
+ * of ladders"): the logic's own stair (dockmap.js POOP_STAIRS: twelve rises on a 0.26 m going, 38 degrees, smooth), drawn
+ * as a proper ship's stair - two deep stringers, eleven treads with open risers and a landing board at its head, and a
+ * hand-rail down each side on newel posts. Each tread's top is the height the warden's feet are at as he crosses its middle.
+ * Each tread is a top, a nosing and an underside (no back or ends: six triangles, where a box is twelve): the deck's view, which
+ * holds both stairs, has no triangles to spare. Two newels a side.
+ */
+export const STAIR_RAIL = 0.92;
+const LEAN_TREADS = true;
+function stairGeometry(st, phone) {
+  const T = []; const r = st.rect; const top = st.top; const dir = st.dir; const foot = top - st.treads * st.rise;
+  const zHead = st.head + dir * st.landing; const zFoot = st.head + dir * (st.landing + st.treads * st.run);
+  const zAt = (m) => st.head + dir * m; const x0 = r.minX + 0.05; const x1 = r.maxX - 0.05;
+  for (const x of [r.minX + 0.03, r.maxX - 0.03]) {
+    T.push(strand('timber', [x, foot + 0.02, zFoot], [x, top - 0.06, zHead], 0.085, 4)); // the stringer
+    T.push(strand('timber', [x, foot + STAIR_RAIL, zFoot], [x, top + STAIR_RAIL, zHead], 0.034, 4)); // the hand-rail, on the pitch (it meets the breastwork's own rail at the head)
+    const posts = [[foot, zFoot], [top, zHead]]; // a newel at its foot and at its head
+    for (const [y, z] of posts) T.push(strand('timber', [x, y, z], [x, y + STAIR_RAIL + 0.03, z], 0.042, 4));
+  }
+  const quad = (a, b, c, d) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...d], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, (x1 - x0) / TILE.timber, 0, (x1 - x0) / TILE.timber, 0.3, 0, 0.3], 2)); g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals(); return g; };
+  for (let j = 1; j < st.treads; j++) { // open risers: nothing stands between one tread and the next
+    const y = top - j * st.rise; const za = zAt(st.landing + (j - 0.55) * st.run); const zb = zAt(st.landing + (j + 0.55) * st.run);
+    if (LEAN_TREADS) T.push(quad([x0, y, zb], [x1, y, zb], [x1, y, za], [x0, y, za]), quad([x0, y - 0.06, zb], [x1, y - 0.06, zb], [x1, y, zb], [x0, y, zb]), quad([x0, y - 0.06, za], [x1, y - 0.06, za], [x1, y - 0.06, zb], [x0, y - 0.06, zb])); // its top, its nosing and its underside (seen from the deck below, a stair shows the undersides of its treads)
+    else T.push(slab('timber', x0, x1, y - 0.045, y, Math.min(za, zb), Math.max(za, zb)));
+  }
+  T.push(slab('timber', x0, x1, top - 0.045, top, Math.min(st.head, zAt(st.landing + 0.45 * st.run)), Math.max(st.head, zAt(st.landing + 0.45 * st.run)))); // the landing board at its head
+  return T;
+}
+/** A stair's tread heights, top tread first (probe and tests). */
+export function stairTreads(st) { const out = []; for (let j = 1; j < st.treads; j++) out.push(st.top - j * st.rise); return out; }
+/** The stair's pitch, degrees. */
+export function stairPitch(st) { return Math.atan2(st.rise, st.run) * 180 / Math.PI; }
 /** The ladders' tread heights above their lower deck, top tread first (probe and tests). */
 export function ladderTreads(lad) { const out = []; for (let j = 1; j < lad.treads; j++) out.push(lad.top - j * lad.rise); return out; }
 
@@ -507,9 +560,14 @@ function timberGeometry(phone) {
   const T = [];
   // the two breaks (the ship round): a panelled bulkhead across the ship under each raised deck's forward or after edge,
   // from the main deck up to that deck, as wide as the hull is there
-  for (const [z, y, d] of [[POOP_BREAK_Z, POOP_Y, 1], [FC_BREAK_Z, FC_Y, -1]]) { const h = hullHalfBreadthAt(z) - 0.03; T.push(box('timber', MID_X - h, MID_X + h, DECK_Y, y, Math.min(z, z + d * 0.1), Math.max(z, z + d * 0.1))); }
-  // the two ladders, and the open rail's stanchions, mid rail and covering board
-  T.push(...ladderGeometry(POOP_LADDER, phone), ...ladderGeometry(FC_LADDER, phone));
+  // (the dock round: the poop's is the captain's cabin's forward bulkhead now, 2.44 m high, with the doorway for its double doors
+  // left open in the middle of it (dockmap.js CABIN_DOOR); cabin.js hangs the doors and builds the room behind)
+  { const z = FC_BREAK_Z; const h = hullHalfBreadthAt(z) - 0.03; T.push(box('timber', MID_X - h, MID_X + h, DECK_Y, FC_Y, z - 0.1, z)); }
+  { const z = POOP_BREAK_Z; const h = hullHalfBreadthAt(z) - 0.03; const D = CABIN_DOOR.rect;
+    T.push(box('timber', MID_X - h, D.minX, DECK_Y, POOP_Y, z, z + 0.1), box('timber', D.maxX, MID_X + h, DECK_Y, POOP_Y, z, z + 0.1), box('timber', D.minX, D.maxX, DECK_Y + CABIN_DOOR.h, POOP_Y, z, z + 0.1)); }
+  // the poop's two companion stairs and the forecastle's ladder, and the open rail's stanchions, mid rail and covering board
+  for (const st of POOP_STAIRS) T.push(...stairGeometry(st, phone));
+  T.push(...ladderGeometry(FC_LADDER, phone));
   T.push(...railGeometry(phone).timber);
   // the sails addendum: the fore mast and the mizzen, their tops, the fore yards, the spanker's gaff and boom
   T.push(...barkSpars(phone));
@@ -653,7 +711,7 @@ function ropeGeometry(phone) {
   for (const [a, b] of JIB_STAYS()) R.push(line('tarredRope', a, b, 0.024, 4));
   R.push(line('tarredRope', FORE_TOP, [MID_X, STEM_HEAD_Y(), STEM_Z + 0.2], 0.03, 4));
   R.push(line('tarredRope', MIZ_TOP, [MAST.x, DECK_Y + 6.4, MAST.z], 0.024, 4));
-  R.push(line('tarredRope', bs(0.86), [MID_X, 0.5, stemZAt((0.5 - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], 0.03, 4)); // the bobstay, bowsprit to the stem above the water
+  R.push(line('tarredRope', bs(0.86), [MID_X, BOBSTAY_Y, stemZAt((BOBSTAY_Y - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], 0.03, 4)); // the bobstay, bowsprit to the stem above the water
   // the best bower, catted on the west bow (the pier's side): shank, stock, crown and arms, hung from the cathead on its ring
   { const zc = BOW_Z - 3.2; const ax = MID_X - (hullHalfBreadthAt(zc) + 0.8); const ay = fcTop(zc) + 0.02; const sd = phone ? 4 : 6;
     R.push(line('tarredRope', [ax, ay, zc], [ax, ay - 0.3, zc], 0.02, 4));
@@ -900,7 +958,7 @@ function farShip(phone, tone) {
   put(tone.plank, forecastleDeck(true), poopDeck(true));
   const T = [];
   for (const [z, y, d] of [[POOP_BREAK_Z, POOP_Y, 1], [FC_BREAK_Z, FC_Y, -1]]) { const h = hullHalfBreadthAt(z) - 0.03; T.push(slab('timber', MID_X - h, MID_X + h, DECK_Y, y, Math.min(z, z + d * 0.1), Math.max(z, z + d * 0.1))); }
-  for (const lad of [POOP_LADDER, FC_LADDER]) for (const x of [lad.rect.minX + 0.04, lad.rect.maxX - 0.04]) T.push(strand('timber', [x, DECK_Y, lad.head + lad.dir * (lad.landing + (lad.treads - 1) * lad.run)], [x, lad.top, lad.head], 0.05, 3));
+  for (const lad of [...POOP_STAIRS, FC_LADDER]) for (const x of [lad.rect.minX + 0.04, lad.rect.maxX - 0.04]) T.push(strand('timber', [x, DECK_Y, lad.head + lad.dir * (lad.landing + (lad.treads - (lad.smooth ? 0 : 1)) * lad.run)], [x, lad.top, lad.head], 0.05, 3));
   // the mast, its top and cap, the three yards, the bowsprit
   const mast = new THREE.CylinderGeometry(0.18, 0.3, 12, phone ? 5 : 6); mast.translate(MAST.x, DECK_Y + 6, MAST.z); T.push(mast);
   T.push(slab('timber', MAST.x - 0.74, MAST.x + 0.74, DECK_Y + 6.43, DECK_Y + 6.5, MAST.z - 0.55, MAST.z + 0.7));
@@ -942,7 +1000,7 @@ function farShip(phone, tone) {
   const bs = (f) => BOWSPRIT[0].map((v, i) => v + (BOWSPRIT[1][i] - v) * f);
   for (const [a, b] of JIB_STAYS()) L.push(line('tarredRope', a, b, r, 3));
   L.push(line('tarredRope', FORE_TOP, [MID_X, STEM_HEAD_Y(), STEM_Z + 0.2], r * 1.2, 3), line('tarredRope', MIZ_TOP, [MAST.x, DECK_Y + 6.4, MAST.z], r, 3));
-  L.push(line('tarredRope', bs(0.86), [MID_X, 0.5, stemZAt((0.5 - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], r * 1.2, 3));
+  L.push(line('tarredRope', bs(0.86), [MID_X, BOBSTAY_Y, stemZAt((BOBSTAY_Y - HULL_Y0) / (railY(STEM_Z) - HULL_Y0)) - 0.2], r * 1.2, 3));
   for (const x of G_POST_X) { // the manropes, post to post (their sag is under a pixel from where this is drawn)
     const pts = ropePts(x, phone);
     for (let k = 0; k + 1 < pts.length; k++) MR.push(line('tarredRope', pts[k], pts[k + 1], phone ? 0.04 : 0.026, 3));
@@ -962,12 +1020,14 @@ function farShip(phone, tone) {
 // carved border and a row of carved marks (no readable word: the house rule), and under it four dark lights, each in a
 // lighter frame with a glazing bar up and across.
 export const STERN_PAINT = Object.freeze({
-  board: Object.freeze({ half: 2.05, y0: 3.86, y1: 4.2, tone: [0.56, 0.52, 0.41], ink: [0.05, 0.04, 0.035] }),
-  lights: Object.freeze({ at: Object.freeze([-1.74, -0.58, 0.58, 1.74]), half: 0.33, y0: 3.26, y1: 3.75, frame: 0.05, bar: 0.014, glass: [0.012, 0.016, 0.022], wood: [0.36, 0.33, 0.26] }),
+  board: Object.freeze({ half: 2.05, y0: 5.12, y1: 5.46, tone: [0.56, 0.52, 0.41], ink: [0.05, 0.04, 0.035] }), // the dock round: under the taffrail of the taller poop (it was 3.86 to 4.2)
+  lights: Object.freeze({ at: Object.freeze([-1.74, -0.58, 0.58, 1.74]), half: 0.42, y0: 4.1, y1: 4.9, // the dock round: the captain's cabin's stern lights, where its windows are from inside (cabin.js): 0.9 to 1.7 m over its floor (they were 0.49 m high at 3.26)
+    frame: 0.05, bar: 0.014, glass: [0.012, 0.016, 0.022], wood: [0.36, 0.33, 0.26] }),
 });
 /** K1: where her two rope fenders hang over the stern (x, metres), one toward each quarter. */
 export const STERN_FENDERS = Object.freeze([6.55, 11.45]);
-export const BOOT = Object.freeze({ top: 0.33, x0: 3.55, dark: 0.36, salt: 0.3 });
+export const BOOT = Object.freeze({ top: SEA_Y + 0.41, x0: 3.55, dark: 0.36, salt: 0.3 }); // the dock round: 0.41 m over the sea's surface, as it was (0.33 over a sea at -0.08)
+const BOBSTAY_Y = SEA_Y + 0.58; // where the bobstay meets the stem, above the water (it was 0.5 over the old sea)
 function hullPaint(mat) {
   const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
   const base = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
@@ -1159,9 +1219,9 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
   // windlass between its bitts, the bowsprit's heel bitts, and the ship's bell in a belfry at the forward end of its walk.
   const cut = (kind, x0, x1, y0, y1, z0, z1, c) => (phone ? slab(kind, x0, x1, y0, y1, z0, z1) : chamfer(kind, x0, x1, y0, y1, z0, z1, c)); // the phone tier's are plain
   const nStile = phone ? 4 : 6;
-  for (const [z, y, d, lad] of [[POOP_BREAK_Z, POOP_Y, -1, POOP_LADDER], [FC_BREAK_Z, FC_Y, 1, FC_LADDER]]) { // d: the way the bulkhead faces (toward the main deck)
+  for (const [z, y, d, gaps] of [[POOP_BREAK_Z, POOP_Y, -1, [...POOP_STAIRS, CABIN_DOOR]], [FC_BREAK_Z, FC_Y, 1, [FC_LADDER]]]) { // d: the way the bulkhead faces (toward the main deck); gaps: no stile stands behind a stair or a ladder, nor in the cabin's doorway
     const h = hullHalfBreadthAt(z) - 0.45;
-    for (let i = 0; i < nStile; i++) { const x = MID_X - h + 2 * h * (i / (nStile - 1)); if (x > lad.rect.minX - 0.1 && x < lad.rect.maxX + 0.1) continue; DT.push(cut('timber', x - 0.07, x + 0.07, DECK_Y, y - 0.02, Math.min(z, z + d * 0.06), Math.max(z, z + d * 0.06), 0.015)); }
+    for (let i = 0; i < nStile; i++) { const x = MID_X - h + 2 * h * (i / (nStile - 1)); if (gaps.some((g) => x > g.rect.minX - 0.1 && x < g.rect.maxX + 0.1)) continue; DT.push(cut('timber', x - 0.07, x + 0.07, DECK_Y, y - 0.02, Math.min(z, z + d * 0.06), Math.max(z, z + d * 0.06), 0.015)); }
     DT.push(cut('timber', MID_X - h - 0.3, MID_X + h + 0.3, y - 0.03, y + 0.05, z - 0.13, z + 0.13, 0.02)); // the coaming along the break's head
   }
   const wz = BOW_Z - 2.0; const wy = FC_Y;
@@ -1265,7 +1325,7 @@ export function buildPequod(parent, cfg, tier, { mats = {}, sun = null, compassF
       // the ship round: open rails (how many stanchions), the raised decks' heights above the main deck, each ladder's treads, the stern's beam as a share of the midship beam
       // the sails addendum: three masts, the sails by kind, the boats, the new canvas's and the lines' counts, how the canvas hangs and stirs
       masts: 3, squareSails: mainSails(phone) + dry.count.square, jibs: dry.count.jibs, spanker: dry.count.spanker, gaffTopsail: dry.count.gaffTopsail, whaleboats: BOATS.length, canvasHungTris: tris(canvasMesh.geometry), lineSegments: lineList.length, sailHung: HUNG, sailStirPeriod: SAIL_DRY.period, sailStirAmp: SAIL_DRY.amp, sailStirNow: Math.sin(stir.value) * SAIL_DRY.amp,
-      railStanchions, railOpen: 1, poopUp: POOP_Y - DECK_Y, forecastleUp: FC_Y - DECK_Y, poopTreads: ladderTreads(POOP_LADDER).length, forecastleTreads: ladderTreads(FC_LADDER).length, sternBeamShare: (HALF - STERN_IN) / HALF, hullCutouts: 0,
+      railStanchions, railOpen: 1, poopUp: POOP_Y - DECK_Y, forecastleUp: FC_Y - DECK_Y, poopTreads: stairTreads(POOP_STAIRS[0]).length, poopStairs: POOP_STAIRS.length, poopStairPitch: stairPitch(POOP_STAIRS[0]), poopStairWide: POOP_STAIRS[0].rect.maxX - POOP_STAIRS[0].rect.minX, cabinDoorWide: CABIN_DOOR.rect.maxX - CABIN_DOOR.rect.minX, cabinDoorHigh: CABIN_DOOR.h, forecastleTreads: ladderTreads(FC_LADDER).length, sternBeamShare: (HALF - STERN_IN) / HALF, hullCutouts: 0,
       // the manropes' drawn width (the dark core and its lit edge), and where the lowest span between two posts hangs, for the pass's width read
       ropeWide: ropeWidth(phone), ropeX0: G_POST_X[0], ropeX1: G_POST_X[1], ropeZ: (ropeSpan[0] + ropeSpan[1]) / 2, ropeY: (ropeTop(ropeSpan[0]) + ropeTop(ropeSpan[1])) / 2 - ROPE_SAG_AT(phone) - ROPE_R(phone), ropeSagM: ROPE_SAG_AT(phone), ropeSides: 4, ropeDraws: 1,
       sternFenders: STERN_FENDERS.length, bootTopM: BOOT.top, sternLights: STERN_PAINT.lights.at.length, sternBoard: 1, binnacleW: BIN.w, boatDraws: 1, plankRun: PLANK_RUN, sparSides: 8,

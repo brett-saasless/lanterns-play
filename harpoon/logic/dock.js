@@ -12,8 +12,12 @@
 // events and sim fields.
 
 import {
-  PLACES, CLIPPINGS, KNOT_PEGS, LAY_SPOTS, KNOTS, LAY_TICKETS, inWater, zoneAt, floorZoneAt,
+  PLACES, CLIPPINGS, KNOT_PEGS, LAY_SPOTS, KNOTS, LAY_TICKETS, inWater, zoneAt, floorZoneAt, SEA_Y,
+  TAVERN_LEAF, tavernLeafBoxes, tavernDoorHolds,
+  DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds,
 } from './dockmap.js';
+import { leafAngle } from './solidkit.js';
+import { swingStep } from './solidkit.js';
 import { DOCK_NOTICE_TEMPLATES, DOCK_KNOT_NAMES, DOCK_LAY_NAMES } from './script.js';
 import { createHarpoon, aim as aimHarpoon, throwIron, stepFlight, land as landHarpoon, startHaul, stepHaul } from './harpoon.js';
 import { createContest, startContest, barrelAt, nedThrow, wardenThrow, finished as contestFinished, tally } from './contest.js';
@@ -29,7 +33,12 @@ import { seatCarry } from './journey.js';
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 const DOCK_SPEAK_REACH = 7;
 const MARK_RADIUS = 3; // metres of the contest mark the warden must stand within to throw its iron
-const WATER_Y = -0.3; // below this, a thrown iron that struck nothing has gone into the sea (a miss)
+// Below this, a thrown iron that struck nothing has gone into the sea (a miss): 0.22 m under the sea's surface, as it
+// was under the old surface (-0.3 under a sea at -0.08). The dock round: the sea lies at SEA_Y, 3.05 m below the dock.
+const WATER_Y = SEA_Y - 0.22;
+const GROUND_Y = -0.3; // ...and over the quay, the pier, the inn or the ship it has struck the ground where it always did
+/** The height at which an iron that struck nothing has landed, at (x, z): the ground's over the plan, the sea's over open water. */
+const missY = (x, z) => (zoneAt(x, z) ? GROUND_Y : WATER_Y);
 
 /** A fresh dock state (resetSim). */
 export function createDock(cfg, rng = () => 0.5) {
@@ -48,6 +57,7 @@ export function createDock(cfg, rng = () => 0.5) {
     log: [],
     hints: { proofsIdle: 0, proofsRung: false, glassIdle: 0, glassRung: 0 },
     scene: null, // the cast-off scene; the scare plays inline (status stays 'playing')
+    focus: null, // what E would act on this frame (stepDock; the use prompt reads it)
     latch: null,
     under: null,
     notice: null,
@@ -55,6 +65,9 @@ export function createDock(cfg, rng = () => 0.5) {
     boatFarSeen: false,
     dunkCool: 0,
     hush: 0, // the tavern's murmur (R7, Numbers): 0 full, 1 hushed; see stepTavernHush
+    door: { p: 0, settle: 0, hold: 0, angle: 0 }, // the Spouter-Inn's leaves (stepDoor): p 0 shut to 1 open, the rebound's seconds left, the dwell's, and the angle they stand at
+    cabinDoor: { p: 0, settle: 0, hold: 0, angle: 0 }, // the captain's cabin's two leaves, the same
+    tier: 'main', // which of the poop's two levels the collision is standing for: 'poop' on the poop deck (and the upper half of its stairs), else 'main'
   };
 }
 
@@ -68,15 +81,58 @@ export function dockGround(sim) {
   const w = sim.waves;
   const pl = sim.player;
   const under = floorZoneAt(pl.x, pl.z, pl.y).under;
-  if (under !== w.under) {
-    w.under = under;
+  // the dock round: the poop's deck and the cabin under it share a footprint; above the half height of the poop's stairs the
+  // collision is the poop's (its breastwork, the binnacle), below it the main deck's and the cabin's (the bulkhead, the doors, the furniture)
+  const tier = pl.y > DECK_Y + POOP_TIER_UP ? 'poop' : 'main';
+  if (under !== w.under || tier !== w.tier) {
+    w.under = under; w.tier = tier;
     sim.boxes = dockBoxes(sim.cfg, w);
   }
 }
 
-/** Live collision: the plan's walls, rails and named props - all always solid; nothing swaps by floor on the dock (the stage under the pier and the deck are reached by their own ramps, not a door). */
+/** Live collision: the plan's walls, rails and named props - all always solid; nothing swaps by floor on the dock (the stage under the pier and the deck are reached by their own ramps, not a door) - and the Spouter-Inn's two door leaves at the angle they stand at this frame (the dock round: solid shut, swinging and open, as the castle's are). */
 export function dockBoxes(cfg, w) {
-  return [...cfg.boxes];
+  const poop = !!w && w.tier === 'poop';
+  const out = cfg.boxes.filter((b) => (poop ? !(typeof b.kind === 'string' && b.kind.startsWith('cabin')) : !POOP_ONLY.includes(b.kind)));
+  tavernLeafBoxes(w && w.door ? w.door.angle || 0 : 0, out);
+  if (!poop) cabinLeafBoxes(w && w.cabinDoor ? w.cabinDoor.angle || 0 : 0, out); // the cabin's doors stand under the poop's deck: nothing of them is in the way up there
+  return out;
+}
+const POOP_TIER_UP = 1.3; // metres over the main deck: past this the warden is on the poop's level (the forecastle is 1.2 m up and is not)
+
+/**
+ * The Spouter-Inn's door (the dock round; the owner: "as i walk up", "small bounce"). The leaves open by themselves
+ * while the warden or the mate is near (dockmap.js tavernDoorHolds: 2 m of the doorway's middle, or in a leaf's
+ * sweep), stay open TAVERN_LEAF.dwell seconds after the last of them is clear, then close, with a small rebound off
+ * the stop. They never shut on anyone: nobody is in a leaf's sweep when it starts to close, and anyone who comes
+ * near while it closes sends it open again. The collision list is rebuilt whenever the angle changes, so what stops
+ * the warden is the leaf where it stands. Events: gateOpen as the latch lifts, gateSeal as the leaves come to rest
+ * (the catalogue's own names for a gate's two sounds; dockcues.js gives the dock its door's recipe for each).
+ */
+function stepDoor(sim, dt, events) {
+  const { waves: w, player: pl } = sim;
+  let moved = swingDoor(w, 'door', 'tavern', TAVERN_LEAF, (pl && !pl.dead && tavernDoorHolds(pl.x, pl.z)) || (w.mate && tavernDoorHolds(w.mate.x, w.mate.z)), dt, events);
+  // the captain's cabin (the dock round): the same door, on the ship. It answers only to someone on the main deck's level; a
+  // warden on the poop overhead does not open it. (The mate keeps to the open deck: mate.js walks him on the quay, pier and deck's plan.)
+  const low = pl && !pl.dead && pl.y <= DECK_Y + POOP_TIER_UP && pl.y >= DECK_Y - 0.5;
+  moved = swingDoor(w, 'cabinDoor', 'cabin', CABIN_LEAF, low && cabinDoorHolds(pl.x, pl.z), dt, events) || moved;
+  if (moved) sim.boxes = dockBoxes(sim.cfg, w);
+}
+
+/** One door's swing for a frame (the state lives at w[key]); true when its leaves' angle changed. */
+function swingDoor(w, key, id, L, near, dt, events) {
+  const d = w[key] || (w[key] = { p: 0, settle: 0, hold: 0, angle: 0 });
+  d.hold = near ? L.dwell : Math.max(0, d.hold - dt);
+  const goal = near || d.hold > 0 ? 1 : 0;
+  const before = d.p;
+  d.p = swingStep(d.p, goal, dt, L.opening, L.closing);
+  if (before === 0 && d.p > 0) { d.settle = 0; events.push({ type: 'gateOpen', door: id }); }
+  else if (before > 0 && d.p === 0) { d.settle = L.settle; events.push({ type: 'gateSeal', door: id }); }
+  else if (d.settle > 0) d.settle = Math.max(0, d.settle - dt);
+  const a = leafAngle(d.p || 0, L.open); const angle = d.settle > 0 ? a + L.bounce * Math.sin(Math.PI * (1 - d.settle / L.settle)) : a; // (dockmap.js tavernDoorAngle's own formula, for either door)
+  if (angle === d.angle) return false;
+  d.angle = angle;
+  return true;
 }
 
 // ---- kit -----------------------------------------------------------------------------------
@@ -134,7 +190,8 @@ export function focusOf(sim) {
     best = { ...cand, x, z };
   };
 
-  consider({ kind: 'elijah', verb: 'speak' }, PLACES.gangwayFoot.x, PLACES.gangwayFoot.z, DOCK_SPEAK_REACH);
+  const below = w.under === 'cabin'; // the dock round: in the captain's cabin nobody is spoken to through her deck or her side (Peleg sits on the poop overhead, Elijah stands on the quay astern)
+  if (!below) consider({ kind: 'elijah', verb: 'speak' }, PLACES.gangwayFoot.x, PLACES.gangwayFoot.z, DOCK_SPEAK_REACH);
   if (w.stage < 2) {
     for (const peg of KNOT_PEGS) consider({ kind: 'knot', verb: 'take', name: peg.name }, peg.x, peg.z, ic.reach);
     for (const spot of LAY_SPOTS) consider({ kind: 'lay', verb: 'take', key: spot.key }, spot.x, spot.z, ic.reach);
@@ -143,7 +200,7 @@ export function focusOf(sim) {
     if (w.proofs.clippings.includes(c.key)) continue;
     consider({ kind: 'clipping', verb: 'read', key: c.key }, c.x, c.z, ic.reach);
   }
-  consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
+  if (!below) consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
   if (best) return best;
   if (w.stage < 1 && within(pl, PLACES.contestMark.x, PLACES.contestMark.z, DOCK_SPEAK_REACH)) {
     return { kind: 'ned', verb: 'speak', x: PLACES.contestMark.x, z: PLACES.contestMark.z };
@@ -320,7 +377,7 @@ function stepHarpoonFlight(sim, dt, events) {
       finishWardenThrow(sim, true, events);
       return;
     }
-    if (p.y <= WATER_Y) {
+    if (p.y <= missY(p.x, p.z)) {
       landHarpoon(w.harpoon, p, 'ground');
       finishWardenThrow(sim, false, events);
       return;
@@ -344,7 +401,7 @@ function stepHarpoonFlight(sim, dt, events) {
       return;
     }
   }
-  if (p.y <= WATER_Y) {
+  if (p.y <= missY(p.x, p.z)) {
     landHarpoon(w.harpoon, p, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
   }
@@ -470,10 +527,11 @@ function stepTavernHush(sim, dt) {
   else w.hush = Math.max(target, w.hush - Math.max(0, dt || 0) / tav.murmurBack);
 }
 
-/** One frame (sim.js ENCOUNTERS.dock.step). Order: the scene (handled by sim.js before this runs), flight, hauls, dunk, scare, dawn, hints, mate. */
+/** One frame (sim.js ENCOUNTERS.dock.step). Order: the scene (handled by sim.js before this runs), the inn's door, flight, hauls, dunk, scare, dawn, hints, the focus and E, the glass, the mate. */
 export function stepDock(sim, dt, events, input) {
   const { cfg, waves: w } = sim;
   stepTavernHush(sim, dt);
+  stepDoor(sim, dt, events);
   stepHarpoonFlight(sim, dt, events);
   if (w.harpoon.haul) {
     const done = stepHaul(w.harpoon, dt);
@@ -483,6 +541,14 @@ export function stepDock(sim, dt, events, input) {
   stepScare(sim, dt, events);
   stepDawn(sim, dt);
   stepHints(sim, dt, events);
+  // E (the dock round): what E would act on is set every frame, so the use prompt shows (pages.prompt reads
+  // waves.focus), and a fresh press - input.interact, one-shot from the E key or the touch hand - acts on it; then the
+  // focus is read again so the prompt follows what the press changed. As keep.js's stepKeep and trail.js's stepTrail.
+  w.focus = focusOf(sim);
+  if (input && input.interact) {
+    interact(sim, w.focus, events);
+    w.focus = focusOf(sim);
+  }
   if (w.glass.up) {
     stepCollar(w.glass, input ? input.moveX : 0, cfg, dt);
     if (stepHold(w.glass, cfg, dt)) { /* nailed goes true; the prompt changes, the player still presses E to drive it home */ }

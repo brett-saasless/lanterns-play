@@ -3,13 +3,19 @@
 // rects, landmarks, every thing E can act on, and each place's mood id. Metres; north is toward
 // negative z, as the court and the castle. Positions only: every number that is balance lives in
 // dockconfig.js. The pit-under-bridge trick the castle's keepmap.js uses for two floors sharing
-// one footprint serves twice here: the stage under the pier (floor -2.4, the pier's planking the
-// top), and the Pequod's deck over its own hull footprint (floor 0 at the waterline, the deck
-// itself the top, reached by the gangway's ramp) - both resolved by the one shared levelAt
-// (levels.js), so there is one answer to "which floor" (security A3, as the castle's).
+// one footprint serves twice here: the landing under the pier (floor -2.4, the pier's planking the
+// top), and the Pequod's deck over its own hull footprint (floor 0, the quay's level, solid and never
+// reached; the deck itself the top, reached by the gangway's ramp) - both resolved by the one shared
+// levelAt (levels.js), so there is one answer to "which floor" (security A3, as the castle's).
+// The sea (the dock round; the owner, 2026-11-30: "the surface of the sea should be about 10 feet
+// below the dock"): its surface lies at SEA_Y, 3.05 m under the quay's and the pier's walk. The
+// landing under the pier (-2.4) therefore stands 0.65 m over the water, and the ship's deck
+// (DECK_Y) 6.25 m over it. The plan itself has not moved: every wall, rail, edge and water rect is
+// where it was, so the one way into the sea is still the pier's end at the contest mark (the dunk).
 
 import { levelAt, STEP_UP } from './levels.js';
-import { aabb, footBox } from './solidkit.js'; // the one collision kit: the castle's own boxes, called the castle's way (minX, maxX, minZ, maxZ, maxY, kind, minY = 0)
+import { aabb, footBox } from './solidkit.js';
+import { leafAngle, leafRun } from './solidkit.js'; // the hinged-leaf maths, the castle's own (the dock round: the Spouter-Inn's door) // the one collision kit: the castle's own boxes, called the castle's way (minX, maxX, minZ, maxZ, maxY, kind, minY = 0)
 
 export { STEP_UP };
 
@@ -23,6 +29,9 @@ const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.
 /** The deck's height above the quay (the Pequod moored alongside the pier's east side). */
 export const DECK_Y = 3.2;
 
+/** The sea's surface: 10 ft (3.05 m) below the quay's and the pier's walking level (y 0). The engine's water plane, the casks' float height (contest.js), a thrown iron's miss height (dock.js), the hull's waterline and every pile's foot read this one number. */
+export const SEA_Y = -3.05;
+
 // ---- zones (single floor, y 0) -------------------------------------------------------------
 
 export const ZONES = f([
@@ -31,10 +40,63 @@ export const ZONES = f([
   { id: 'pier', rects: [R(-2, 2, -34, -2)] },
 ]);
 
-/** The one door, between the quay and the tavern: no key - always open (unlike the castle's). */
-export const TAVERN_DOOR = f({ rect: R(-16.5, -15.5, 0.5, 3.5), zones: ['quay', 'tavern'] });
+/**
+ * The one door, between the quay and the tavern: no key. The dock round (the owner, 2026-11-30: "it should behave more
+ * like the castle doors, right now they don't look solid like a door should"): the opening is 2.4 m wide (it was 3.0)
+ * and hung with a pair of 1.2 m leaves that open by themselves as the warden walks up and close behind (TAVERN_LEAF).
+ */
+export const TAVERN_DOOR = f({ rect: R(-16.5, -15.5, 0.8, 3.2), zones: ['quay', 'tavern'] });
 
-/** The stage under the pier: floor -2.4, the pier's planking (0) the top, steps down on the west side. */
+/**
+ * The Spouter-Inn's door leaves: a pair, hinged on the doorway's two jambs at the room's face of the wall, swinging
+ * inward (into the room, -x) to stand square to the wall. The swing is the sim's (dock.js stepDoor: sim.waves.door),
+ * the view draws from it, and the leaves are solid at every angle (tavernLeafBoxes, through the one kit).
+ * open: square to the wall. opening / closing: seconds for a full swing, eased (the kit's leafAngle); closing is slower
+ * than the castle's 0.8 s because these shut a metre from the eye. bounce / settle: the small rebound off the stop as
+ * it closes: 0.02 rad, over 0.25 s. near: the leaves stand open while the warden or the mate is within this of the
+ * doorway's middle (or within a leaf's sweep, `reach` past its free edge), and for `dwell` seconds after: they never
+ * shut on anyone. seat, seam, board, strap, slack: as doorleaves.js LEAF. h: the leaf's height (the lintel is at 2.3).
+ */
+export const TAVERN_LEAF = f({
+  open: Math.PI / 2, opening: 1.4, closing: 1.1, bounce: 0.02, settle: 0.25, near: 2.0, dwell: 1.5, reach: 0.6,
+  seat: 0.04, seam: 0.003, board: 0.07, strap: 0.1, slack: 0.1, h: 2.2,
+});
+
+/** The leaves' fixed numbers: the hinge line hx (0.04 m in from the room's face of the wall), the two hinges' z, a leaf's length, the doorway's middle. */
+export function tavernLeafFrame() {
+  const r = TAVERN_DOOR.rect; const half = (r.maxZ - r.minZ) / 2;
+  return { hx: -16.4 + TAVERN_LEAF.seat, z0: r.minZ, z1: r.maxZ, half, length: half - TAVERN_LEAF.seam, leafH: TAVERN_LEAF.h, mid: { x: -16.2, z: (r.minZ + r.maxZ) / 2 } };
+}
+
+/** The leaves' angle off shut (radians) for the sim's door state { p: 0 shut to 1 open, settle: seconds left of the rebound }: the eased swing, and the small bounce off the stop just after it shuts. */
+export function tavernDoorAngle(door) {
+  if (!door) return 0;
+  const L = TAVERN_LEAF; const a = leafAngle(door.p || 0, L.open);
+  return door.settle > 0 ? a + L.bounce * Math.sin(Math.PI * (1 - door.settle / L.settle)) : a;
+}
+
+/** The pose of leaf `side` (0 the north one, hinged at the doorway's north jamb; 1 the south) at `angle` off shut: the kit's pose (hinge, mirror, rotY for the view's hinge group, angle). Shut, a leaf lies along the wall (z); open, it stands into the room. */
+export function tavernLeafPose(side, angle) {
+  const F = tavernLeafFrame();
+  return { hx: F.hx, hz: side === 0 ? F.z0 : F.z1, y: 0, mirror: side === 0 ? 1 : -1, rotY: -Math.PI / 2 + (side === 0 ? -1 : 1) * angle, angle };
+}
+
+/** Both leaves at `angle`, as collision boxes (dock.js dockBoxes): the kit's run of boxes along each leaf. */
+export function tavernLeafBoxes(angle, out = []) {
+  const F = tavernLeafFrame(); const L = TAVERN_LEAF;
+  for (const side of [0, 1]) leafRun(tavernLeafPose(side, angle), F.length, L.strap / 2, L.slack, 0, L.h, { kind: 'leaf', id: 'tavern', side }, out);
+  return out;
+}
+
+/** True while someone at (x, z) holds the door open: within `near` of the doorway's middle, or inside the room within a leaf's sweep and `reach` more. */
+export function tavernDoorHolds(x, z) {
+  const F = tavernLeafFrame(); const L = TAVERN_LEAF;
+  if (Math.hypot(x - F.mid.x, z - F.mid.z) <= L.near) return true;
+  if (x > F.hx + 0.5) return false;
+  return Math.hypot(x - F.hx, z - F.z0) <= F.length + L.reach || Math.hypot(x - F.hx, z - F.z1) <= F.length + L.reach;
+}
+
+/** The landing under the pier: floor -2.4 (0.65 m over the sea, SEA_Y), the pier's planking (0) the top, steps down on the west side. From it the warden looks out between the piles over the water (where the Nautilus rises). */
 export const UNDER_PIER = f({
   id: 'underPier',
   rect: R(-3, 3, -34, -2),
@@ -47,14 +109,19 @@ export const UNDER_PIER = f({
 // ---- the Pequod (the ship round: the owner, 2026-11-29, "railings ... not a low wall", "there should not be a cut-out
 // where the gangway attaches", "a fore deck and a poop deck", "the stern should be slightly narrower") -----------------
 // She lies bow-north along the pier's east side, her stern (z 0) to the quay. Three walking levels on one plan: the
-// main deck (DECK_Y), a poop over the stern (POOP_Y, a metre up, from z -7.6 aft) and a forecastle over the bow (FC_Y,
-// 1.2 m up, from z -30 forward into the bow's taper). Each raised deck is climbed by one short ladder. The gangway is
+// main deck (DECK_Y), a poop over the stern (POOP_Y, 2.44 m up since the dock round, from z -7.6 aft, the captain's cabin
+// under it) and a forecastle over the bow (FC_Y, 1.2 m up, from z -30 forward into the bow's taper). The poop is climbed by
+// two companion stairs, the forecastle by one short ladder. The gangway is
 // OUTSIDE her footprint: a plank lying in the gap between the pier's rail and her west side, from the quay's edge at
 // the pier's root up and forward to a port in the west rail just forward of the poop. Her walkable outline is stepped
 // boxes inside the drawn hull (pequod.js hullHalfBreadthAt): the stern narrows to 85 % of her beam, the bow tapers.
 
-/** The poop deck's and the forecastle deck's heights. */
-export const POOP_Y = DECK_Y + 1.0;
+/**
+ * The poop deck's and the forecastle deck's heights. The dock round (the owner, 2026-11-30: "raise the poop deck to a
+ * height of 8 feet and have two stairs going up to it, one on each side, instead of ladders. put the captains cabin
+ * beneath the deck"): the poop stands 8 ft (2.44 m) over the main deck; it stood 1.0 m.
+ */
+export const POOP_Y = DECK_Y + 2.44;
 export const FC_Y = DECK_Y + 1.2;
 /** Where the poop begins (its break, looking forward over the main deck) and where the forecastle begins. */
 export const POOP_BREAK_Z = -7.6;
@@ -70,11 +137,59 @@ export const GANGWAY = f({
   port: R(3.6, 4, -10, -8.6),
 });
 
-/** The two ladders: five rises each (four treads and the deck above), 0.25 m to a tread. */
-export const POOP_LADDER = f({ rect: R(11, 12.2, -8.85, POOP_BREAK_Z), axis: 'z', head: POOP_BREAK_Z, dir: -1, landing: 0.25, run: 0.25, rise: 0.2, treads: 5, top: POOP_Y });
+/**
+ * The poop's two companion stairs (the dock round), port and starboard, against the breastwork and rising aft to the
+ * poop: twelve rises of 0.203 m on a 0.26 m going, 38 degrees, 1.2 m wide, a 0.25 m level head. Smooth (the warden
+ * climbs them as he does the gangplank). The port stair stands 1.4 m inboard of the rail, clear of the gangway's port.
+ */
+const POOP_STAIR = (x0, x1) => ({ rect: R(x0, x1, POOP_BREAK_Z - 0.25 - 12 * 0.26, POOP_BREAK_Z), axis: 'z', head: POOP_BREAK_Z, dir: -1, landing: 0.25, run: 0.26, rise: 2.44 / 12, treads: 12, top: POOP_Y, smooth: true });
+export const POOP_STAIRS = f([POOP_STAIR(5.4, 6.6), POOP_STAIR(11.4, 12.6)]);
+
+/**
+ * The captain's cabin, under the poop (the dock round): the room's walkable rect inside its own panelling (the hull's
+ * boxes stand outside it), its floor the main deck's level and its beams' underside. It is the lower floor of the
+ * poop's own footprint (SHIP_LEVELS below, the pit-under-bridge trick once more), entered from the main deck through
+ * CABIN_DOOR, a doorway 1.8 m wide and 2.0 m high in the poop's forward bulkhead, between the two stairs.
+ */
+export const CABIN = f({ rect: R(5.2, 12.8, POOP_BREAK_Z + 0.1, -0.7), floor: DECK_Y, ceil: POOP_Y - 0.24 });
+export const CABIN_DOOR = f({ rect: R(8.1, 9.9, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1), h: 2.0 });
+
+/**
+ * The cabin's double doors: a pair of glazed leaves hinged on the doorway's jambs at the main deck's face of the bulkhead,
+ * swinging out onto the main deck between the two stairs (the mizzen mast's foot stands inside), on the inn door's own
+ * motion (TAVERN_LEAF's times and bounce): they open as the warden walks up on the main deck's level, or comes to them
+ * from inside, and close behind him. Solid at every angle, through the one kit.
+ */
+export const CABIN_LEAF = f({
+  open: Math.PI / 2, opening: 1.4, closing: 1.1, bounce: 0.02, settle: 0.25, near: 1.9, dwell: 1.5, reach: 0.6,
+  seat: 0.04, seam: 0.003, board: 0.05, strap: 0.07, slack: 0.1, h: CABIN_DOOR.h,
+});
+export function cabinLeafFrame() {
+  const r = CABIN_DOOR.rect; const half = (r.maxX - r.minX) / 2;
+  return { hz: POOP_BREAK_Z - CABIN_LEAF.seat, x0: r.minX, x1: r.maxX, half, length: half - CABIN_LEAF.seam, leafH: CABIN_LEAF.h, y: DECK_Y, mid: { x: (r.minX + r.maxX) / 2, z: POOP_BREAK_Z } };
+}
+/** The pose of cabin leaf `side` (0 the port one, hinged at the doorway's west jamb; 1 the starboard) at `angle` off shut: shut it lies along the bulkhead (x), open it stands forward over the main deck (-z). The castle's own north-swinging pose. */
+export function cabinLeafPose(side, angle) {
+  const F = cabinLeafFrame();
+  return { hx: side === 0 ? F.x0 : F.x1, hz: F.hz, y: F.y, mirror: side === 0 ? 1 : -1, rotY: (side === 0 ? 1 : -1) * angle, angle };
+}
+export function cabinLeafBoxes(angle, out = []) {
+  const F = cabinLeafFrame(); const L = CABIN_LEAF;
+  for (const side of [0, 1]) leafRun(cabinLeafPose(side, angle), F.length, L.strap / 2, L.slack, F.y, F.y + L.h, { kind: 'leaf', id: 'cabin', side }, out);
+  return out;
+}
+/** True while someone at (x, z) on the main deck's level holds the cabin's doors open: within `near` of the doorway's middle, or on the deck before them within a leaf's sweep and `reach` more. */
+export function cabinDoorHolds(x, z) {
+  const F = cabinLeafFrame(); const L = CABIN_LEAF;
+  if (Math.hypot(x - F.mid.x, z - F.mid.z) <= L.near) return true;
+  if (z > F.hz + 0.5) return false;
+  return Math.hypot(x - F.x0, z - F.hz) <= F.length + L.reach || Math.hypot(x - F.x1, z - F.hz) <= F.length + L.reach;
+}
+
+/** The forecastle's ladder: five rises (four treads and the deck above), 0.25 m to a tread. */
 export const FC_LADDER = f({ rect: R(5.8, 7, FC_BREAK_Z, -28.75), axis: 'z', head: FC_BREAK_Z, dir: 1, landing: 0.25, run: 0.25, rise: 0.24, treads: 5, top: FC_Y });
 
-/** The Pequod's main deck over her hull's footprint: floor 0 (the waterline, solid - nobody reaches it), top DECK_Y. */
+/** The Pequod's main deck over her hull's footprint: floor 0 (the quay's level inside her hull, solid - nobody reaches it; her waterline is SEA_Y, 3.05 m lower), top DECK_Y. */
 export const DECK = f({
   id: 'deck',
   rect: R(4, 14, -30, 0),
@@ -85,13 +200,17 @@ export const DECK = f({
 
 /**
  * The ship's levels, in levelAt's order (the first rect that holds the point answers): the gangway's plank and its
- * port sill, the poop with its ladder, the forecastle with its ladder, then the main deck. Every one answers as zone
- * 'deck'. The raised decks' lower floor is the main deck (their ladders stand forward and aft of their breaks).
+ * port sill, the poop's two stairs, the poop (and the cabin under it), the forecastle with its ladder, then the main
+ * deck. Every one answers as zone 'deck' but the cabin, which answers 'cabin' while the warden is under the poop. The
+ * forecastle's lower floor is the main deck (its ladder stands aft of its break).
  */
 export const SHIP_LEVELS = f([
   { id: 'deck', part: 'gangway', rect: GANGWAY.rect, floor: 0, top: DECK_Y, solid: true, stair: GANGWAY },
   { id: 'deck', part: 'port', rect: GANGWAY.port, floor: 0, top: DECK_Y, solid: true },
-  { id: 'deck', part: 'poop', rect: R(4, 14, POOP_LADDER.rect.minZ, 0), floor: DECK_Y, top: POOP_Y, solid: true, stair: POOP_LADDER },
+  // the dock round: each of the poop's two stairs is its own entry, forward of the break; the poop itself is NOT solid below its
+  // deck, because the captain's cabin is its lower floor (id 'cabin' while the warden is under the poop; `over` names the zone on it)
+  ...POOP_STAIRS.map((s) => ({ id: 'deck', part: 'poopStair', rect: s.rect, floor: DECK_Y, top: POOP_Y, solid: true, stair: s })),
+  { id: 'cabin', over: 'deck', part: 'poop', rect: R(4, 14, POOP_BREAK_Z, 0), floor: DECK_Y, top: POOP_Y },
   { id: 'deck', part: 'forecastle', rect: R(4, 14, -36.2, FC_LADDER.rect.maxZ), floor: DECK_Y, top: FC_Y, solid: true, stair: FC_LADDER },
   DECK,
 ]);
@@ -101,7 +220,7 @@ export const LOWER = f([...SHIP_LEVELS, UNDER_PIER]);
 
 /** The upper surface's solidity: the pier's planking (always, over the stage); the gangway's plank has none but its stair; a raised deck only behind its break. */
 function upperSolid(L, x, z) {
-  if (L.part === 'gangway') return false;
+  if (L.part === 'gangway' || L.part === 'poopStair') return false;
   if (L.part === 'poop') return z >= POOP_BREAK_Z;
   if (L.part === 'forecastle') return z <= FC_BREAK_Z;
   return true;
@@ -116,7 +235,7 @@ function upperSolid(L, x, z) {
  */
 export function floorZoneAt(x, z, y = 0) {
   const r = levelAt(LOWER, x, z, y, STEP_UP, upperSolid);
-  if (r) return { under: r.under, floor: r.floor, zone: r.under || r.entry.id };
+  if (r) return { under: r.under, floor: r.floor, zone: r.under || r.entry.over || r.entry.id };
   return { under: null, floor: 0, zone: zoneAt(x, z) };
 }
 
@@ -134,7 +253,7 @@ export function zoneAt(x, z) {
 
 const T = 0.4; // wall thickness
 const PLACES_BELL = { x: 9, z: -35.3 };
-const PLACES_FORE = { x: 9, z: -26.3 }; const PLACES_MIZZEN = { x: 9, z: -6.3 };
+const PLACES_FORE = { x: 9, z: -26.3 }; const PLACES_MIZZEN = { x: 9, z: -5.8 }; // the dock round: the mizzen stands half a metre further aft (it was -6.3), so its foot, which comes down through the captain's cabin, leaves a 1.4 m way inside the cabin's doors
 
 /** Every wall round the plan's single-floor zones, the tavern's doorway left open, and the pier's rails. */
 export function dockWalls() {
@@ -198,10 +317,22 @@ export function dockEdges() {
     // the gangway: its closed head (its west side is the pier's own rail, its east the ship's side)
     aabb(GANGWAY.rect.minX, GANGWAY.rect.maxX, GANGWAY.head - 0.4, GANGWAY.head, U, 'hull'),
     // the poop's break and the forecastle's, each with a gap at its ladder; and each ladder's two stringers
-    aabb(4, POOP_LADDER.rect.minX, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'break'),
-    aabb(POOP_LADDER.rect.maxX, 14, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'break'),
-    aabb(POOP_LADDER.rect.minX - 0.1, POOP_LADDER.rect.minX, POOP_LADDER.rect.minZ, POOP_BREAK_Z - 0.1, U, 'ladder'),
-    aabb(POOP_LADDER.rect.maxX, POOP_LADDER.rect.maxX + 0.1, POOP_LADDER.rect.minZ, POOP_BREAK_Z - 0.1, U, 'ladder'),
+    // The poop's break (the dock round). Two things stand on the one line, a deck apart: on the poop, the breastwork rail
+    // across its forward edge, open at the two stair heads ('breastwork'); on the main deck, the cabin's forward bulkhead,
+    // open at its doorway ('cabinWall'). The collision is flat, so dock.js dockBoxes stands only the set for the level
+    // the warden is on (POOP_ONLY and the 'cabin...' kinds below), as the castle swaps its gallery's boxes by floor.
+    aabb(4, POOP_STAIRS[0].rect.minX, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'breastwork'),
+    aabb(POOP_STAIRS[0].rect.maxX, POOP_STAIRS[1].rect.minX, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'breastwork'),
+    aabb(POOP_STAIRS[1].rect.maxX, 14, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'breastwork'),
+    aabb(4, CABIN_DOOR.rect.minX, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'cabinWall'),
+    aabb(CABIN_DOOR.rect.maxX, 14, POOP_BREAK_Z - 0.1, POOP_BREAK_Z + 0.1, U, 'cabinWall'),
+    // each stair's two stringers (solid on both levels)
+    ...POOP_STAIRS.flatMap((s) => [
+      aabb(s.rect.minX - 0.1, s.rect.minX, s.rect.minZ, POOP_BREAK_Z - 0.1, U, 'ladder'),
+      aabb(s.rect.maxX, s.rect.maxX + 0.1, s.rect.minZ, POOP_BREAK_Z - 0.1, U, 'ladder'),
+    ]),
+    // the cabin: its panelling down both sides and across the stern, and its furniture (cabinSolids)
+    ...cabinSolids(),
     aabb(4, FC_LADDER.rect.minX, FC_BREAK_Z - 0.1, FC_BREAK_Z + 0.1, U, 'break'),
     aabb(FC_LADDER.rect.maxX, 14, FC_BREAK_Z - 0.1, FC_BREAK_Z + 0.1, U, 'break'),
     aabb(FC_LADDER.rect.minX - 0.1, FC_LADDER.rect.minX, FC_BREAK_Z + 0.1, FC_LADDER.rect.maxZ, U, 'ladder'),
@@ -217,6 +348,37 @@ export function dockEdges() {
     aabb(-3.4, -2.4, -34.4, -34, 1.1, 'edge'),
     aabb(2.4, 3.4, -34.4, -34, 1.1, 'edge'),
   ]);
+}
+
+/** The kinds that are solid only on the poop (dock.js dockBoxes): its breastwork, and the binnacle's box by the tiller. Every kind beginning 'cabin' is solid only on the main deck's level. */
+export const POOP_ONLY = f(['breastwork', 'tiller']);
+
+/**
+ * The cabin's furniture, as { id, kind, rect: [x0, x1, z0, z1], h } (metres over the cabin's floor): engine/cabin.js
+ * draws each piece to its rectangle, and cabinSolids() makes each a box through the kit, so what is drawn is what stops
+ * the warden. A box bed on the port side with a sea chest at its foot and a locker forward of it; the chart desk and its
+ * chair to starboard, the globe on its stand at the desk's inboard end; the window seat across the stern under the
+ * lights. The middle of the room is clear from the doors, round the mizzen mast's foot, to the desk and the windows.
+ */
+export const CABIN_FURNITURE = f([
+  { id: 'bed', kind: 'cabinBed', rect: [5.2, 6.3, -5.3, -3.2], h: 1.0 },
+  { id: 'chest', kind: 'cabinChest', rect: [5.3, 6.2, -2.9, -2.1], h: 0.5 },
+  { id: 'locker', kind: 'cabinLocker', rect: [5.2, 5.85, -7.3, -6.5], h: 1.1 },
+  { id: 'desk', kind: 'cabinDesk', rect: [10.4, 12.4, -3.7, -2.7], h: 0.78 },
+  { id: 'chair', kind: 'cabinChair', rect: [11.1, 11.6, -4.4, -3.9], h: 0.9 },
+  { id: 'globe', kind: 'cabinGlobe', rect: [9.55, 10.15, -2.5, -1.9], h: 1.15 },
+  { id: 'seat', kind: 'cabinSeat', rect: [6.6, 11.4, -1.25, -0.7], h: 0.5 },
+]);
+
+/** The cabin's own solids: its side and stern panelling round CABIN.rect, and each piece of furniture. All kinds begin 'cabin': solid on the main deck's level only. */
+export function cabinSolids() {
+  const r = CABIN.rect; const top = POOP_Y; const y0 = DECK_Y;
+  return [
+    aabb(r.minX - 0.2, r.minX, r.minZ, r.maxZ + 0.2, top, 'cabinWall', y0),
+    aabb(r.maxX, r.maxX + 0.2, r.minZ, r.maxZ + 0.2, top, 'cabinWall', y0),
+    aabb(r.minX, r.maxX, r.maxZ, r.maxZ + 0.2, top, 'cabinWall', y0),
+    ...CABIN_FURNITURE.map((p) => ({ ...aabb(p.rect[0], p.rect[1], p.rect[2], p.rect[3], y0 + p.h, p.kind, y0), id: p.id })),
+  ];
 }
 
 /**
@@ -250,7 +412,15 @@ export const TAVERN_PATHS = f([
   [[-16, 2], [-26.3, 0.8]], // the door to the hearth's kerb: the hearthstone's edge is at x -26.7, a warden's radius short of where the line ends
 ]);
 
-/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; and last the tavern's chimney breast. */
+/**
+ * The Spouter-Inn's barkeep (the dock round; the owner, 2026-11-30: "the tavern needs a bartender"): where he stands,
+ * behind the bar between its top and the backbar's shelves, 0.9 m west of the lay tickets' spike and 1.1 m behind it,
+ * facing the room (yaw 0 is -z). `foot` is his footprint: solid (dockProps below, through the kit), so nobody walks
+ * through him; engine/tavern.js draws him at the same place. He is not spoken to and E never acts on him.
+ */
+export const TAVERN_BARKEEP = f({ x: -20.9, z: 3.14, yaw: 0, foot: { r: 0.3, h: 1.8 } });
+
+/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; then the tavern's chimney breast; and last the barkeep. */
 export function dockProps() {
   return [
     aabb(-14.6, -13.4, 3.4, 4.6, 1.6, 'knotBoard'),
@@ -270,6 +440,8 @@ export function dockProps() {
     aabb(PLACES_BELL.x - 0.4, PLACES_BELL.x + 0.4, PLACES_BELL.z - 0.2, PLACES_BELL.z + 0.2, 1.6, 'bell'),
     // the critic fix round: the tavern's chimney breast on the west wall (TAVERN_HEARTH), solid like the wall it stands on
     aabb(TAVERN_HEARTH.rect.minX, TAVERN_HEARTH.rect.maxX, TAVERN_HEARTH.rect.minZ, TAVERN_HEARTH.rect.maxZ, TAVERN_HEARTH.h, 'hearth'),
+    // the dock round: the barkeep behind the bar (TAVERN_BARKEEP), a man's footprint through the kit's footBox
+    footBox(TAVERN_BARKEEP.x, TAVERN_BARKEEP.z, TAVERN_BARKEEP.foot, TAVERN_BARKEEP.yaw, 'barkeep', { id: 'barkeep' }),
   ];
 }
 
@@ -324,7 +496,7 @@ export const LAY_SPOTS = f(LAY_TICKETS.map((key, i) => ({
   key, x: PLACES.layTicketSpike.x + i * 0.25, z: PLACES.layTicketSpike.z,
 })));
 
-/** Water rects (R8, dunk): the pier's outer edge and the harbour past it, less the pier's own footprint. */
+/** Water rects (R8, dunk): the pier's outer edge and the harbour past it, less the pier's own footprint. Plan only: the water's surface is SEA_Y, and a warden who steps off the pier's end is dunked at once (dock.js stepDunk), as he always was; there is no fall and no other harm. */
 export const WATER = f([
   { minX: -40, maxX: 40, minZ: -60, maxZ: -34 }, // open harbour past the pier's end
   { minX: -2.4, maxX: 2.4, minZ: -34.4, maxZ: -33.6 }, // the sliver either side would be walked round; kept simple
@@ -337,7 +509,7 @@ export function inWater(x, z) {
 }
 
 /** Mood id by zone (R11; mood.json carries the records). */
-export const MOOD_OF = f({ quay: 'dock', pier: 'dock', underPier: 'pier-scare', tavern: 'tavern', deck: 'pequod-deck' });
+export const MOOD_OF = f({ quay: 'dock', pier: 'dock', underPier: 'pier-scare', tavern: 'tavern', deck: 'pequod-deck', cabin: 'pequod-deck' }); // the cabin keeps the ship's mood (no new record)
 
 /** The place banner's text by zone (UI direction, "places"). */
-export const BANNER_OF = f({ quay: 'The Wharf', pier: 'The Wharf', tavern: 'The Spouter-Inn', underPier: 'Under the Pier', deck: 'The Pequod' });
+export const BANNER_OF = f({ quay: 'The Wharf', pier: 'The Wharf', tavern: 'The Spouter-Inn', underPier: 'Under the Pier', deck: 'The Pequod', cabin: "The Captain's Cabin" });

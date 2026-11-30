@@ -14,7 +14,11 @@
 
 import * as THREE from 'three';
 import { makeRng } from '../logic/rng.js';
-import { ATMO, newLightEnvelope, lightEnvelopeStep, lightFactors, birdGap, birdFlight, birdAt, fogShareAt } from './dockart.js';
+import { ATMO, newLightEnvelope, lightEnvelopeStep, lightFactors, birdGap, birdFlight, birdAt, fogShareAt, overWater, SEA } from './dockart.js';
+
+// The dock round: the sea lies at SEA_Y (3.05 m below the dock; it lay at -0.08). What stands on the water comes down with it:
+// the ground fog's layers keep their heights over the surface, and a sheet out over the water keeps its head and has its foot on the sea.
+const SEA_DROP = SEA.drop;
 import { FOG_NOISE } from './distance.js';
 
 const WIND = [0.8, 0.6]; // the way the fog drifts, x and z: in off the water, along the quay
@@ -52,7 +56,8 @@ export function fogCards(tier) {
     : [[-20, -22, 0.5, 26, 6, 0.2], [-30, -44, -0.3, 30, 7, 0.2], [-14, -9, 0.9, 18, 5, 0.3], [22, -56, 1.5, 30, 7, 0.2], [-34, -72, -0.2, 34, 8, 0.2], [27, -20, 1.4, 26, 6.5, 0.2], [-9, 15, 1.2, 14, 4.5, 0.4], [9, 13, 1.9, 12, 4, 0.4]];
   for (const [x, z, yaw, w, h, y0] of seats.slice(0, tier && tier.fogSheets ? tier.fogSheets : seats.length)) {
     const tx = Math.cos(yaw); const tz = Math.sin(yaw); const speed = S.speedMin + (S.speedMax - S.speedMin) * rng();
-    const corner = (u, v) => [x + tx * (u - 0.5) * w, y0 + v * h, z + tz * (u - 0.5) * w];
+    const drop = overWater(x, z) ? SEA_DROP : 0; // over the water the sheet's foot stands on the sea; on the wharf street it stands where it did
+    const corner = (u, v) => [x + tx * (u - 0.5) * w, y0 + drop + v * (h - drop), z + tz * (u - 0.5) * w];
     cards.push({ kind: 'sheet', p: [corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1)], n: [[0, 0], [w, 0], [w, h], [0, h]].map(([a, b]) => [a + x * 3, b + z * 3]),
       drift: [WIND[0] * speed, WIND[1] * speed, S.span, rng()], alpha: S.alpha * (0.8 + 0.4 * rng()), margin: [0.3, 0.34], speed });
   }
@@ -61,7 +66,8 @@ export function fogCards(tier) {
   const ys = ATMO.ground.layers[phone ? 'phone' : 'desktop'];
   ys.forEach((y, li) => {
     for (const [x0, x1, z0, z1] of rects) {
-      cards.push({ kind: 'ground', p: [[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]], n: [[x0, z1], [x1, z1], [x1, z0], [x0, z0]].map(([a, b]) => [a + li * 7.3, b - li * 4.1]),
+      const gy = y + SEA_DROP; // every one of these lies over water: the same height over the surface as before
+      cards.push({ kind: 'ground', p: [[x0, gy, z1], [x1, gy, z1], [x1, gy, z0], [x0, gy, z0]], n: [[x0, z1], [x1, z1], [x1, z0], [x0, z0]].map(([a, b]) => [a + li * 7.3, b - li * 4.1]),
         drift: [0, 0, 0, 0], alpha: ATMO.ground.alpha[Math.min(li, ATMO.ground.alpha.length - 1)] * (phone && li === 0 ? 1.15 : 1), margin: [3.2 / (x1 - x0), 3.2 / (z1 - z0)], speed: ATMO.ground.speed });
     }
   });

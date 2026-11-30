@@ -21,7 +21,9 @@
 // the ship during cast-off, and the open-sea backdrop is large enough that its edge never shows.
 
 import * as THREE from 'three';
-import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, zoneAt } from '../logic/dockmap.js';
+import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, SEA_Y, zoneAt, TAVERN_LEAF, tavernLeafFrame, tavernLeafPose } from '../logic/dockmap.js';
+import { leafParts } from './doorleaf.js';
+import { tint, merge as mergeTinted } from './sculpt.js';
 import { skyOf } from '../logic/dawn.js';
 import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, EMBER_SEATS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
 import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
@@ -33,6 +35,7 @@ import { createNautilus } from './nautilus.js';
 import { createIron } from './harpoonview.js';
 import { buildPequod } from './pequod.js';
 import { buildTavern } from './tavern.js';
+import { buildCabin } from './cabin.js';
 
 // Flat palette colours (UI direction, Palette) - no canvas textures this pass.
 const LAMP_BLACK = 0x14110f;
@@ -447,49 +450,79 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     }
   }
 
-  // The under-pier stage, a floor below (dockmap.js UNDER_PIER: floor -2.4, the pier's own
-  // planking the top over it - the castle's pit-under-bridge trick, reduced to two flat planes).
-  const stageMat = new THREE.MeshStandardMaterial({ color: BOTTLE_GREEN, roughness: 0.6 });
-  const stage = box(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), stageMat, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.floor, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
-  stage.rotation.x = -Math.PI / 2;
+  // The landing under the pier (dockmap.js UNDER_PIER: floor -2.4, the pier's own planking the top over it). The dock round
+  // (the owner, 2026-11-30: "the surface of the sea should be about 10 feet below the dock. this will allow us room beneath
+  // the dock to go see the nautilus"): the sea lies at SEA_Y now, so this floor is no longer a green plane standing for the
+  // water in a closed dark box. It is a boat landing: a planked stage hung on the pier's piles 0.65 m over the water, with a
+  // fascia beam round it, open to the harbour on its west side and at its end, so from it the warden looks out between the
+  // piles over the sea (where the Nautilus rises). The piles run on down past it into the water. Drawn only; no collider moved.
+  const UR = UNDER_PIER.rect; const LY = UNDER_PIER.floor; const FOOT_Y = SEA_Y - 0.55; // every pile and face goes this far under the surface
+  const underW = UR.maxX - UR.minX; const underL = UR.maxZ - UR.minZ; const underCenterX = (UR.minX + UR.maxX) / 2; const underCenterZ = (UR.minZ + UR.maxZ) / 2;
+  const landingMat = M.plank.clone(); landingMat.emissive = new THREE.Color(0x5a4330); landingMat.emissiveMap = M.plank.map || null; landingMat.emissiveIntensity = 0.22; // the same constant tar-brown wash its ceiling carries (under the 0.34 cap; no time term): no lamp stands over most of it
+  const stage = box(tilePlane(new THREE.PlaneGeometry(underW, underL), underW, underL, TILE.plank), landingMat, underCenterX, LY, underCenterZ);
+  stage.rotation.x = -Math.PI / 2; stage.name = 'dock:landing'; stage.receiveShadow = true;
   group.add(stage); // the pier's own planking stands at UNDER_PIER.top (0): the quay/pier zone plane above already draws it
+  for (const x of [UR.minX, UR.maxX]) cut.timber.push(slab('timber', x - 0.09, x + 0.09, LY - 0.26, LY + 0.03, UR.minZ, UR.maxZ)); // the fascia down each side
+  cut.timber.push(slab('timber', UR.minX, UR.maxX, LY - 0.26, LY + 0.03, UR.minZ - 0.09, UR.minZ + 0.09)); // and across its seaward end
+  // the way down (the logic's own stair, UNDER_PIER.stair: from the gap in the pier's west rail, six rises of 0.4 m, steep as a
+  // ship's ladder): two stringers and five open treads, a hand post at its head either side. It was never drawn before.
+  { const st = UNDER_PIER.stair; const z0 = st.rect.minZ + 0.08; const z1 = st.rect.maxZ - 0.08; const drop = st.rise * st.treads; const run = st.run * st.treads;
+    const len = Math.hypot(drop, run) + 0.3; const ang = Math.atan2(drop, run);
+    for (const z of [z0, z1]) { const g = new THREE.BoxGeometry(len, 0.2, 0.07); g.rotateZ(ang); g.translate(st.head - run / 2, -drop / 2, z); cut.timber.push(g); }
+    for (let k = 1; k < st.treads; k++) cut.timber.push(slab('timber', st.head - k * st.run - 0.15, st.head - k * st.run + 0.1, -k * st.rise - 0.045, -k * st.rise, z0, z1));
+    for (const z of [z0, z1]) cut.timber.push(chamfer('timber', st.head - 0.06, st.head + 0.06, 0, 1.0, z - 0.05, z + 0.05, 0.012)); }
 
   // art critique B6: the quay/pier plane above is single-sided, so its underside showed fog-grey
   // sky through the stage - an explicit underside plane closes it, and pile rows frame the view.
   // sea-3 W3a: the planking's underside faces away from the sky and every lamp sits below the stringers, so it read near
   // black. Its own clone of the plank material carries a constant tar-brown wash (0.3, under the 0.34 cap; no time term).
   const underCeilMat = M.plank.clone(); underCeilMat.emissive = new THREE.Color(0x5a4330); underCeilMat.emissiveMap = M.plank.map || null; underCeilMat.emissiveIntensity = 0.3;
-  const underCeil = box(tilePlane(new THREE.PlaneGeometry(UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ), UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX, UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ, TILE.plank), underCeilMat, (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2, UNDER_PIER.top - 0.05, (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2);
+  const underCeil = box(tilePlane(new THREE.PlaneGeometry(underW, underL), underW, underL, TILE.plank), underCeilMat, underCenterX, UNDER_PIER.top - 0.05, underCenterZ);
   underCeil.rotation.x = Math.PI / 2; // facing down
   group.add(underCeil);
   // sea-3: the piles as before (round logs), merged into the cut timber; each pile pair now carries a chamfered cap
   // beam under the deck, and four chamfered stringers run the pier's length on the caps.
-  for (let z = UNDER_PIER.rect.minZ + 1.5; z < UNDER_PIER.rect.maxZ - 1; z += 2.5) {
-    for (const x of [UNDER_PIER.rect.minX + 0.3, UNDER_PIER.rect.maxX - 0.3]) {
-      const pile = new THREE.CylinderGeometry(0.18, 0.2, UNDER_PIER.top - UNDER_PIER.floor, 9);
-      const uvp = pile.attributes.uv; for (let i = 0; i < uvp.count; i++) uvp.setXY(i, uvp.getX(i) * 1.2, uvp.getY(i) * ((UNDER_PIER.top - UNDER_PIER.floor) / TILE.timber));
-      pile.translate(x, (UNDER_PIER.top + UNDER_PIER.floor) / 2, z); cut.timber.push(pile);
+  // The dock round: every pile runs down through the landing's edge into the sea (FOOT_Y), 3.6 m of log where 2.4 stood.
+  const pileH = UNDER_PIER.top - FOOT_Y;
+  for (let z = UR.minZ + 1.5; z < UR.maxZ - 1; z += 2.5) {
+    for (const x of [UR.minX + 0.3, UR.maxX - 0.3]) {
+      const pile = new THREE.CylinderGeometry(0.18, 0.21, pileH, 9);
+      const uvp = pile.attributes.uv; for (let i = 0; i < uvp.count; i++) uvp.setXY(i, uvp.getX(i) * 1.2, uvp.getY(i) * (pileH / TILE.timber));
+      pile.translate(x, (UNDER_PIER.top + FOOT_Y) / 2, z); cut.timber.push(pile);
     }
-    cut.timber.push(chamfer('timber', UNDER_PIER.rect.minX + 0.05, UNDER_PIER.rect.maxX - 0.05, UNDER_PIER.top - 0.36, UNDER_PIER.top - 0.12, z - 0.12, z + 0.12, 0.02));
+    cut.timber.push(chamfer('timber', UR.minX + 0.05, UR.maxX - 0.05, UNDER_PIER.top - 0.36, UNDER_PIER.top - 0.12, z - 0.12, z + 0.12, 0.02));
   }
-  for (const x of [-1.9, -0.65, 0.65, 1.9]) cut.timber.push(chamfer('timber', x - 0.07, x + 0.07, UNDER_PIER.top - 0.12, UNDER_PIER.top - 0.052, UNDER_PIER.rect.minZ + 0.1, UNDER_PIER.rect.maxZ - 0.1, 0.012));
-  // R6 item 5: the piles (every 2.5 m) left gaps wide enough for the fog's own bright colour to
-  // show through from any angle, and the corridor's two open ends showed it outright. Four flat,
-  // unlit (fog-dark, not fog-coloured) backdrop planes just outside the stage's footprint close
-  // every one of those gaps cheaply - no light cost, nothing moved, the piles untouched.
+  for (const x of [-1.9, -0.65, 0.65, 1.9]) cut.timber.push(chamfer('timber', x - 0.07, x + 0.07, UNDER_PIER.top - 0.12, UNDER_PIER.top - 0.052, UR.minZ + 0.1, UR.maxZ - 0.1, 0.012));
+  // The quay's faces (the dock round): with the sea 3.05 m down, the quay and the inn's block stand on timber and stone that
+  // go down into it. The quay's seaward and east faces are a wall of timber with two walers along it and a fender pile every
+  // few metres; the inn's north end and west side stand on a foundation of its own brick. All drawn only, outside every collider.
+  { const face = (kind, list, x0, x1, z0, z1, top = 0) => list.push(slab(kind, x0, x1, FOOT_Y, top, z0, z1));
+    const NZ = -2; const K = 0.24;
+    const runs = [[-16, BERTH.x0 - K, NZ - 0.2, NZ], [BERTH.x1 + K, 16.2, NZ - 0.2, NZ], [16, 16.2, NZ, 18.2]]; // west of the berth (under the pier's root and the plank's foot too), east of it, and the east face
+    for (const [x0, x1, z0, z1] of runs) {
+      face('timber', cut.timber, x0, x1, z0, z1, -0.001);
+      const alongX = x1 - x0 > z1 - z0;
+      const waler = (a, b, c, d, e, f2) => slab('timber', a, b, c, d, e, f2); // (plain beams: the deck's view, which holds them, has no triangles to spare)
+      for (const y of [-0.95, -2.25]) cut.timber.push(alongX ? waler(x0, x1, y - 0.11, y + 0.11, z0 - 0.09, z0) : waler(x1, x1 + 0.09, y - 0.11, y + 0.11, z0, z1)); // two walers, proud of the face
+      const n = Math.max(1, Math.round((alongX ? x1 - x0 : z1 - z0) / 5));
+      for (let k = 0; k < n; k++) { // fender piles standing against it, their heads a little over the quay's edge
+        const u = (k + 0.5) / n; const px = alongX ? x0 + (x1 - x0) * u : x1 + 0.27; const pz = alongX ? z0 - 0.27 : z0 + (z1 - z0) * u;
+        if (alongX && px > UR.minX - 0.6 && px < 3.8) continue; // none under the pier's root or the gangplank's foot
+        const h = 0.35 - FOOT_Y; const pile = new THREE.CylinderGeometry(0.15, 0.18, h, 5);
+        const uvp = pile.attributes.uv; for (let i = 0; i < uvp.count; i++) uvp.setXY(i, uvp.getX(i) * 1.2, uvp.getY(i) * (h / TILE.timber));
+        pile.translate(px, 0.35 - h / 2, pz); cut.timber.push(pile);
+      }
+    }
+    face('brick', cut.brick, -16.4, -16, -6.4, NZ - 0.2); face('brick', cut.brick, -28.4, -16.4, -6.4, -6.0); face('brick', cut.brick, -28.4, -28, -6.0, 8.4); // the inn's foundation: its east wall's seaward end, its north wall, its west wall
+    frontStats.quayFaceFoot = FOOT_Y; frontStats.quayFaceRuns = runs.length; frontStats.landingY = LY; frontStats.landingOverSea = LY - SEA_Y; frontStats.pileFoot = FOOT_Y; }
+  // R6 item 5 closed the stage in four flat dark planes. The dock round opens it: the west side and the seaward end look out
+  // over the water, and the quay's face closes the landward end. Only the east plane is left, and only while the warden is
+  // under the pier (update() below): pequod.js is not drawn from down there (the under-pier zone's triangle cap), so this
+  // dark wall stands in for her side beyond the gangplank's gap, from the quay's face to past her stem, down into the water.
   const backdropMat = new THREE.MeshBasicMaterial({ color: 0x100b08, side: THREE.DoubleSide });
-  const underH = UNDER_PIER.top - UNDER_PIER.floor;
-  const underMidY = (UNDER_PIER.top + UNDER_PIER.floor) / 2;
-  const underCenterX = (UNDER_PIER.rect.minX + UNDER_PIER.rect.maxX) / 2;
-  const underCenterZ = (UNDER_PIER.rect.minZ + UNDER_PIER.rect.maxZ) / 2;
-  const underW = UNDER_PIER.rect.maxX - UNDER_PIER.rect.minX;
-  const underL = UNDER_PIER.rect.maxZ - UNDER_PIER.rect.minZ;
-  for (const x of [UNDER_PIER.rect.minX - 0.15, UNDER_PIER.rect.maxX + 0.15]) {
-    const side = box(new THREE.PlaneGeometry(underL, underH), backdropMat, x, underMidY, underCenterZ);
-    side.rotation.y = Math.PI / 2;
-    group.add(side);
-  }
-  for (const z of [UNDER_PIER.rect.minZ - 0.15, UNDER_PIER.rect.maxZ + 0.15]) group.add(box(new THREE.PlaneGeometry(underW, underH), backdropMat, underCenterX, underMidY, z));
+  const hullStandIn = box(new THREE.PlaneGeometry(47, UNDER_PIER.top - FOOT_Y), backdropMat, UR.maxX + 0.5, (UNDER_PIER.top + FOOT_Y) / 2, -25.4);
+  hullStandIn.rotation.y = Math.PI / 2; hullStandIn.name = 'dock:hull-stand-in'; hullStandIn.visible = false;
+  group.add(hullStandIn);
 
   // the water is builder 0: world.js's dockProbe reads the far barrel as b0_ (sea.js), so it is guarded first
   const sea = guarded('water', () => createSea(tier, group));
@@ -500,6 +533,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const compassFaceMat = new THREE.MeshStandardMaterial({ color: PLATE_PAPER, roughness: 0.5 });
   const gaugeFaceMat = new THREE.MeshStandardMaterial({ color: ARC_WHITE, emissive: ARC_WHITE, emissiveIntensity: 0.3, roughness: 0.4 });
   const pequod = guarded('ship', () => buildPequod(group, cfg, tier, { mats: M, sun: low, compassFaceMat, gaugeFaceMat }));
+  // the dock round: the captain's cabin under her poop (cabin.js): its doors and its room hang on the ship's own group, so they are hers at cast-off and are hidden with her
+  const cabin = pequod ? guarded('cabin', () => buildCabin(pequod.group, tier, { mats: M })) : null;
   const shipLocal = new Set();
   if (pequod) shipLocal.add(pequod.group);
   else {
@@ -540,6 +575,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (b.kind === 'windlass' || b.kind === 'bell' || b.kind === 'foreMast' || b.kind === 'mizzenMast') continue; // the forecastle's furniture (the ship round): pequod.js draws them
     if (b.kind === 'bench' || b.kind === 'table') continue; // the tavern's furniture: solid here in the logic, drawn by tavern.js from the same table
     if (b.kind === 'hearth') continue; // the tavern's chimney breast (K5): solid in the logic, drawn by tavern.js to the same rectangle
+    if (b.kind === 'barkeep') continue; // the Spouter-Inn's barkeep (the dock round): solid in the logic, drawn by tavern.js where he stands
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
       cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
@@ -561,7 +597,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // berth (BERTH, above): open sea lies between her and the quay. Round the notch runs a timber kerb whose outer face drops past the
   // water (the quay's face), and her two rope fenders hang in the gap (pequod.js). Drawn only: no collider, no light. The warden cannot
   // reach the notch: the stern's own boxes hold his middle 0.4 m off them, which is on the paving everywhere (tests/shipround.test.js).
-  { const K = 0.24; const y0 = -0.4; const y1 = 0.05;
+  { const K = 0.24; const y0 = SEA_Y - 0.55; const y1 = 0.05; // (the dock round: the faces go down past the new sea, 3.05 m below)
     for (const [x0, x1, z0, z1] of [[BERTH.x0 - K, BERTH.x1 + K, BERTH.z, BERTH.z + K], [BERTH.x0 - K, BERTH.x0, -2, BERTH.z], [BERTH.x1, BERTH.x1 + K, -2, BERTH.z]]) { // along the quay's edge before her transom, and down each side of the berth
       cut.timber.push(slab('timber', x0, x1, y0, 0, z0, z1)); // the quay's face, down past the water
       cut.bone.push(slab('bone', x0, x1, 0, y1, z0, z1)); // a pale kerb on it (the quay rails' own whalebone), so the edge is plain against the dark water
@@ -570,7 +606,6 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
 
   // art critique C8: a lit door, two windows, a sign and a poster on the tavern facade, and a
   // lantern post at the gangway foot - wayfinding for two stations with no figure built this pass.
-  const doorMat = new THREE.MeshStandardMaterial({ color: LAMP_BLACK, roughness: 0.8 });
   const windowMat = new THREE.MeshStandardMaterial({ color: OIL_AMBER, emissive: OIL_AMBER, emissiveIntensity: 1.2 });
   const signMat = new THREE.MeshStandardMaterial({ color: TAR_BROWN, roughness: 0.8 });
   // R6 item 4 (C2): double-sided - the three lay tickets below are flat planes with no rotation
@@ -578,7 +613,58 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // a single-sided material showed their backface and culled them to nothing.
   const posterMat = new THREE.MeshStandardMaterial({ color: PLATE_PAPER, roughness: 0.6, side: THREE.DoubleSide });
   const tavernFrontX = TAVERN_DOOR.rect.minX - 0.05;
-  group.add(box(new THREE.BoxGeometry(0.1, 2.2, 1.2), doorMat, tavernFrontX, 1.1, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2));
+  // The dock round (the owner, 2026-11-30: the door "should behave more like the castle doors, right now they don't look
+  // solid like a door should"; "pair", "as i walk up", "small bounce"). The black card is gone. The doorway is 2.4 m wide
+  // (the logic's walls are longer; they are drawn from its boxes) and hung with a PAIR of planked oak leaves, the castle's
+  // own leaf (doorleaf.js leafParts): boards with a seam at each edge, three short iron strap hinges, each leaf in its own
+  // hinge group. The swing is the sim's (logic/dock.js stepDoor, sim.waves.door.angle) and update() below turns the hinges
+  // to it, so what is drawn is what stops the warden. The Aronnax bill is tacked to the north leaf's quay face (it hung in
+  // the air in the doorway); the south leaf carries an iron thumb latch; on the desktop tier each leaf has a small glazed
+  // light of four panes. Round the opening: a timber head board under the lintel, a pale stone threshold, and a casing
+  // on the room's face. A constant wash of each surface's own colour (0.22, under the 0.34 cap, no time term) keeps the
+  // planks readable in the frontage's shade, as the sailors' cloth is kept. No light is added.
+  const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  leafMat.onBeforeCompile = (shader) => { shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += diffuseColor.rgb * 0.22;'); };
+  leafMat.customProgramCacheKey = () => 'inn-door-leaf';
+  const innDoor = { hinges: [], tris: 0, angle: 0 };
+  { const F = tavernLeafFrame(); const L = TAVERN_LEAF; const desktop = tier.name !== 'phone'; let seed = 40; // (the phone tier leaves off the pintles' knuckles and the bill's tacks)
+    const lbox = (x, y, z, w, h, d, hex, _turn, vary) => tint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex, vary, seed++);
+    const OAK = 0x5a3d24; const IRON = 0x15120f; const QUAY = -1; // a leaf's quay face is its -z (it swings into the room, +z of its own frame)
+    for (const side of [0, 1]) {
+      // a warm oak, lighter than the castle's (an inn's door, not a keep's), on the castle's boards; strap hinges 0.7 m long from the hinge edge; no ring
+      const parts = leafParts(F, { ...L, ring: null }, lbox, { strapLen: 0.7, ring: false, tone: { board: OAK, strap: IRON } });
+      if (desktop) for (const yy of [0.35, L.h * 0.5, L.h - 0.35]) parts.push(lbox(0.02, yy, QUAY * 0.045, 0.07, 0.13, 0.06, IRON, 0, 0.1)); // the pintle's knuckle at each strap
+      if (side === 0) { // the Aronnax bill, tacked flat to the leaf (D4)
+        parts.push(lbox(0.62, 1.42, QUAY * (L.board / 2 + 0.006), 0.5, 0.7, 0.008, PLATE_PAPER, 0, 0.06));
+        if (desktop) for (const [dx, dy] of [[-0.22, 0.32], [0.22, 0.32], [-0.22, -0.32], [0.22, -0.32]]) parts.push(lbox(0.62 + dx, 1.42 + dy, QUAY * (L.board / 2 + 0.012), 0.02, 0.02, 0.008, IRON, 0, 0)); // four tacks
+      } else { // a Suffolk thumb latch by the meeting edge (D5): a back plate, a grip standing off it, a thumb piece
+        const u = F.length - 0.13;
+        parts.push(lbox(u, 1.05, QUAY * (L.board / 2 + 0.008), 0.045, 0.24, 0.012, IRON, 0, 0.1));
+        parts.push(lbox(u, 1.03, QUAY * (L.board / 2 + 0.05), 0.022, 0.13, 0.022, IRON, 0, 0.1));
+        for (const dy of [-0.065, 0.065]) parts.push(lbox(u, 1.03 + dy, QUAY * (L.board / 2 + 0.03), 0.022, 0.022, 0.05, IRON, 0, 0.1));
+        parts.push(lbox(u, 1.13, QUAY * (L.board / 2 + 0.03), 0.04, 0.012, 0.05, IRON, 0, 0.1));
+      }
+      if (desktop) { // a small glazed light of four panes high in each leaf, on both faces (the room's lamp glow behind it is its colour, by the wash)
+        for (const f of [-1, 1]) {
+          parts.push(lbox(F.length / 2, 1.78, f * (L.board / 2 + 0.004), 0.44, 0.34, 0.006, 0x8a6a34, 0, 0.05));
+          parts.push(lbox(F.length / 2, 1.78, f * (L.board / 2 + 0.01), 0.46, 0.022, 0.012, IRON, 0, 0), lbox(F.length / 2, 1.78, f * (L.board / 2 + 0.01), 0.022, 0.36, 0.012, IRON, 0, 0));
+        }
+      }
+      let geo = mergeTinted(parts); for (const g of parts) g.dispose();
+      if (side === 1) { geo = geo.scale(-1, 1, 1); if (geo.index) geo.index.array.reverse(); else { const q = geo.attributes; for (const k of Object.keys(q)) { const a = q[k].array; const n = q[k].itemSize; for (let i = 0; i + 3 * n <= a.length; i += 3 * n) for (let j = 0; j < n; j++) { const t = a[i + n + j]; a[i + n + j] = a[i + 2 * n + j]; a[i + 2 * n + j] = t; } } } geo.computeVertexNormals(); }
+      const hinge = new THREE.Group(); hinge.name = `dock:inn-door-${side === 0 ? 'north' : 'south'}`;
+      const m = new THREE.Mesh(geo, leafMat); m.name = 'dock:inn-door-leaf'; m.castShadow = true; m.receiveShadow = true; hinge.add(m);
+      const pose = tavernLeafPose(side, 0); hinge.position.set(pose.hx, 0, pose.hz); hinge.rotation.y = pose.rotY;
+      group.add(hinge); innDoor.hinges.push(hinge);
+      innDoor.tris += (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+    }
+    // the frame (D2): the head board under the lintel, the threshold, and a casing on the room's face clear of the open leaves
+    const r = TAVERN_DOOR.rect;
+    cut.timber.push(chamfer('timber', -16.4, -16, L.h + 0.01, 2.3, r.minZ, r.maxZ, 0.015));
+    cut.bone.push(chamfer('bone', -16.46, -15.9, 0, 0.035, r.minZ, r.maxZ, 0.012));
+    for (const z of [r.minZ - 0.2, r.maxZ + 0.08]) cut.timber.push(chamfer('timber', -16.46, -16.4, 0, 2.36, z, z + 0.12, 0.012));
+    cut.timber.push(chamfer('timber', -16.46, -16.4, 2.36, 2.48, r.minZ - 0.2, r.maxZ + 0.2, 0.012));
+    frontStats.innDoorLeaves = 2; frontStats.innDoorWidth = r.maxZ - r.minZ; frontStats.innDoorTris = innDoor.tris; }
   // sea-3 wave 3 (the owner's W2a): the Spouter-Inn's fronts. Brick and timber join the cut draws below; the granite trim
   // and the slate roof (with the dark glass) are the two new draws; the one lit upper window shares the shipped window
   // material (constant, nothing writes it) and one draw with the two ground windows, which stay as they were.
@@ -605,12 +691,12 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const graniteMat = M.bone.clone(); graniteMat.color = new THREE.Color(0xa9acaa); graniteMat.roughness = 0.95; // pale grey, matte: the one new tone
   const slateMat = M.steelPlate.clone(); slateMat.color = new THREE.Color(0x70757c); slateMat.metalness = 0; slateMat.roughness = 0.9; // lamp-black with a cool hatch
   group.add(box(new THREE.BoxGeometry(0.15, 0.6, 1.0), signMat, tavernFrontX - 0.3, 3.0, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2));
-  group.add(box(new THREE.BoxGeometry(0.05, 0.9, 0.6), posterMat, tavernFrontX + 0.06, 1.4, PLACES.posterWall.z));
+  // (the dock round, D4: the poster no longer hangs in the doorway; it is tacked to the door's north leaf, above)
   // sea-3: the gangway-foot lamp post is now the 'spot' head's post (LAMP_HEADS). The tavern's door gets a brick
   // lintel over its opening and an ogee surround on the quay face (the bracket lantern hangs off the lintel).
   const DR = TAVERN_DOOR.rect;
   cut.brick.push(slab('brick', -16.4, -16, 2.3, 3.2, DR.minZ, DR.maxZ));
-  cut.timber.push(moulding([[-16, 0, DR.minZ + 0.1], [-16, 2.3, DR.minZ + 0.1], [-16, 2.3, DR.maxZ - 0.1], [-16, 0, DR.maxZ - 0.1]], 'ogee', { out: [1, 0, 0], side: 'right', scale: 1.4 }));
+  cut.timber.push(moulding([[-16, 0, DR.minZ - 0.04], [-16, 2.34, DR.minZ - 0.04], [-16, 2.34, DR.maxZ + 0.04], [-16, 0, DR.maxZ + 0.04]], 'ogee', { out: [1, 0, 0], side: 'right', scale: 1.4 })); // (the dock round: round the 2.4 m opening, on the brick, so the surround, the transom and the leaves share one width)
 
   // sea-3 R27: the lantern heads. The harbour's in three draws and a halo draw; the ship's (on the hull and the deck,
   // x >= 3.5: they stay with the ship at cast-off, as the shipped lanterns did) in their own, fixed.
@@ -777,6 +863,18 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
     if (tavern) tavern.group.visible = lastZone === 'tavern';
     if (pequod) pequod.group.visible = !(lastZone === 'tavern' || lastZone === 'underPier');
+    // the dock round: the captain's cabin is drawn only from inside it, or through its open doors (so the open deck's views draw none of it)
+    // ...and from inside it nothing of the town can be seen (its stern lights are panes of the sky's own colour, and through its open
+    // doors the hull's side hides the quay and the pier), so the harbour's own meshes are not drawn while the warden is below:
+    // the cabin's views then cost the room and the ship's deck, not the quay's setts behind the stern. Put back as he comes up.
+    // In the inn with its door shut the same is true of the quay's setts (the room has no window a warden sees the paving through):
+    // they were drawn behind the east wall whenever he faced it, which put that view over the zone's cap. The inn's own walls, floor and
+    // lamps are in the dock's other draws and stay.
+    { const d = sim && sim.waves && sim.waves.door; const mode = lastZone === 'cabin' ? 'all' : lastZone === 'tavern' && d && d.angle < 0.02 ? 'setts' : '';
+      if (mode !== landHidden) { for (const [m, v] of landWas) m.visible = v; landHidden = mode; landWas = mode ? landMeshes(mode).map((m) => [m, m.visible]) : []; }
+      for (const [m] of landWas) m.visible = false; }
+    if (cabin) cabin.room.visible = lastZone === 'cabin' || (lastZone === 'deck' && !!(sim && sim.waves && sim.waves.cabinDoor && sim.waves.cabinDoor.angle > 0.02));
+    hullStandIn.visible = lastZone === 'underPier'; // the dock round: her side, stood in for while she is not drawn
     stepSeats(dtS);
     // the atmosphere round: one slow envelope moves the sky dome, the fog colour's value and the sky's fill together (dockart.js lightFactors).
     // The fill only ever falls from today's; the low sun, the five pool lights, the spot, every lamp head, halo and lit window are not touched.
@@ -789,6 +887,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     }
     // the atmosphere round: the inn's far swap and what the frustum leaves out, from the camera this frame is drawn with
     if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); settLod.update(camera, dtS, settBand, harbour.position); }
+    if (landHidden) for (const [m] of landWas) m.visible = false; // (the dock round: after the far versions have had their say: below in the cabin none of the land is drawn)
     if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') { try { if (pequod && camera) pequod.update(sim, dtS, { camera, density: lastDensity }); } catch { /* the title's fly-through has no sim: the ship still sorts its sections */ } return; }
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
     lastDensity = fogDensity;
@@ -805,8 +904,11 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     gangwayLantern.castShadow = !signedOn;
     low.castShadow = signedOn;
 
+    // the dock round: the inn's door leaves stand where the sim has them (logic/dock.js stepDoor), shut when there is no run
+    { const d = sim && sim.waves && sim.waves.door; innDoor.angle = d && Number.isFinite(d.angle) ? d.angle : 0;
+      for (let i = 0; i < innDoor.hinges.length; i++) innDoor.hinges[i].rotation.y = tavernLeafPose(i, innDoor.angle).rotY; }
     // sea-2 R13/R14: the ship's sails, coin and the low sun's rise (through sunGainAt), and the tavern's heads and smoke.
-    try { if (pequod) pequod.update(sim, dtS, camera ? { camera, density: fogDensity } : null); if (tavern) tavern.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the ship or tavern stopped updating:', err && err.message); } }
+    try { if (cabin) cabin.update(sim); if (pequod) pequod.update(sim, dtS, camera ? { camera, density: fogDensity } : null); if (tavern) tavern.update(sim, dtS); } catch (err) { if (!warned) { warned = true; console.warn('the ship or tavern stopped updating:', err && err.message); } }
 
     // sea-2 R12: nautilus.js poses the creature from the sim's scare clock and sets pool light 0 only through glowAt.
     let scareState = null;
@@ -852,6 +954,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
 
   // Security A5: plain numbers only, composed by copying. Light counts are a traversal of the group (Security A1).
   let lastZone = '';
+  // the dock round: what stands on the land (the quay, the pier, the inn, their lamps), by name: everything of the dock's own but the sea, the sky and the fog
+  let landHidden = ''; let landWas = [];
+  const LAND_NAMES = /^dock:(joints|setts|boards|timber-cut|bone-cut|brick|inn-|lamp-|lit-windows|landing|helmet|hull-stand-in)/;
+  const landMeshes = (mode) => { const out = []; const want = mode === 'setts' ? /^dock:(joints|setts)$/ : LAND_NAMES; for (const m of group.children) { if (m === (pequod && pequod.group)) continue; const walk = (o) => { if ((o.isMesh || o.isPoints) && want.test(o.name || '')) out.push(o); for (const c of o.children || []) walk(c); }; walk(m); } return out; };
   const lastAt = new THREE.Vector3(0, 1.6, 16);
   const sphere = new THREE.Sphere(); const cullFrustum = new THREE.Frustum(); const cullM = new THREE.Matrix4();
   /** The atmosphere round: how many of the dock's visible meshes the frustum leaves out of this frame by their own spheres (the ship's and the inn's sections are counted by their own boxes). */
@@ -887,7 +993,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     });
     let poolI = 0; for (const sl of slots) poolI += sl.light.intensity / Math.PI;
     const tc = triCount();
-    const out = { poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck'].indexOf(lastZone),
+    const out = { innDoorAngle: innDoor.angle * 180 / Math.PI, poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck', 'cabin'].indexOf(lastZone),
       fogK, fillK, tris: tc.all, flatTris12: tc.flat, reliefTris12: tc.relief, flatShare12: tc.flat + tc.relief > 0 ? tc.flat / (tc.flat + tc.relief) : 0,
       heads: LAMP_HEADS.filter((h) => !h.same).length, halos: haloMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0) };
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)

@@ -20,12 +20,21 @@
 // rate. A head never turns more than 100 degrees from its body. Smoke sheets sway 1.5 m either side of home at 0.15,
 // 0.20, 0.25 and 0.30 m/s at their fastest (two sheets on the phone tier). Nothing else moves: the sailors do not
 // breathe (their geometry is baked, and four men holding still is the room's mood). Reduced flash: nothing here
-// flashes. Draws: about 14 (desktop), 12 (phone).
+// flashes. Draws: about 16 (desktop), 14 (phone).
+// The barkeep (the dock round; the owner, 2026-11-30: "the tavern needs a bartender"): a fifth man from the same kit
+// (sculpt.js skin lofts for the body, the kit's head() merged at rest), standing behind the bar at dockmap.js
+// TAVERN_BARKEEP: an 1840s New Bedford barkeep in a bottle-green waistcoat over a cream shirt with the sleeves rolled
+// to the elbow, a dark red neckcloth and a long pale apron, none of them the room's brown. His still body is merged
+// into the sailors' static draw; his head and his wiping arm are one small draw each (two new draws). Motion
+// (dockart.js BARKEEP, one clock, nothing random): he wipes the bar's top with a rag, 0.14 m either side at 2.4 s a
+// sweep (0.37 m/s at its fastest) for 9.6 s, stands 8.4 s with the hand still, and 11.5 s into each 18 s he looks
+// toward the door for 2.5 s; when the hush falls he looks at the warden after 0.2 s and his hand stops within 0.8 s.
+// His head turns through headTurnStep at the sailors' own 120 degrees a second. He is not spoken to.
 
 import * as THREE from 'three';
 import { skin, head, merge, tint, noise, materials } from './sculpt.js';
-import { PLACES, LAY_SPOTS, ZONES, TAVERN_HEARTH, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
-import { ticketPlan, TAVERN, BAR, headTurnStep, LAMP_HEADS, EMBER_SEATS } from './dockart.js';
+import { PLACES, LAY_SPOTS, ZONES, TAVERN_HEARTH, TAVERN_BARKEEP, TAVERN_DOOR, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
+import { ticketPlan, TAVERN, BAR, BARKEEP, barkeepAt, headTurnStep, LAMP_HEADS, EMBER_SEATS } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, tilePlane, chamfer, planking, moulding } from './engraving.js';
 
 const D2R = Math.PI / 180;
@@ -36,6 +45,7 @@ const PLATE_PAPER = 0xd9cfb8;
 const TR = ZONES.find((z) => z.id === 'tavern').rects[0]; // x -28..-16, z -6..8
 const WX0 = TR.minX; const WX1 = -16.4; const WZ0 = TR.minZ; const WZ1 = 7.6;
 const CEIL = 3.2;
+const DOOR_Z0 = TAVERN_DOOR.rect.minZ; const DOOR_Z1 = TAVERN_DOOR.rect.maxZ; // the doorway in the east wall (the logic's: 2.4 m since the dock round)
 const MANTEL_Y = 1.45; // the mantel shelf's underside
 // the fire's embers (K5): the bed is EMBER_DARK and rises to EMBER_HOT only where a flame stands (dockart.js EMBER_SEATS)
 const EMBER_DARK = [0.2, 0.035, 0.008]; const EMBER_HOT = [1.0, 0.42, 0.1];
@@ -222,6 +232,10 @@ function sailorHeadgear(v, c, R, phone) {
     out.push(tuft(R * 0.2, R * 0.16, R * 0.16, 0, c + R * 0.12, R * 1.08, v.cap, 9, phone));
     for (const s of [-1, 1]) out.push(tuft(R * 0.09, R * 0.3, R * 0.07, s * R * 0.14, c - R * 0.22, R * 1.1, v.cap, 10 + s, phone));
   }
+  else if (v.headgear === 'combed hair') { // the barkeep: a full head of dark hair combed back off the brow, close over the ears
+    out.push(up(turned([[R * 0.1, R * 1.08], [R * 0.6, R * 1.0], [R * 0.96, R * 0.72], [R * 1.05, R * 0.4], [R * 1.03, R * 0.3]], v.hair, v.seed, seg, 0.05), R * 0.02, 0.3));
+    out.push(tuft(R * 0.7, R * 0.42, R * 0.3, 0, c + R * 0.06, R * 0.8, v.hair, 5, phone));
+  }
   if (v.beard === 'full') { // dark, close and broad
     out.push(tuft(R * 0.7, R * 0.46, R * 0.46, 0, jawY - R * 0.06, -R * 0.48, v.hair, 13, phone));
     for (const s of [-1, 1]) out.push(tuft(R * 0.24, R * 0.5, R * 0.38, s * R * 0.76, jawY + R * 0.34, -R * 0.28, v.hair, 14 + s, phone));
@@ -340,6 +354,55 @@ function sailorProps(v, phone, tY) {
   return out;
 }
 
+// ---- the barkeep (the dock round) ---------------------------------------------------------------------------------
+
+/** The barkeep: stout, bare-headed, dark side whiskers; his clothes are not the room's brown (a bottle-green waistcoat, a cream shirt, a dark red neckcloth, a long pale apron). */
+const KEEPER = Object.freeze({
+  build: 'stout', headgear: 'combed hair', beard: 'whiskers', holds: 'rag', seed: 89, R: 0.122, neckY: 1.5,
+  waistcoat: 0x2f5240, waistcoat2: 0x223d30, shirt: 0xd8d2bf, apron: 0xcfc8b2, neckcloth: 0x7a2e2a, trousers: 0x3a3f48, boots: LAMP, rag: 0xb9b6a8, skin: 0xbd8f6c, hair: 0x241a14,
+  face: { skull: { wide: 1.05, cheek: 0.085, chin: 0.07, tall: 1.08 }, brow: { thick: 0.04 }, eyes: { open: 0.52 } },
+});
+const KEEPER_SH = [0.225, 1.39, -0.01]; // his right shoulder, in his own space (he faces -z); the left is its mirror
+/** One of the barkeep's arms from the shoulder at the origin: a shirt sleeve rolled to the elbow, a bare forearm, the hand flat on the bar's top. `sx` 1 is his right. */
+function keeperArm(sx, phone, withRag) {
+  const v = KEEPER; const S = phone ? { ab: 110, sides: 6, det: 1 } : { ab: 260, sides: 10, det: 3 };
+  const e = [sx * 0.03, -0.24, -0.08]; const w = [-sx * 0.02, -0.255, -0.34]; const f = [-sx * 0.04, -0.265, -0.44];
+  const mid = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
+  const parts = [skin([
+    { at: [0, 0, 0], r: 0.064, color: v.shirt }, { at: e, r: 0.057 }, { at: mid(e, w, 0.14), r: 0.06, color: v.shirt }, // the roll, a little thicker than the sleeve
+    { at: mid(e, w, 0.2), r: 0.044, color: v.skin }, { at: w, r: 0.036, color: v.skin }, { at: mid(w, f, 0.55), r: [0.044, 0.028], color: v.skin }, { at: f, r: [0.03, 0.02], color: v.skin },
+  ], { sides: S.sides, detail: S.det, budget: S.ab, seed: v.seed + 8 + sx, noise: 0.05, color: v.shirt, mottle: 0.1, shade: 0.3 })];
+  if (withRag) { const g = new THREE.BoxGeometry(0.19, 0.022, 0.15, 2, 1, 2); g.translate(-sx * 0.03, -0.279, -0.4); parts.push(tint(g, v.rag, 0.16, 7)); } // the rag under his hand, on the bar's top
+  const g = merge(parts); for (const q of parts) q.dispose();
+  return g;
+}
+/** The barkeep's standing body, facing -z, feet at the origin: trunk, apron, legs, boots and his left arm (its hand resting on the bar). His right arm is its own piece (keeperArm): it wipes. */
+function keeperBody(phone) {
+  const v = KEEPER; const S = phone ? { tb: 330, lb: 110, bb: 36, sides: 9, lsides: 6, det: 1 } : { tb: 800, lb: 280, bb: 100, sides: 14, lsides: 10, det: 3 };
+  const parts = [];
+  parts.push(skin([
+    { at: [0, 0.9, 0], r: [0.17, 0.13], color: v.trousers }, { at: [0, 1.0, 0], r: [0.182, 0.138], color: v.waistcoat },
+    { at: [0, 1.14, -0.012], r: [0.19, 0.155] }, { at: [0, 1.3, -0.01], r: [0.2, 0.142] }, { at: [0, 1.41, -0.01], r: [0.216, 0.12], color: v.waistcoat },
+    { at: [0, 1.47, -0.012], r: [0.1, 0.09], color: v.shirt }, { at: [0, 1.5, -0.015], r: [0.07, 0.07], color: v.neckcloth },
+    { at: [0, 1.525, -0.015], r: [0.061, 0.063], color: v.neckcloth }, { at: [0, 1.56, -0.015], r: [0.054, 0.058], color: v.skin },
+  ], { sides: S.sides, detail: S.det, budget: S.tb, seed: v.seed, noise: 0.04, color: v.waistcoat, color2: v.waistcoat2, mottle: 0.12, shade: 0.34 }));
+  parts.push(skin([ // the long apron, tied at the waist and hanging to the shin
+    { at: [0, 1.07, -0.008], r: [0.186, 0.146], color: v.apron }, { at: [0, 1.02, -0.01], r: [0.196, 0.156] }, { at: [0, 0.75, -0.012], r: [0.2, 0.15] }, { at: [0, 0.42, -0.012], r: [0.205, 0.145], color: v.apron },
+  ], { sides: S.sides, detail: 1, budget: phone ? 120 : 300, seed: v.seed + 1, noise: 0.03, color: v.apron, mottle: 0.1, shade: 0.3 }));
+  for (const sx of [-1, 1]) {
+    parts.push(skin([
+      { at: [sx * 0.09, 0.92, 0], r: 0.09, color: v.trousers }, { at: [sx * 0.095, 0.5, 0], r: 0.07 }, { at: [sx * 0.095, 0.3, 0], r: 0.056, color: v.trousers },
+      { at: [sx * 0.095, 0.26, 0], r: 0.06, color: v.boots }, { at: [sx * 0.095, 0.06, 0], r: 0.05, color: v.boots },
+    ], { sides: S.lsides, detail: 1, budget: S.lb, seed: v.seed + 2 + sx, noise: 0.03, color: v.trousers, mottle: 0.12, shade: 0.3 }));
+    parts.push(skin([
+      { at: [sx * 0.095, 0.06, 0.04], r: [0.052, 0.056], color: v.boots }, { at: [sx * 0.095, 0.05, -0.1], r: [0.05, 0.046] }, { at: [sx * 0.095, 0.04, -0.2], r: [0.044, 0.034] },
+    ], { sides: S.lsides, detail: 1, budget: S.bb, seed: v.seed + 5 + sx, noise: 0.03, color: v.boots, mottle: 0.1, shade: 0.3 }));
+  }
+  const left = keeperArm(-1, phone, false); left.translate(-KEEPER_SH[0], KEEPER_SH[1], KEEPER_SH[2]); parts.push(left);
+  const g = merge(parts); for (const q of parts) q.dispose();
+  return g;
+}
+
 /** A geometry as a plain run of triangles (three vertices each), so four different shapes can share one vertex count. */
 function soup(g) {
   const idx = g.index ? g.index.array : null; const n = idx ? idx.length : g.attributes.position.count;
@@ -426,7 +489,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     wallBoards(WX0, WZ0, WX1 - WX0, [0, 1], WH, phone, 21), // north wall
     wallBoards(WX1, WZ1, WX1 - WX0, [0, -1], WH, phone, 22), // south wall
     wallBoards(WX0, WZ1, WZ1 - WZ0, [1, 0], WH, phone, 23), // west wall
-    wallBoards(WX1, WZ0, 0.5 - WZ0, [-1, 0], WH, phone, 24), wallBoards(WX1, 3.5, WZ1 - 3.5, [-1, 0], WH, phone, 25), // the east wall, either side of the door
+    wallBoards(WX1, WZ0, DOOR_Z0 - WZ0, [-1, 0], WH, phone, 24), wallBoards(WX1, DOOR_Z1, WZ1 - DOOR_Z1, [-1, 0], WH, phone, 25), // the east wall, either side of the door (the dock round: to the 2.4 m doorway's own jambs)
     wallBoards(S.x + 1.5, S.z + 0.3, 3.0, [0, -1], 1.03, phone, 26), // the bar's front, panelled
   ];
   const tables = TAVERN_FURNITURE.filter((p) => p.kind === 'table').map(furnitureRect); const TY = TAVERN_FOOT.table.h;
@@ -441,7 +504,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   for (const z of [-1, 4.5]) T.push(chamfer('timber', WX0, WX1, CEIL - 0.3, CEIL - 0.2, z - 0.15, z + 0.15, 0.03)); // summer beams
   const cap = (pts, out) => T.push(moulding(pts, 'bead', { out, kind: 'timber', scale: 1.3 }));
   cap([[WX0, WH, WZ0 + 0.03], [WX1, WH, WZ0 + 0.03]], [0, 0, 1]); cap([[WX1, WH, WZ1 - 0.03], [WX0, WH, WZ1 - 0.03]], [0, 0, -1]); cap([[WX0 + 0.03, WH, WZ1], [WX0 + 0.03, WH, WZ0]], [1, 0, 0]);
-  cap([[WX1 - 0.03, WH, WZ0], [WX1 - 0.03, WH, 0.5]], [-1, 0, 0]); cap([[WX1 - 0.03, WH, 3.5], [WX1 - 0.03, WH, WZ1]], [-1, 0, 0]);
+  cap([[WX1 - 0.03, WH, WZ0], [WX1 - 0.03, WH, DOOR_Z0 - 0.2]], [-1, 0, 0]); cap([[WX1 - 0.03, WH, DOOR_Z1 + 0.2], [WX1 - 0.03, WH, WZ1]], [-1, 0, 0]); // (stopping at the door's casing)
   for (const s of SEATS) { // a bench: a thick seat board on two end boards and a front apron
     const [x0, x1, z0, z1] = s.bench; const alongX = x1 - x0 > z1 - z0;
     T.push(chamfer('timber', x0, x1, 0.4, 0.46, z0, z1, 0.012));
@@ -581,6 +644,20 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     for (const g of sailorProps(SAILORS[i], phone, TAVERN_FOOT.table.h / s.s)) { g.applyMatrix4(m4); propGeo.push(g); n += (g.index ? g.index.count : g.attributes.position.count) / 3; }
     propTris.push(n);
   });
+  // the barkeep (the dock round): his still body rides in the static draw with what the sailors hold; his head and his wiping arm are a small draw each
+  const K = TAVERN_BARKEEP; const count = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3;
+  const kBody = keeperBody(phone); const keeperTris = [count(kBody)];
+  q.setFromAxisAngle(up, K.yaw); m4.compose(v3.set(K.x, 0, K.z), q, new THREE.Vector3(1, 1, 1)); kBody.applyMatrix4(m4); propGeo.push(kBody);
+  const kHeadGeo = sailorHead(KEEPER, phone); const kArmGeo = keeperArm(1, phone, true); keeperTris.push(count(kHeadGeo), count(kArmGeo));
+  const kHead = new THREE.Mesh(kHeadGeo, sMat); kHead.name = 'tavern:barkeep-head'; kHead.rotation.order = 'YXZ';
+  const kArm = new THREE.Mesh(kArmGeo, sMat); kArm.name = 'tavern:barkeep-arm';
+  { const c = Math.cos(K.yaw); const sn = Math.sin(K.yaw); const at = (o) => [K.x + o[0] * c + o[2] * sn, o[1], K.z - o[0] * sn + o[2] * c];
+    kHead.position.set(...at([0, KEEPER.neckY, -0.015])); kArm.position.set(...at(KEEPER_SH)); }
+  for (const m of [kHead, kArm]) { m.castShadow = false; group.add(m); }
+  const TILT = BARKEEP.tiltDeg * D2R; // at his work he looks down at the bar's top
+  const doorYaw = clampDeg(wrap(yawTo(TAVERN_DOOR.rect.maxX - K.x, (TAVERN_DOOR.rect.minZ + TAVERN_DOOR.rect.maxZ) / 2 - K.z) - K.yaw));
+  const keeper = { head: 0, tilt: -TILT, work: 1, attend: 0, sweep: 0, maxRate: 0, handSpeed: 0, glancing: 0 };
+  kHead.rotation.set(keeper.tilt, K.yaw + keeper.head, 0); kArm.rotation.y = K.yaw;
   const placeHead = (i) => {
     const s = st[i];
     q.setFromAxisAngle(up, s.yaw);
@@ -636,6 +713,19 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
       }
     });
     if (moved) heads.instanceMatrix.needsUpdate = true;
+    // the barkeep: his cycle from the one clock; the hush stops his hand and turns his head to the warden
+    const k = barkeepAt(clock);
+    keeper.attend = want ? keeper.attend + dt : 0;
+    const serving = want && keeper.attend >= BARKEEP.latency;
+    keeper.work = Math.max(0, Math.min(1, keeper.work + (serving ? -1 : 1) * (dt / BARKEEP.ease)));
+    const sweep = (BARKEEP.reach / BARKEEP.armLen) * k.wipe * keeper.work * k.swing;
+    if (dt > 0) keeper.handSpeed = Math.max(keeper.handSpeed, (Math.abs(sweep - keeper.sweep) * BARKEEP.armLen) / dt);
+    keeper.sweep = sweep; kArm.rotation.y = K.yaw + sweep;
+    const looking = serving || k.glance; keeper.glancing = k.glance && !serving ? 1 : 0;
+    const yawT = serving ? clampDeg(wrap(yawTo(pl.x - K.x, pl.z - K.z) - K.yaw)) : k.glance ? doorYaw : 0;
+    const yawN = headTurnStep(keeper.head, yawT, dt, TAVERN.turnMax); const tiltN = headTurnStep(keeper.tilt, looking ? 0 : -TILT, dt, TAVERN.turnMax);
+    if (dt > 0) keeper.maxRate = Math.max(keeper.maxRate, Math.abs(yawN - keeper.head) / D2R / dt, Math.abs(tiltN - keeper.tilt) / D2R / dt);
+    keeper.head = yawN; keeper.tilt = tiltN; kHead.rotation.set(keeper.tilt, K.yaw + keeper.head, 0);
   }
   return {
     group, update,
@@ -645,7 +735,10 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
       sailor0Tris: sailorTris[0], sailor1Tris: sailorTris[1], sailor2Tris: sailorTris[2], sailor3Tris: sailorTris[3], sailorDraws: 2 + (props ? 1 : 0), sailorFloor: phone ? BAR.figure.trisPhone : BAR.figure.trisDesktop,
       // the fix round: the pipe is part of sailor 1's head (the heads' draw), so its yaw off his body is his head's; the tables and benches drawn, and how many of them are solid (all eight: dockmap.js dockProps)
       pipeYaw1: st[1].head / D2R, pipeInHeads: 1, tavernTables: tables.length, tavernBenches: SEATS.length, tavernSolids: TAVERN_FURNITURE.length, wainscotLift: WAINSCOT_LIFT,
-      hearthX: HEARTH.x, hearthZ: HEARTH.z, hearthFaceX: FP.maxX, lanterns: lampAt.length, restMaxDeg: REST_MAX / D2R }),
+      hearthX: HEARTH.x, hearthZ: HEARTH.z, hearthFaceX: FP.maxX, lanterns: lampAt.length, restMaxDeg: REST_MAX / D2R,
+      // the dock round: the barkeep's own triangles (body, head, arm and rag), his two draws, where his head is, and the fastest his head and his hand have moved
+      barkeepTris: Math.round(keeperTris[0] + keeperTris[1] + keeperTris[2]), barkeepDraws: 2, barkeepX: K.x, barkeepZ: K.z, barkeepHead: keeper.head / D2R, barkeepTilt: keeper.tilt / D2R,
+      barkeepMaxRate: keeper.maxRate, barkeepHandSpeed: keeper.handSpeed, barkeepSweep: keeper.sweep * BARKEEP.armLen, barkeepGlancing: keeper.glancing, barkeepWork: keeper.work, barkeepDoorYaw: doorYaw / D2R }),
     dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); },
   };
 }

@@ -57,6 +57,19 @@ export function createDockCues(kit) {
     harpoonHaul(t) {
       burst('lowpass', 250, 0.9, t, 0.2, 0.25);
     },
+    // The Spouter-Inn's door (the dock round, D6), on the court gate's recipe (courtcues.js gateOpen: a latch lifts, old hinges
+    // groan, it comes to rest). The sim sends the catalogue's own gate events for its two edges (logic/dock.js stepDoor):
+    // gateOpen as the leaves leave their stop, gateSeal as they reach it. Here each gets a door's weight, not a garden gate's.
+    gateOpen(t) {
+      burst('bandpass', 1300, 5, t, 0.03, 0.32, null, 0.002); // the thumb latch lifts
+      tone('sawtooth', 84, 128, t + 0.08, 0.9, 0.2, 0.15); // the strap hinges, over most of the 1.4 s swing
+      tone('sine', 70, 46, t + 1.3, 0.25, 0.4, 0.006); // the leaves come to rest against the wall
+    },
+    gateSeal(t) {
+      burst('bandpass', 1500, 5, t, 0.03, 0.3, null, 0.002); // the latch drops
+      tone('sine', 62, 38, t + 0.01, 0.2, 0.5, 0.006); // a heavier, shorter thud at the stop
+      burst('lowpass', 220, 0.8, t + 0.01, 0.12, 0.22);
+    },
     dunk(t) {
       burst('lowpass', 300, 0.7, t, 0.3, 0.6);
       tone('sine', 150, 60, t, 0.25, 0.5);

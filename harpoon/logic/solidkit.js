@@ -28,3 +28,52 @@ export function footBox(x, z, foot, yaw = 0, kind = 'prop', extra = {}) {
   const cx = x + Math.sin(yaw) * dz; const cz = z + Math.cos(yaw) * dz;
   return { ...aabb(cx - hx, cx + hx, cz - hz, cz + hz, foot.h, kind), ...extra };
 }
+
+// ---- hinged door leaves (the dock round; the owner, 2026-11-30: the Spouter-Inn's door "should behave more like the
+// castle doors"). The castle's leaf maths came here from doorleaves.js, unchanged in what it computes, so the castle's
+// keep and the dock's inn stand their leaves in the collision through the same functions and the same `aabb`.
+// Top view, metres. A leaf's own frame: u along the leaf from the hinge (0 to its length), v through its thickness.
+// A pose is { hx, hz, mirror, rotY, angle }: the hinge's place, 1 or -1 (a leaf built along +u, or the same leaf
+// mirrored), the turn the view gives the hinge (three.js rotation.y), and the angle off shut. doorleaves.js keeps the
+// castle's numbers and its doors; dockmap.js keeps the inn's.
+
+/** The eased swing: progress 0 (shut) to 1 (open) as the leaf's angle off shut, up to `open` radians (smoothstep). */
+export function leafAngle(progress, open = Math.PI / 2) {
+  const t = Math.max(0, Math.min(1, progress));
+  return t * t * (3 - 2 * t) * open;
+}
+
+/** Progress after dt seconds toward goal (0 or 1): a full swing takes `opening` seconds one way and `closing` the other. */
+export function swingStep(progress, goal, dt, opening, closing) {
+  if (goal > progress) return Math.min(goal, progress + dt / opening);
+  return Math.max(goal, progress - dt / closing);
+}
+
+/** A point of the leaf's own frame (u along, v through) at the pose, in the world's top view. A hinge turned by rotY maps (x, z) to (x cos + z sin, -x sin + z cos), as three.js does. */
+export function leafPoint(pose, u, v) {
+  const x = pose.mirror * u;
+  const c = Math.cos(pose.rotY); const s = Math.sin(pose.rotY);
+  return { x: pose.hx + x * c + v * s, z: pose.hz - x * s + v * c };
+}
+
+/** The box round one piece of a leaf (u0 to u1 along it, v0 to v1 through it, y0 to y1 up) at the pose: made by `aabb`, carrying `extra` ({ kind, ... }) first, as the castle's leaf boxes always have. */
+export function leafBox(pose, u0, u1, v0, v1, y0, y1, extra = { kind: 'leaf' }) {
+  let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+  for (const u of [u0, u1]) for (const v of [v0, v1]) {
+    const p = leafPoint(pose, u, v);
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+  }
+  const { kind, ...box } = aabb(minX, maxX, minZ, maxZ, y1, extra.kind, y0);
+  return { ...extra, ...box };
+}
+
+/**
+ * A leaf `length` long and 2 x `halfT` thick at the pose, as a run of boxes along it: each stands at most `slack`
+ * proud of the slanted leaf (one box when it lies along an axis). Pushed onto `out`.
+ */
+export function leafRun(pose, length, halfT, slack, y0, y1, extra, out = []) {
+  const lean = Math.min(Math.abs(Math.cos(pose.angle)), Math.abs(Math.sin(pose.angle)));
+  const n = Math.max(1, Math.ceil((length * lean) / slack));
+  for (let k = 0; k < n; k++) out.push(leafBox(pose, (k * length) / n, ((k + 1) * length) / n, -halfT, halfT, y0, y1, extra));
+  return out;
+}

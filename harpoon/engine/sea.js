@@ -6,11 +6,15 @@
 // Foam is plate paper at half strength in a line 0.12 m wide, sampled from a baked mask in world space (one
 // channel for piles and the quay edge, which slide away with the harbour at cast-off; one for the hull, which
 // stays on the ship). The three barrels: staved casks lying in profile to the mark, four pale hoops each, a foam ring, 4 draws.
+// The dock round (the owner, 2026-11-30: "the surface of the sea should be about 10 feet below the dock"): the plane
+// lies at the logic's SEA_Y (-3.05 m; it lay at -0.08). The casks ride on it (contest.js CASK_FLOAT), the scare's spray
+// and its ring rise from it everywhere (the landing under the pier is planks now, 0.65 m over the water, not the water
+// itself), and the foam lies at the feet of the pier's piles, the quay's faces and the hull's deeper waterline.
 
 import * as THREE from 'three';
 import { SWELL, SCARE, ringAt, sprayCard, sprayAt } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
-import { PLACES, DECK, UNDER_PIER } from '../logic/dockmap.js';
+import { PLACES, DECK, UNDER_PIER, SEA_Y } from '../logic/dockmap.js';
 
 const BOTTLE_GREEN = 0x0e2a26;
 const PLATE_PAPER = 0xd9cfb8;
@@ -40,15 +44,18 @@ function foamMask(size) {
   const w = Math.max(1.2, (SWELL.foamWidth / (FOAM.x1 - FOAM.x0)) * size);
   g.lineWidth = w; g.lineCap = 'round';
   const line = (col, x0, z0, x1, z1) => { g.strokeStyle = col; g.beginPath(); g.moveTo(px(x0), pz(z0)); g.lineTo(px(x1), pz(z1)); g.stroke(); };
-  // R: the pier's end and its pile feet, the quay's edge (they slide away with the harbour)
-  line('#f00', -3, -34, 3, -34);
-  for (const x of [-2.7, -0.9, 0.9, 2.7]) { g.fillStyle = '#f00'; g.beginPath(); g.arc(px(x), pz(-34.3), Math.max(1.5, w * 1.6), 0, Math.PI * 2); g.fill(); }
-  line('#f00', 16, -2, 16, 18);
+  // R: the pier's pile feet down both its sides, and the quay's faces (they slide away with the harbour). The dock round: the
+  // pier's end is a landing 0.65 m over the water now, so no line lies under it; every pile dock.js stands has its own ring.
+  for (let z = UNDER_PIER.rect.minZ + 1.5; z < UNDER_PIER.rect.maxZ - 1; z += 2.5) for (const x of [UNDER_PIER.rect.minX + 0.3, UNDER_PIER.rect.maxX - 0.3]) { g.fillStyle = '#f00'; g.beginPath(); g.arc(px(x), pz(z), Math.max(1.5, w * 1.6), 0, Math.PI * 2); g.fill(); }
+  line('#f00', 16.2, -2, 16.2, 18); line('#f00', -16, -2.2, -3.2, -2.2); line('#f00', 3.2, -2.2, 4, -2.2); line('#f00', 14, -2.2, 16.2, -2.2);
+  line('#f00', 4, -2.2, 4, 0.4); line('#f00', 14, -2.2, 14, 0.4); line('#f00', 4, 0.4, 14, 0.4); // round her berth
   // G: the hull's waterline (the Pequod's rectangle) - the line stays on the ship
-  const r = DECK.rect;
+  // (the dock round: at her deeper waterline her side stands 0.35 m inside the deck's rectangle, and forward of the forecastle's
+  // break she tapers to her stem, so the line runs down each side and across her stern only)
+  const r = DECK.rect; const IN = 0.35;
   g.globalCompositeOperation = 'lighter';
-  line('#0f0', r.minX, r.minZ, r.maxX, r.minZ); line('#0f0', r.minX, r.maxZ, r.maxX, r.maxZ);
-  line('#0f0', r.minX, r.minZ, r.minX, r.maxZ); line('#0f0', r.maxX, r.minZ, r.maxX, r.maxZ);
+  line('#0f0', r.minX + IN, r.maxZ - IN, r.maxX - IN, r.maxZ - IN);
+  line('#0f0', r.minX + IN, r.minZ, r.minX + IN, r.maxZ - IN); line('#0f0', r.maxX - IN, r.minZ, r.maxX - IN, r.maxZ - IN);
   return c;
 }
 
@@ -65,6 +72,7 @@ export function createSea(tier, parent) {
   try {
     const tex = new THREE.CanvasTexture(foamMask(desktop ? 2048 : 1024)); // sea-3: cut at twice sea-2's resolution, so the line holds its edge
     tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+    tex.flipY = false; // the dock round: the mask is drawn with z down the canvas and read the same way. Flipped (the engine's default) every line lay mirrored about z -30: the hull's line stood off her bow in open water, which the new look down from the pier's end showed
     uniforms.uFoam.value = tex; mask = tex;
   } catch (err) { console.warn('the foam line is not baked:', err && err.message); }
   const mat = new THREE.MeshStandardMaterial({ color: BOTTLE_GREEN, roughness: 0.2, metalness: 0.05 });
@@ -121,7 +129,7 @@ export function createSea(tier, parent) {
   };
   const water = new THREE.Mesh(geo, mat);
   water.name = 'dock:sea';
-  water.position.set(0, -0.08, -200);
+  water.position.set(0, SEA_Y, -200);
   water.frustumCulled = false;
   parent.add(water);
 
@@ -177,7 +185,11 @@ export function createSea(tier, parent) {
   const rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.5, 0.66, 20).rotateX(-Math.PI / 2), ringMat, 3);
   heads.geometry.setAttribute('iLift', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1, FAR_LIFT, FAR_LIFT]), 1));
   hoops.geometry.setAttribute('iLift', new THREE.InstancedBufferAttribute(new Float32Array(Array.from({ length: 18 }, (_, k) => (k === 16 || k === 17 ? HEAD_LIFT * (FAR_LIFT - 1) : 0))), 1));
-  for (const m of [body, heads, hoops, rings]) { m.frustumCulled = false; m.name = 'dock:barrels'; parent.add(m); }
+  // The dock round: the casks are left out of the frame when they are not in it (they were always drawn: 2,472 triangles in every
+  // view of the dock, the deck's among them). Their instances move, so the sphere is given, not measured: it holds all three
+  // casks wherever they bob and drift, and their foam rings.
+  const caskSphere = new THREE.Sphere(new THREE.Vector3(PLACES.contestMark.x, SEA_Y + 0.2, PLACES.contestMark.z - 12), 6.5);
+  for (const m of [body, heads, hoops, rings]) { m.frustumCulled = true; m.boundingSphere = caskSphere; m.name = 'dock:barrels'; parent.add(m); }
   const o = new THREE.Object3D(); const part = new THREE.Object3D(); const mtx = new THREE.Matrix4();
   o.rotation.order = 'YXZ';
   const cfgOf = (cfg) => cfg;
@@ -210,7 +222,7 @@ export function createSea(tier, parent) {
         const ax = new THREE.Vector3(0, H / 2, 0);
         ax.applyMatrix4(o.matrixWorld); farHead = { x: ax.x, y: ax.y, z: ax.z };
       }
-      o.position.set(b.x, -0.075, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
+      o.position.set(b.x, SEA_Y + 0.005, b.z); o.rotation.set(0, 0, 0); o.scale.set(1 + 0.06 * Math.sin(t * 2.2 + i), 1, 1 + 0.06 * Math.sin(t * 2.2 + i)); o.updateMatrix();
       rings.setMatrixAt(i, o.matrix);
     }
     for (const m of [body, heads, hoops, rings]) m.instanceMatrix.needsUpdate = true;
@@ -240,7 +252,7 @@ export function createSea(tier, parent) {
   const wakePos = new Float32Array(SEG * 6 * 3); wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
   const wakeMat = new THREE.MeshBasicMaterial({ color: PLATE_PAPER, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const wakeMesh = new THREE.Mesh(wakeGeo, wakeMat); wakeMesh.frustumCulled = false; wakeMesh.visible = false; wakeMesh.name = 'dock:wake'; parent.add(wakeMesh);
-  const inStage = (x, z) => x > UNDER_PIER.rect.minX + 0.05 && x < UNDER_PIER.rect.maxX - 0.05 && z > UNDER_PIER.rect.minZ + 0.05 && z < UNDER_PIER.rect.maxZ - 0.05;
+  const inStage = () => false; // the dock round: the landing under the pier is planking over the water, so the ring is the sea's own everywhere (the shader's) and none is drawn on the landing
   function drawRing(cx, cz, r, a) {
     const y = UNDER_PIER.floor + 0.03; const w = SCARE.ringWidth * 0.5;
     let live = 0;
@@ -269,7 +281,7 @@ export function createSea(tier, parent) {
     const ring = on ? ringAt(T) : { r: 0, a: 0 };
     uniforms.uRing.value.set(on ? scare.x : 0, on ? scare.z : 0, ring.r, ring.a);
     if (on && ring.a > 0 && inStage(scare.x, scare.z)) drawRing(scare.x, scare.z, ring.r, ring.a); else wakeMesh.visible = false;
-    const baseY = on && inStage(scare.x, scare.z) ? UNDER_PIER.floor : -0.08;
+    const baseY = SEA_Y; // the spray rises from the sea, wherever the creature breaks it
     for (let i = 0; i < nBurst; i++) {
       const c = plans[i]; const p = on ? sprayAt(c, T) : null;
       if (!p) { cards.setMatrixAt(i, zero); continue; }
@@ -279,7 +291,7 @@ export function createSea(tier, parent) {
     }
     // splashes: a new standing iron in water (or on a barrel) starts one
     const h = sim && sim.waves && sim.waves.harpoon; const st = h && h.stands;
-    if (st && st !== lastStand && !h.haul && (st.target === 'ground' || st.target === 'barrel' || st.target === 'boat') && st.y < 0.4) { splash = { x: st.x, z: st.z, y: Math.max(-0.08, st.y), jet: st.target === 'barrel' ? 1.5 : 1 }; splashT = 0; }
+    if (st && st !== lastStand && !h.haul && (st.target === 'ground' || st.target === 'barrel' || st.target === 'boat') && st.y < SEA_Y + 0.6) { splash = { x: st.x, z: st.z, y: Math.max(SEA_Y, st.y), jet: st.target === 'barrel' ? 1.5 : 1 }; splashT = 0; }
     if (st !== lastStand) lastStand = st || null;
     if (splash) splashT += Math.max(0, dt || 0);
     for (let j = 0; j < nSplash; j++) {
@@ -297,7 +309,7 @@ export function createSea(tier, parent) {
     group: water, update,
     setReducedFlash() { /* the swell is slow and has no flash */ },
     setHarbour(dz) { uniforms.uHarbourZ.value = dz; },
-    probe: () => ({ farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t,
+    probe: () => ({ seaY: water.position.y, farX: farHead.x, farY: farHead.y, farZ: farHead.z, headR: R, markZ: PLACES.contestMark.z, swellT: t,
       // the fix round: how the casks lie (degrees off broadside), and the hoops' and staves' sizes for the pass's width read
       caskQuarter0: LIE[0].q * 180 / Math.PI, caskQuarter1: LIE[1].q * 180 / Math.PI, caskQuarter2: LIE[2].q * 180 / Math.PI, caskHoops: HOOP_AT.length, caskHoopW: HOOP_W, caskStaveW: (2 * Math.PI * R) / STAVES, caskSeamW: (2 * Math.PI * R) / STAVES / 2, caskFarLift: FAR_LIFT, caskLaneClear: LANE.clear }),
     dispose() { cards.geometry.dispose(); cardMat.dispose(); wakeGeo.dispose(); wakeMat.dispose(); geo.dispose(); mat.dispose(); if (mask) mask.dispose(); for (const m of [body, heads, hoops, rings]) { m.geometry.dispose(); m.material.dispose(); } },

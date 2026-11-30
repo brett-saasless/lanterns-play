@@ -5,7 +5,7 @@
 
 import { makeRng } from '../logic/rng.js';
 import { stairHeight } from '../logic/levels.js';
-import { GANGWAY, PLACES, DECK_Y, POOP_Y, zoneAt, floorZoneAt } from '../logic/dockmap.js';
+import { GANGWAY, PLACES, DECK_Y, POOP_Y, SEA_Y, CABIN, zoneAt, floorZoneAt } from '../logic/dockmap.js';
 
 // ---- tier (R1, R2, R3, R5, R9) ---------------------------------------------------------------
 
@@ -281,6 +281,14 @@ export const MOTION = Object.freeze({
   birdInterval: Object.freeze({ label: 'Gull flights, mean gap', target: 35, unit: 's (20-50)', tolerancePct: 15 }),
   sailStir: Object.freeze({ label: 'Hung sails stirring', target: 10, unit: 's a sway (3 cm at the foot; no flapping)', tolerancePct: 5 }),
   lodFade: Object.freeze({ label: 'Far-version cross-fade', target: 1.0, unit: 's (once the eye has crossed a 3 to 4 m band)', tolerancePct: 15 }),
+  // the dock round: the barkeep (BARKEEP below; his head turns at tavernHeadTurn's cap)
+  barkeepWipe: Object.freeze({ label: "The barkeep's wiping hand", target: 0.37, unit: 'm/s at its fastest (0.14 m either side, 2.4 s a sweep)', tolerancePct: 15 }),
+  barkeepGlance: Object.freeze({ label: "The barkeep's glance at the door", target: 2.5, unit: 's held, once every 18 s', exact: true }),
+  // the dock round: the Spouter-Inn's door (logic/dockmap.js TAVERN_LEAF; the sim swings it, the view draws it)
+  innDoorOpen: Object.freeze({ label: "The inn's door opens", target: 1.4, unit: 's for 90 deg, eased (96 deg/s at its fastest; the free edge 2.0 m/s)', exact: true }),
+  innDoorClose: Object.freeze({ label: "The inn's door closes", target: 1.1, unit: 's for 90 deg, eased (123 deg/s at its fastest; the free edge 2.6 m/s)', exact: true }),
+  innDoorDwell: Object.freeze({ label: "The inn's door stands open after the last of them is clear", target: 1.5, unit: 's', exact: true }),
+  innDoorBounce: Object.freeze({ label: "The inn's door settles off its stop", target: 0.02, unit: 'rad (1.1 deg), over 0.25 s', exact: true }),
 });
 
 /** A measured value passes if it is within the row's tolerance of target (15% default), or matches exactly when `exact`. */
@@ -528,6 +536,24 @@ export const SCARE = Object.freeze({
 });
 const _clamp01 = (v) => Math.max(0, Math.min(1, v));
 
+/**
+ * Where the creature is drawn breaking the surface, for the logic's burst point (x, z) (the dock round). The logic puts
+ * the burst dead ahead of the warden, wherever he faces; with the sea 3.05 m below the dock that can fall under the
+ * landing's planks, under the pier or inside the Pequod's hull, where nothing could be seen. Such a point is moved
+ * the short way to open water: abreast the pier and the ship, to the west of the landing (x SCARE_SEAT.west); off her
+ * bow, to the clear water before the pier's end (x SCARE_SEAT.ahead). A point already in open water is not moved.
+ * Pure; `moved` is how far (metres). The logic's own point (what a thrown iron is tested against) is not changed.
+ */
+/** The sea's surface for the engine files that read no logic of their own (the dock round): `y` is the logic's SEA_Y (3.05 m below the dock), `drop` how far it has come down from where the water plane lay (-0.08). */
+export const SEA = Object.freeze({ y: SEA_Y, drop: SEA_Y + 0.08 });
+export const SCARE_SEAT = Object.freeze({ west: -5.6, east: 17.2, pierEnd: -36.6, bowEnd: -49.5, ahead: 1.2, bowWest: 2.6, bowEast: 15.4 });
+export function scareSeat(x, z) {
+  const Q = SCARE_SEAT; let sx = x;
+  if (z > Q.pierEnd && z < 1 && x > Q.west && x < Q.east) sx = Q.west;
+  else if (z <= Q.pierEnd && z > Q.bowEnd && x > Q.bowWest && x < Q.bowEast) sx = Q.ahead;
+  return { x: sx, z, moved: Math.abs(sx - x) };
+}
+
 /** The creature's rise above its hidden depth (0 to SCARE.rise metres), roll (radians) and forward slide (metres) at t seconds into the burst; null when it is not on the surface. */
 export function scarePose(t, surface = SCARE.surface) {
   if (!Number.isFinite(t) || t < 0 || t > surface) return null;
@@ -597,6 +623,23 @@ export const TAVERN = Object.freeze({
   latency: Object.freeze([0.1, 0.15, 0.2, 0.25]), turnMax: 120, clampDeg: 100, hushOn: 0.5, smokeSpeed: Object.freeze([0.15, 0.2, 0.25, 0.3]), smokeSwing: 1.5,
 });
 
+/**
+ * The Spouter-Inn's barkeep (the dock round): his idle life, all from one clock, nothing random. Every `cycle` seconds
+ * he wipes the bar's top for `wipeFor` s (whole sweeps of `sweep` s, his hand `reach` m either side of its rest, so
+ * its fastest is 2 pi reach / sweep = 0.37 m/s; the first and last half sweep, `ramp` s, ease in and out), then stands with his hand still; `glanceAt` s into the cycle he looks
+ * toward the door for `glanceFor` s and back to his work. When the hush falls he looks at the warden after `latency` s
+ * and his hand stops within `ease` s. His head turns through headTurnStep at TAVERN.turnMax (120 deg/s), as the sailors'.
+ */
+export const BARKEEP = Object.freeze({ cycle: 18, wipeFor: 9.6, sweep: 2.4, reach: 0.14, armLen: 0.42, ramp: 1.2, ease: 0.8, glanceAt: 11.5, glanceFor: 2.5, latency: 0.2, tiltDeg: 14 });
+
+/** Where the barkeep is in his cycle at clock `t` (s): { wipe: the sweep's share 0 to 1 (eased in and out over `ramp`, half a sweep), swing: -1 to 1 (where the hand is in its sweep), glance: looking at the door }. */
+export function barkeepAt(t) {
+  const B = BARKEEP; const u = (((Number.isFinite(t) ? t : 0) % B.cycle) + B.cycle) % B.cycle;
+  const ramp = (x) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+  const wipe = u < B.wipeFor ? Math.min(ramp(u / B.ramp), ramp((B.wipeFor - u) / B.ramp)) : 0;
+  return { wipe, swing: Math.sin((2 * Math.PI * u) / B.sweep), glance: u >= B.glanceAt && u < B.glanceAt + B.glanceFor };
+}
+
 /** One head-turn step: `yaw` moves toward `target` by at most `maxDegPerS` degrees a second over `dt`, the short way round. Radians in and out. */
 export function headTurnStep(yaw, target, dt, maxDegPerS = TAVERN.turnMax) {
   const max = (maxDegPerS * Math.PI / 180) * Math.max(0, dt || 0);
@@ -616,10 +659,10 @@ export function rampHeightAt(z) {
  * way back to the quay. Each leg: [name, x, z, the height the warden's feet must stand at when he arrives].
  */
 export const SHIP_WALK = Object.freeze([
-  ['quay, by the plank\'s foot', 3, 0.4, 0], ['gangway foot', 3, -2, 0], ['gangway, half way', 3, -5.3, 1.6], ['gangway head', 3, -9.3, DECK_Y], ['through the port', 5, -9.3, DECK_Y],
+  ['quay, by the plank\'s foot', 3, 0.4, 0], ['gangway foot', 3, -2, 0], ['gangway, half way', 3, -5.3, 1.6], ['gangway head', 3, -9.3, DECK_Y], ['through the port', 4.7, -9.3, DECK_Y], ['main deck, round the port stair\'s foot', 4.8, -11.7, DECK_Y],
   ['main deck, by the mast', 9, -12, DECK_Y], ['main deck, east side', 12, -15, DECK_Y], ['main deck, before the try-works', 9, -19.5, DECK_Y], ['main deck, west side', 6, -15, DECK_Y], ['main deck, aft', 9, -10.5, DECK_Y],
-  ['poop ladder, foot', 11.6, -9.6, DECK_Y], ['poop, at the ladder\'s head', 11.6, -7, POOP_Y], ['poop, at the tiller', 9, -4.6, POOP_Y], ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the taffrail', 9, -1.3, POOP_Y],
-  ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the ladder\'s head', 11.6, -7, POOP_Y], ['poop ladder, foot', 11.6, -9.6, DECK_Y], ['main deck, west side', 6.4, -13, DECK_Y],
+  ['poop stair, foot', 12, -11.4, DECK_Y], ['poop, at the stair\'s head', 12, -7, POOP_Y], ['poop, at the tiller', 9, -4.6, POOP_Y], ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the taffrail', 9, -1.3, POOP_Y],
+  ['poop, east of the binnacle', 11.2, -3, POOP_Y], ['poop, at the stair\'s head', 12, -7, POOP_Y], ['poop stair, foot', 12, -11.4, DECK_Y], ['main deck, west side', 6.4, -13, DECK_Y],
   ['forecastle ladder, foot', 6.4, -28.3, DECK_Y], ['forecastle, at the ladder\'s head', 6.4, -30.7, DECK_Y + 1.2], ['forecastle, west of the windlass', 5.6, -33.6, DECK_Y + 1.2], ['forecastle, at the bell', 9, -34.6, DECK_Y + 1.2],
   ['forecastle, west of the windlass', 5.6, -33.6, DECK_Y + 1.2], ['forecastle, at the ladder\'s head', 6.4, -30.7, DECK_Y + 1.2], ['forecastle ladder, foot', 6.4, -28.3, DECK_Y],
   ['through the port', 5, -9.3, DECK_Y], ['gangway head', 3, -9.3, DECK_Y], ['gangway foot', 3, -2, 0], ['quay, by the plank\'s foot', 3, 0.4, 0],
@@ -668,7 +711,7 @@ export function triCap(zone, tier) {
   return (z && z[tier]) || BAR.tris[tier];
 }
 
-const AMB = 0xe8a040; const ARC = 0xcfe9ff;
+const AMB = 0xe8a040; const ARC = 0xcfe9ff; const DAWN = 0xc9d2d2; // (DAWN: the fog's grey a little lifted, the light through a window)
 /**
  * The pool's seats by zone, moved out of dock.js (sea-2 values): [x, y, z, intensity (times pi), range, colour].
  * One move, 0.3 m (02-design.md, Light by zone: "never by more than 0.3 m"): the tavern hearth's seat comes down
@@ -681,17 +724,23 @@ export const LIGHT_SEATS = Object.freeze({
   quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
   tavern: Object.freeze([[-27.25, 0.9, 0.8, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
   underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
+  // The captain's cabin (the dock round; the owner, 2026-11-30: "make it light by allowing light thru the windows, enough to
+  // see the cabin well"). No light is made for it: the pool's own five are re-seated here while the warden is below, as in
+  // every zone. Seats 0 and 2 stand just inside the stern lights, port and starboard, and seat 3 inside the doors' glass:
+  // the dawn's cool grey through the panes (DAWN). Seat 1 is the binnacle's light, come below to the hung oil lamp (warm).
+  // Seat 4 is the same grey, low, on the port side by the bed, where the windows' light would have bounced.
+  cabin: Object.freeze([[CABIN.rect.minX + 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.5, 8, DAWN], [9.0, DECK_Y + 1.85, -3.7, 0.7, 5, AMB], [CABIN.rect.maxX - 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.5, 8, DAWN], [9, DECK_Y + 1.5, CABIN.rect.minZ + 0.5, 0.6, 5, DAWN], [6.9, DECK_Y + 1.2, -4.2, 0.5, 5, DAWN]].map(Object.freeze)),
   deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, POOP_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
 });
 /** The sea-2 intensity of every seat (the reduced-flash table's ceiling: no seat may rise above it). */
-export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]) });
+export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]), cabin: Object.freeze([1.5, 0.7, 1.5, 0.6, 0.5]) });
 
 /**
  * Which seats stand for a flame (R27). The two under-pier fills on the stage's centre line (z -8 and -28) are spill
  * from the pier lamps above, not a flame: a lantern there would hang at chest height in the walk. The binnacle's
  * cold lamp is arc white, not amber.
  */
-export const FLAME_SEATS = Object.freeze({ quay: [0, 1, 2, 3, 4], tavern: [0, 1, 2, 3, 4], underPier: [0, 3, 4], deck: [0, 2, 3, 4] });
+export const FLAME_SEATS = Object.freeze({ quay: [0, 1, 2, 3, 4], tavern: [0, 1, 2, 3, 4], underPier: [0, 3, 4], deck: [0, 2, 3, 4], cabin: [1] }); // (the cabin's one flame is its hung lamp; its other four seats are window light)
 
 /**
  * The drawn lantern heads (R27; security A6): one per amber flame seat, within 0.3 m of it. `by` names the file
@@ -714,6 +763,7 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'underPier', seat: 0, kind: 'post', by: 'dock', at: [-1, -1.05, -18], post: [-1, -18, -1.2] },
   { zone: 'underPier', seat: 3, kind: 'bracket', by: 'dock', at: [-2.3, -1.0, -14], arm: [-2.62, -0.75, -14] },
   { zone: 'underPier', seat: 4, kind: 'bracket', by: 'dock', at: [2.3, -1.0, -22], arm: [2.62, -0.75, -22] },
+  { zone: 'cabin', seat: 1, kind: 'hung', by: 'cabin', at: [9.0, DECK_Y + 1.85, -3.7] }, // the captain's hung oil lamp (cabin.js CABIN_LAMP)
   { zone: 'deck', seat: 0, kind: 'fire', by: 'pequod', at: [PLACES.tryworks.x, DECK_Y + 1.0, PLACES.tryworks.z] },
   { zone: 'deck', seat: 2, kind: 'hung', by: 'pequod', at: [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z] },
   { zone: 'deck', seat: 3, kind: 'post', by: 'pequod', at: [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z] },
@@ -724,7 +774,7 @@ export const LAMP_HEADS = Object.freeze([
 export const EMBER_SEATS = Object.freeze([[0, -0.06], [0.05, 0.2], [-0.04, -0.3], [0.02, 0.4]].map(Object.freeze)); // four, as the old hearth had: the lamp heads' glass is one draw the deck's view also counts, so it may not grow
 
 /** The fog density factor by zone (02-design.md, Light by zone): the logic's density times this, colour held. */
-const FOG_K = Object.freeze({ quay: 1.0, 'wharf-street': 1.0, pier: 1.0, deck: 1.0, tavern: 0.5, underPier: 0.85, 'under-pier': 0.85 });
+const FOG_K = Object.freeze({ quay: 1.0, 'wharf-street': 1.0, pier: 1.0, deck: 1.0, tavern: 0.5, underPier: 0.85, 'under-pier': 0.85, cabin: 0.3 });
 export function zoneFogK(zone) {
   return Object.prototype.hasOwnProperty.call(FOG_K, zone) ? FOG_K[zone] : 1.0;
 }
@@ -734,7 +784,7 @@ export function zoneFogK(zone) {
  * lamps carry the light; the quay and pier a little ("the lanterns, not the sky, carry the light", sea-1 B1); the deck,
  * signed on at dawn, as shipped.
  */
-const FILL_K = Object.freeze({ quay: 0.32, 'wharf-street': 0.32, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4 });
+const FILL_K = Object.freeze({ quay: 0.32, 'wharf-street': 0.32, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4, cabin: 0.5 });
 export function zoneFillK(zone) {
   return Object.prototype.hasOwnProperty.call(FILL_K, zone) ? FILL_K[zone] : 1.0;
 }
@@ -747,6 +797,7 @@ export function zoneFillK(zone) {
  */
 export function dockZoneAt(x, z, y = 0) {
   const f = floorZoneAt(x, z, Number.isFinite(y) ? y : 0);
+  if (f && f.under === 'cabin') return 'cabin'; // the dock round: under the poop, in the captain's cabin (the logic's own answer for feet at that height)
   return f && f.under === 'underPier' ? 'underPier' : zoneAt(x, z);
 }
 
@@ -764,6 +815,8 @@ export const LIT_READ = Object.freeze({
   quay: Object.freeze({ lit: Object.freeze([-0.6, 0.6, 0, 0, 9.4, 10.6]), shade: Object.freeze([-5.2, -4.2, 0, 0, 9.2, 10.2]) }), // sea-3 W3a: the wave-1 shade patch (x -4 to -3, z 11 to 12) stood 4.9 m from the lamp, inside its pool; this one is on the same cut setts (the walk line to the tavern door), as far from the eye, 5.6 m from the lamp, clear of the HUD's plates at 667x320
   'wharf-street': Object.freeze({ lit: Object.freeze([-16.0, -14.4, 0, 0, 0.8, 2.6]), shade: Object.freeze([-12.0, -11.0, 0, 0, 4.5, 5.5]) }), // sea-3 W3a: the wave-1 shade patch fell under the HUD's health plate at 667x320 and read the plate, not the ground
   tavern: Object.freeze({ lit: Object.freeze([-26.2, -25.6, 0, 0, 0.3, 1.3]), shade: Object.freeze([-24.4, -23.8, 0, 0, 2.0, 2.6]) }), // K5: the lit patch moved with the hearth (it was x -23.0 to -22.4, z -1.5 to -0.5): the boards 1.0 to 1.6 m before the fire, as before
+  // the captain's cabin: the window seat's cushion under the stern lights against the floor in the forward port quarter
+  cabin: Object.freeze({ lit: Object.freeze([7.2, 10.8, DECK_Y + 0.525, DECK_Y + 0.525, -1.2, -0.8]), shade: Object.freeze([6.6, 7.8, DECK_Y + 0.01, DECK_Y + 0.01, -6.9, -6.0]) }),
   'under-pier': Object.freeze({ lit: Object.freeze([-2.2, -1.6, -2.4, -2.4, -14.3, -13.7]), shade: Object.freeze([1.6, 2.2, -2.4, -2.4, -14.3, -13.7]) }),
   // the ship round: the bulwarks are an open rail now and the gangway boards through a port in the west rail, its lamp on a post
   // just forward of the port. The lit patch is the deck's own boards under that lamp; the shadowed one is the same boards on the
