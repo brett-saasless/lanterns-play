@@ -377,7 +377,7 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
   const figs = {};
   const place = {
     elijah: { x: PLACES.gangwayFoot.x, z: PLACES.gangwayFoot.z, y: 0, yaw: Math.PI },
-    ned: { x: PLACES.contestMark.x + 1.4, z: PLACES.contestMark.z, y: 0, yaw: Math.PI - 0.35 }, // faces the warden, angled toward the mark
+    ned: { x: PLACES.nedStand.x, z: PLACES.nedStand.z, y: 0, yaw: Math.PI - 0.35 }, // faces the warden, angled toward the mark
     peleg: { x: PLACES.pelegSeat.x, z: PLACES.pelegSeat.z, y: POOP_Y, yaw: Math.PI }, // sea-2 wave 3: one metre in from the logic's mark, on the deck proper
     queequeg: { x: PLACES.queequegWait.x, z: PLACES.queequegWait.z, y: 0, yaw: Math.PI },
   };

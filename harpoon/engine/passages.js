@@ -18,7 +18,7 @@ import * as THREE from 'three';
 import * as S from './sculpt.js';
 import { MOUTHS, pathOf } from '../logic/journey.js';
 import { caveField } from '../logic/cavemap.js';
-import { WAYOUT, holeEdge, rimOf, rimDrop, RIM_FALL, sightTop, strikeAt, foeFlightAt, flightApex, vaultShotAt, vaultCrack, shaftLight, holeOpen, stepAngleTo, BREACH_PAN_DEG_PER_S } from '../logic/wayout.js';
+import { WAYOUT, holeEdge, rimOf, rimDrop, RIM_FALL, sightTop, drawnTop, strikeAt, foeFlightAt, flightApex, vaultShotAt, vaultCrack, shaftLight, holeOpen, stepAngleTo, BREACH_PAN_DEG_PER_S } from '../logic/wayout.js';
 import { FALL, heapAt, pileAt, pileDoneAt, fillOf, fallOf, chunkAt } from '../logic/rubblefall.js';
 import { RUBBLE, heightAt, followAt } from '../logic/rubble.js';
 
@@ -561,6 +561,7 @@ export function createCrater(parent, ground = []) {
   let clock = -1; // seconds into the scene (it runs on past the scene's end, until the smoke is gone); -1: none playing
   let playing = null; // the scene the clock belongs to
   let settled = false; // the pieces lie where they stay
+  let atWall = false; // the puffs are playing at the breach's wall (the yard round), not at the crater
 
   function poseDebris(bt) {
     for (let i = 0; i < DEBRIS; i++) {
@@ -589,17 +590,26 @@ export function createCrater(parent, ground = []) {
 
   function blast(bt) {
     settled = false;
-    const dim = reduced ? 0.3 : 1;
     place.scale.setScalar(0.4 + 0.6 * smooth(bt / 0.12)); // the floor tears open under the flash
     poseDebris(bt);
+    puffs(bt, 0, 1);
+  }
+
+  /**
+   * The blast's flash, fire, embers, smoke and ground dust, bt seconds after the strike, `lift` metres up
+   * (0: the crater's, on the concrete; the breach's: where the foe struck the stack's face, the yard round)
+   * and `size` times the crater's own flash (the breach's is a wall's width, not a yard's).
+   */
+  function puffs(bt, lift, size) {
+    const dim = reduced ? 0.3 : 1;
     // the flash, and the fire's glow under the smoke
     const fk = clamp01(bt / 0.38);
-    fire.set(0, 0, 0.9, 0, 6 + 20 * fk, 1, 0.82 + 0.1 * (1 - fk), 0.5 + 0.4 * (1 - fk), dim * (1 - fk) * (1 - fk));
+    fire.set(0, 0, 0.9 + lift, 0, (6 + 20 * fk) * size, 1, 0.82 + 0.1 * (1 - fk), 0.5 + 0.4 * (1 - fk), dim * (1 - fk) * (1 - fk));
     const gk = clamp01(bt / 2.4);
-    fire.set(1, 0, 1.2 + bt * 0.6, 0, 6.5, 1, 0.5, 0.16, 0.5 * dim * (1 - gk) * (1 - gk));
+    fire.set(1, 0, 1.2 + bt * 0.6 + lift, 0, 6.5 * size, 1, 0.5, 0.16, 0.5 * dim * (1 - gk) * (1 - gk));
     for (let i = 0; i < EMBERS; i++) {
       const e = EM[i];
-      const y = 0.3 + e[1] * bt - 6 * bt * bt;
+      const y = 0.3 + lift + e[1] * bt - 6 * bt * bt;
       const k = bt / e[3];
       if (k >= 1 || y < 0.03) { fire.hide(2 + i); continue; }
       fire.set(2 + i, e[0] * bt, y, e[2] * bt, e[4], 1, 0.75 - 0.4 * k, 0.32 - 0.26 * k, (1 - k) * (1 - k));
@@ -612,7 +622,7 @@ export function createCrater(parent, ground = []) {
       if (a <= 0 || a >= s[1]) { smoke.hide(i); continue; }
       const up = 1 - Math.exp(-a * 1.4);
       const warm = 1 - clamp01(a / 0.9);
-      smoke.set(i, s[5] + s[3] * a, 0.5 + s[2] * up, s[6] + s[4] * a, 1.5 + 2.8 * (1 - Math.exp(-a * 1.2)) + i * 0.1,
+      smoke.set(i, s[5] + s[3] * a, 0.5 + lift + s[2] * up, s[6] + s[4] * a, 1.5 + 2.8 * (1 - Math.exp(-a * 1.2)) + i * 0.1,
         mix(0.075, 0.42, warm), mix(0.095, 0.17, warm), mix(0.1, 0.05, warm),
         0.85 * smooth(a / 0.15) * Math.pow(1 - a / s[1], 1.3));
     }
@@ -639,20 +649,23 @@ export function createCrater(parent, ground = []) {
     const pl = sim.player;
     const Y = WAYOUT.yard;
     const eyeY = pl.y + sim.cfg.player.eyeHeight;
+    // the yard round: the breach's foe is flown and filmed as the crater's is; what it strikes is BREACH_AIM up the stack's face
+    const wall = sc.kind === 'breach';
+    const siteY = wall ? BREACH_AIM : 0.3;
     if (camFor !== sc) {
       camFor = sc;
       const boxes = sim.boxes || sim.cfg.boxes || [];
       const d = Math.hypot(o.x - pl.x, o.z - pl.z);
       let top = Math.min(eyeY + 4.5, eyeY + 0.9 + 0.12 * d);
-      top = Math.max(top, sightTop(pl, o, boxes)); // high enough to see the site over every crate between, as drawn (the winch's drum too)
+      top = Math.max(top, wall ? sightOver(pl, o, BREACH_AIM - 1.2, boxes) : sightTop(pl, o, boxes)); // high enough to see the site over every crate between, as drawn (the winch's drum too)
       cam.top = Math.min(top, eyeY + Y.sight); // wayout.js only picks a yard site this height sees
       cam.fov = fovOf(6 / Math.hypot(d, cam.top));
       cam.close = fovOf(3 / Math.max(0.5, Math.hypot(sc.foe.x - pl.x, sc.foe.z - pl.z))); // the foe about a sixth of the frame
-      cam.apex = flightApex(sc.foe, o, boxes);
+      cam.apex = flightApex(sc.foe, o, boxes, wall ? 'breach' : 'crater');
     }
     const t = sc.t;
-    const strike = strikeAt('crater');
-    const home = smooth((t - (sc.length - Y.home)) / Y.home);
+    const strike = strikeAt(wall ? 'breach' : 'crater');
+    const home = wall ? 0 : smooth((t - (sc.length - Y.home)) / Y.home); // (the breach's view goes on to its seat before the gap: breachCamera)
     const y = eyeY + (cam.top - eyeY) * smooth((t - 0.1) / (strike - 0.1)) * (1 - home);
     const f = foeFlightAt(sc, o, t, flight, cam.apex);
     const air = smooth((t - Y.beat) / 0.3); // out of the close view of the take-off, into the flight's
@@ -660,12 +673,12 @@ export function createCrater(parent, ground = []) {
     const q = air * (0.35 + 0.65 * land); // the aim: on the foe, then a third of the way to the site, then the site
     // the lens for the flight: wide enough for the foe and the site together, with a margin; never tighter than the opening's own
     const fx = f.x - pl.x; const fy = f.y + 1 - y; const fz = f.z - pl.z;
-    const sx = o.x - pl.x; const sy = 0.3 - y; const sz = o.z - pl.z;
+    const sx = o.x - pl.x; const sy = siteY - y; const sz = o.z - pl.z;
     const apart = Math.acos(Math.max(-1, Math.min(1, (fx * sx + fy * sy + fz * sz) / ((Math.hypot(fx, fy, fz) || 1) * (Math.hypot(sx, sy, sz) || 1)))));
     const both = Math.max(cam.fov, Math.min(BASE_FOV, 2 * 0.65 * 1.15 * apart * 180 / Math.PI));
     const fov = mix(mix(BASE_FOV, cam.close, smooth(t / 0.3)), both, air);
     aimA.yaw = pl.yaw; aimA.pitch = pl.pitch;
-    aimAt(aimB, pl.x, y, pl.z, mix(f.x, o.x, q), mix(f.y + 1, 0.3, q), mix(f.z, o.z, q));
+    aimAt(aimB, pl.x, y, pl.z, mix(f.x, o.x, q), mix(f.y + 1, siteY, q), mix(f.z, o.z, q));
     turn(aimA, aimB, smooth(t / 0.4));
     if (Number.isFinite(sc.homeYaw)) { aimB.yaw = sc.homeYaw; aimB.pitch = sc.homePitch; } else { aimB.yaw = pl.yaw; aimB.pitch = pl.pitch; }
     turn(aimA, aimB, home);
@@ -679,6 +692,27 @@ export function createCrater(parent, ground = []) {
   // 30 deg regardless of the warden's stance, never moving B7. Panning still steps at
   // BREACH_PAN_DEG_PER_S (unchanged), now turning the seat's own yaw/pitch, not the warden's.
   const BREACH_SEAT_M = 11; // 10-12 m from the wall (owner): 2*atan(3/11) =~ 30.5 deg for the 6 m gap
+  // The yard round (the owner, 2026-11-30: the last foe "is supposed to careen off and hit the wall ... like how it
+  // spirals off ... to create the cave entrance"). Until dadc701 this seat was cut to as the scene began and panned,
+  // at BREACH_PAN_DEG_PER_S, from the dead foe's place to the gap: a foe west of the seat is up to 180 degrees away,
+  // three seconds of pan, so the strike at 1.75 s fell out of frame. Now the flight and the blast are the crater's own
+  // shot (camera(), from the warden's eye, the foe and the wall in one frame), and the seat is cut to BREACH_CUT
+  // seconds after the strike, as the stack's pieces land: square to the gap for the dust to clear off the harbour.
+  const BREACH_CUT = WAYOUT.breach.flight + 0.1; // seconds after the strike: the tumble is down (breach.js TUMBLE_S)
+  const BREACH_AIM = WAYOUT.breach.hit + 0.9; // where the flight's shot aims on the stack: the foe's middle as it strikes
+  /** How high an eye over `from` must stand to see `h` metres up the wall at `site` over every crate between (as drawn). */
+  function sightOver(from, site, h, boxes) {
+    let top = 0;
+    for (let i = 1; i < 32; i++) {
+      const q = i / 32;
+      const x = from.x + (site.x - from.x) * q; const z = from.z + (site.z - from.z) * q;
+      for (const b of boxes) {
+        if (b.kind === 'stack' || b.kind === 'wall' || b.kind === 'debris') continue;
+        if (Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ)) < 0.3) top = Math.max(top, (drawnTop(b) + 0.5 - h * q) / (1 - q));
+      }
+    }
+    return top;
+  }
   let bCamFor = null; let bYaw = 0; let bPitch = 0; let bLastT = 0;
   function breachAimAt(seatX, seatY, seatZ, sc, o) {
     const atFoe = sc.t < WAYOUT.breach.beat && sc.foe;
@@ -690,6 +724,7 @@ export function createCrater(parent, ground = []) {
     return { yaw: Math.atan2(-dx, -dz), pitch: Math.max(-0.3, Math.min(0.3, Math.atan2(ty - seatY, d))) };
   }
   function breachCamera(sim, sc) {
+    if (sc.t < strikeAt('breach') + BREACH_CUT) return camera(sim, sc); // the careen and the blast: the crater's own shot
     const o = sim.waves.wayout;
     const seatX = o.x - BREACH_SEAT_M;
     const seatZ = o.z;
@@ -717,6 +752,29 @@ export function createCrater(parent, ground = []) {
     update(sim, dt, time) {
       const w = sim && sim.cfg && sim.cfg.room === 'yard' ? sim.waves : null;
       const o = w && w.wayout && w.wayout.kind === 'crater' ? w.wayout : null;
+      const ob = w && w.wayout && w.wayout.kind === 'breach' ? w.wayout : null;
+      if (ob) { // the yard round: the breach's blast is this one's fire, embers, smoke and dust, at the stack's face (no pit, no ramp, no light of its own)
+        light.intensity = 0;
+        uniforms.uRampOpen.value = 0;
+        const sc = w.scene && w.scene.kind === 'breach' ? w.scene : null;
+        if (sc) { clock = sc.t; playing = sc; }
+        else if (playing) { if (clock < playing.length - 0.11) clock = -1; playing = null; } // skipped: the gap is simply there
+        else if (clock >= 0) clock += dt;
+        const bt = clock < 0 ? -1 : clock - strikeAt('breach');
+        if (bt >= BLAST) clock = -1;
+        const live = clock >= 0 && bt >= 0 && !!ob.open;
+        group.visible = live;
+        place.visible = !live; debris.visible = !live;
+        if (live) {
+          group.position.set(ob.x - 0.5, 0, ob.z);
+          group.rotation.y = 0;
+          puffs(bt, WAYOUT.breach.hit, 0.6);
+          atWall = true;
+        } else if (atWall) { smoke.clear(); smoke.commit(); fire.clear(); fire.commit(); atWall = false; }
+        return;
+      }
+      if (atWall) { smoke.clear(); smoke.commit(); fire.clear(); fire.commit(); atWall = false; }
+      place.visible = true; debris.visible = true;
       if (!o) { // no opening in this run (yet): nothing shows, nothing is lit, the floor is whole
         group.visible = false;
         light.intensity = 0;

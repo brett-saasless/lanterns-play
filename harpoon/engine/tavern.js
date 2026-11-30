@@ -82,8 +82,18 @@ function buildTickets(group, spots) {
       const { x: ox, y: oy } = p.cell;
       g.strokeStyle = '#14110f'; g.fillStyle = '#14110f'; g.textAlign = 'center';
       for (const b of p.border) { g.lineWidth = b.line; g.strokeRect(ox + b.x, oy + b.y, b.w, b.h); } // the ruled double border
-      g.font = `bold ${p.numeralPx}px Georgia, serif`;
-      g.fillText(p.lines[0], ox + 80, oy + p.numeralBaseY);
+      // The follow-up (DP4a i): the numeral is fitted to its own slip. At the plan's 90 px "777th" is 260 px wide in a 160 px
+      // cell, so each slip showed the middle of its own numeral and the ends of its neighbours'. The figures are drawn large
+      // and the "th" small and raised, as a clerk writes an ordinal, one size for all three (the widest sets it), inside the
+      // inner border; and every slip is clipped to its own cell.
+      g.save(); g.beginPath(); g.rect(ox, oy, p.cell.w, p.cell.h); g.clip();
+      { const m = /^(\d+)(\D*)$/.exec(p.lines[0]) || [null, p.lines[0], '']; const TH = 0.42; const room = p.cell.w - 2 * 20;
+        const wide = (pl, px) => { const q = /^(\d+)(\D*)$/.exec(pl.lines[0]) || [null, pl.lines[0], '']; g.font = `bold ${px}px Georgia, serif`; const a = g.measureText(q[1]).width; g.font = `bold ${Math.round(px * TH)}px Georgia, serif`; return [a, g.measureText(q[2]).width]; };
+        const px = Math.floor(p.numeralPx * Math.min(1, ...plans.map((pl) => { const [a, b2] = wide(pl, pl.numeralPx); return room / (a + b2 + 2); })));
+        const [wn, wt] = wide(p, px); const x0 = ox + 80 - (wn + wt + 2) / 2; g.textAlign = 'left';
+        g.font = `bold ${px}px Georgia, serif`; g.fillText(m[1], x0, oy + p.numeralBaseY);
+        g.font = `bold ${Math.round(px * TH)}px Georgia, serif`; g.fillText(m[2], x0 + wn + 2, oy + p.numeralBaseY - px * 0.36);
+        g.textAlign = 'center'; }
       g.font = `${Math.round(p.numeralPx * 0.6)}px Georgia, serif`;
       g.fillText(p.lines[1], ox + 80, oy + p.numeralBaseY + p.numeralPx * 0.75);
       g.beginPath(); // one wavy stroke of script: no text, the house rule
@@ -92,6 +102,7 @@ function buildTickets(group, spots) {
       g.save(); g.globalCompositeOperation = 'destination-out'; // the punched hole
       g.beginPath(); g.arc(ox + p.hole.x, oy + p.hole.y, p.hole.r, 0, Math.PI * 2); g.fill();
       g.restore();
+      g.restore(); // the slip's clip
     });
     map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
@@ -103,7 +114,9 @@ function buildTickets(group, spots) {
     const a = (p.skewDeg * Math.PI) / 180;
     const ca = Math.cos(a); const sa = Math.sin(a);
     const base = i * 4;
-    for (const [lx, ly, u, v] of [[-hw, -hh, 0, 0], [hw, -hh, 1, 0], [hw, hh, 1, 1], [-hw, hh, 0, 1]]) {
+    // The follow-up (DP4a i): the slips are read from the room, by a warden looking toward +z, for whom +x is on his LEFT. So the
+    // slip's left edge (u 0) is at +x and its face is wound toward the room (-z); u ran with +x, and every slip read backwards.
+    for (const [lx, ly, u, v] of [[hw, -hh, 0, 0], [-hw, -hh, 1, 0], [-hw, hh, 1, 1], [hw, hh, 0, 1]]) {
       pos.push(spot.x + lx * ca - ly * sa, 1.3 + lx * sa + ly * ca, spot.z - 0.03);
       uv.push((p.cell.x + u * p.cell.w) / AW, (p.cell.y + v * p.cell.h) / AH);
     }

@@ -21,11 +21,11 @@
 // the ship during cast-off, and the open-sea backdrop is large enough that its edge never shows.
 
 import * as THREE from 'three';
-import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, SEA_Y, zoneAt, TAVERN_LEAF, tavernLeafFrame, tavernLeafPose } from '../logic/dockmap.js';
+import { dockWalls, dockProps, PLACES, WATER, DECK, DECK_Y, UNDER_PIER, ZONES, TAVERN_DOOR, SEA_Y, LOG_BOAT, zoneAt, TAVERN_LEAF, tavernLeafFrame, tavernLeafPose } from '../logic/dockmap.js';
 import { leafParts } from './doorleaf.js';
 import { tint, merge as mergeTinted } from './sculpt.js';
 import { skyOf } from '../logic/dawn.js';
-import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, LAMP_HEADS, EMBER_SEATS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
+import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, spotSeatOf, lightKeyAt, LAMP_HEADS, EMBER_SEATS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
 import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
@@ -33,7 +33,7 @@ import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
 import { createNautilus } from './nautilus.js';
 import { createIron } from './harpoonview.js';
-import { buildPequod } from './pequod.js';
+import { buildPequod, whaleboat, boatPaint, BOAT, BOAT_WASH } from './pequod.js';
 import { buildTavern } from './tavern.js';
 import { buildCabin } from './cabin.js';
 
@@ -83,7 +83,7 @@ function lampHeadParts(list) {
     halos.push(h.at);
     if (h.by !== 'dock') continue;
     const [x, y, z] = h.at;
-    const ground = h.zone === 'underPier' ? -1.4 : 0; // the under-pier post lantern stands on the whaleboat's thwart
+    const ground = 0;
     if (h.post) { const [px, pz, top] = h.post; timber.push(chamfer('timber', px - 0.06, px + 0.06, ground, top, pz - 0.06, pz + 0.06, 0.015)); }
     if (h.arm) {
       const [ax, ay, az] = h.arm;
@@ -350,6 +350,10 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const gangwayLantern = new THREE.SpotLight(OIL_AMBER, 1.6 * Math.PI, 9, 0.9, 0.5, 2);
   gangwayLantern.position.set(PLACES.sternLantern.x, 3.4, PLACES.sternLantern.z); // the ship round: the gangway's foot moved; this light did not
   gangwayLantern.target.position.set(PLACES.sternLantern.x, 0, PLACES.sternLantern.z);
+  // The follow-up (DP2a): in the captain's cabin this one spot is the light through the stern windows (dockart.js SPOT_SEATS);
+  // it is re-seated there and back with the five points, never made, removed or switched, so no zone's light count changes.
+  // spotSlot.w: how far it follows the sky (0 at home, 1 in the cabin), cross-faded with the rest so the envelope never steps in or out
+  const spotSlot = { from: spotSeatOf('quay'), to: spotSeatOf('quay'), t: RESEAT_S, base: 1.6, w: 0 }; const spotC = new THREE.Color(); const spotC2 = new THREE.Color();
   gangwayLantern.castShadow = true;
   gangwayLantern.shadow.mapSize.set(tier.shadowMap, tier.shadowMap);
   group.add(gangwayLantern, gangwayLantern.target);
@@ -372,6 +376,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const seats = SEATS[key === 'pier' ? 'quay' : key] || SEATS.quay;
     if (seatKey === key) return;
     seatKey = key;
+    { const to = spotSeatOf(key); if (to !== spotSlot.to) { const L = gangwayLantern; spotSlot.from = { at: [L.position.x, L.position.y, L.position.z], to: [L.target.position.x, L.target.position.y, L.target.position.z], strength: spotSlot.base, range: L.distance, angle: L.angle, penumbra: L.penumbra, decay: L.decay, colour: L.color.getHex(), w: spotSlot.w }; spotSlot.to = to; spotSlot.t = 0; } }
     fogFrom = fogK; fogTo = zoneFogK(key); fogT = 0;
     fillFrom = fillK; fillTo = zoneFillK(key);
     slots.forEach((sl, i) => {
@@ -384,6 +389,12 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     fogK = fogFrom + (fogTo - fogFrom) * reseatGainAt(fogT);
     fillK = fillFrom + (fillTo - fillFrom) * reseatGainAt(fogT);
     hemi.intensity = HEMI_I * Math.min(1, fillK);
+    if (spotSlot.t < RESEAT_S) { // the spot's own cross-fade: place, aim, strength, reach, cone, edge and colour together
+      spotSlot.t = Math.min(RESEAT_S, spotSlot.t + dt); const k = reseatGainAt(spotSlot.t); const f = spotSlot.from; const q = spotSlot.to; const L = gangwayLantern; const mix = (a, b) => a + (b - a) * k;
+      L.position.set(mix(f.at[0], q.at[0]), mix(f.at[1], q.at[1]), mix(f.at[2], q.at[2])); L.target.position.set(mix(f.to[0], q.to[0]), mix(f.to[1], q.to[1]), mix(f.to[2], q.to[2]));
+      spotSlot.base = mix(f.strength, q.strength); L.distance = mix(f.range, q.range); L.angle = mix(f.angle, q.angle); L.penumbra = mix(f.penumbra, q.penumbra); L.decay = mix(f.decay, q.decay);
+      L.color.copy(spotC.setHex(f.colour)).lerp(spotC2.setHex(q.colour), k); spotSlot.w = mix(f.w || 0, q.breathe ? 1 : 0, k); L.intensity = spotSlot.base * Math.PI;
+    }
     for (const sl of slots) {
       sl.t = Math.min(RESEAT_S, sl.t + dt);
       const k = reseatGainAt(sl.t);
@@ -575,7 +586,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (b.kind === 'windlass' || b.kind === 'bell' || b.kind === 'foreMast' || b.kind === 'mizzenMast') continue; // the forecastle's furniture (the ship round): pequod.js draws them
     if (b.kind === 'bench' || b.kind === 'table') continue; // the tavern's furniture: solid here in the logic, drawn by tavern.js from the same table
     if (b.kind === 'hearth') continue; // the tavern's chimney breast (K5): solid in the logic, drawn by tavern.js to the same rectangle
-    if (b.kind === 'barkeep') continue; // the Spouter-Inn's barkeep (the dock round): solid in the logic, drawn by tavern.js where he stands
+    if (b.kind === 'barkeep' || b.kind === 'bar') continue; // the Spouter-Inn's barkeep (the dock round): solid in the logic, drawn by tavern.js where he stands
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
       cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
@@ -807,6 +818,34 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   const cast = guarded('cast', () => buildCast(group, { tier, mats: M, figureMat: eng.figureMaterial(), faceMat: eng.figureMaterial('face'), glossMat: eng.figureMaterial('gloss') })); // sea-3 R24: the tier it holds, and the figures' one hatched material
   const nautilus = guarded('creature', () => createNautilus(tier, group, { mats: M, light: slots[0].light }));
   const iron = guarded('iron', () => createIron({ tier }));
+  // The log's whaleboat (the follow-up, DP4a iii; dockmap.js LOG_BOAT): one of the ship's own boats (pequod.js whaleboat(), 40
+  // triangles, in the same paint), afloat along the landing's west edge with her keel 0.18 m under the surface, made fast
+  // head and stern to two of the landing's piles. It was in the rules and never drawn. One draw; her painters ride in it. (Guarded last, so no builder's probe index moves.)
+  const logBoat = guarded('log boat', () => {
+    const LB = LOG_BOAT; const keel = SEA_Y - 0.18; const tex = boatPaint();
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: BOAT_WASH , side: THREE.DoubleSide }); // (open: her inside is seen)
+    // She lies open (the ship's boats on their davits are covered): the cover's ribbon, the builder's last 8 triangles, is
+    // left off, and the eye looks down into her from the landing and the pier: four thwarts, the bottom boards, a pair of
+    // oars along the thwarts, and the log itself, a pale book on the stern sheets. Every part takes a row of the boat's paint.
+    let hull = whaleboat(); const COVER_TRIS = 8;
+    if (hull.index) hull.setIndex(Array.from(hull.index.array).slice(0, hull.index.count - COVER_TRIS * 3));
+    else { const cut = hull.attributes.position.count - COVER_TRIS * 3; const g2 = new THREE.BufferGeometry(); for (const k of Object.keys(hull.attributes)) { const at = hull.attributes[k]; g2.setAttribute(k, new THREE.BufferAttribute(at.array.slice(0, cut * at.itemSize), at.itemSize)); } hull.dispose(); hull = g2; }
+    hull.translate(LB.x, keel, LB.z);
+    const parts = [hull];
+    const row = (g, v) => { const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, 0.5, v); return g; };
+    const halfAt = (t) => (BOAT.beam / 2) * (1 - Math.pow(Math.abs(t), 2.4)) + 0.02; const L2 = BOAT.len / 2;
+    for (const t of [-0.56, -0.2, 0.16, 0.52]) { const h = halfAt(t) * 0.93; const z = LB.z + t * L2; parts.push(row(slab('timber', LB.x - h, LB.x + h, keel + 0.33, keel + 0.37, z - 0.11, z + 0.11), 0.94)); } // the thwarts, scrubbed pale
+    parts.push(row(slab('timber', LB.x - 0.4, LB.x + 0.4, keel + 0.1, keel + 0.13, LB.z - L2 * 0.72, LB.z + L2 * 0.72), 0.865)); // the bottom boards, dark and wet
+    for (const sx of [-0.2, 0.26]) parts.push(row(strand('timber', [LB.x + sx, keel + 0.4, LB.z - L2 * 0.62], [LB.x + sx + 0.05, keel + 0.4, LB.z + L2 * 0.5], 0.028, 5), 0.94)); // two oars, shipped along the thwarts
+    parts.push(row(slab('timber', LB.x - 0.13, LB.x + 0.13, keel + 0.37, keel + 0.43, LB.z + 0.52 * L2 - 0.09, LB.z + 0.52 * L2 + 0.09), 0.3)); // the log: a pale book on the after thwart
+    for (const s of [-1, 1]) { // a painter from each end's stem head up to the landing's edge
+      const rope = strand('tarredRope', [LB.x, keel + BOAT.depth + 0.2, LB.z + s * (BOAT.len / 2 - 0.1)], [UR.minX + 0.05, LY + 0.02, LB.z + s * (BOAT.len / 2 + 0.6)], 0.02, 4);
+      parts.push(row(rope, 0.03)); // the keel's tar row of the boat's paint: a dark, tarred line
+    }
+    const geo = mergeGeo(parts); for (const g of parts) g.dispose();
+    const mesh = new THREE.Mesh(geo, mat); mesh.name = 'dock:log-boat'; group.add(mesh);
+    return { mesh, tris: geo.index ? geo.index.count / 3 : geo.attributes.position.count / 3, probe: () => ({ logBoatX: LB.x, logBoatZ: LB.z, logBoatKeel: keel, logBoatOffLanding: UR.minX - (LB.x + BOAT.beam / 2) }), dispose() { geo.dispose(); mat.dispose(); tex.dispose(); } };
+  });
   if (iron) group.add(iron.group);
 
   // sea-3, the atmosphere round: the sky dome, the fog sheets and the ground fog, the gulls, and the clock the light
@@ -859,7 +898,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
     lastMs = nowMs;
     if (sim && sim.player) { lastZone = dockZoneAt(sim.player.x, sim.player.z, sim.player.y || 0) || lastZone; lastAt.set(sim.player.x, (sim.player.y || 0) + 1.6, sim.player.z); }
-    reseat(lastZone || 'quay');
+    reseat(lightKeyAt(lastZone || 'quay', sim && sim.player ? sim.player.x : 0, sim && sim.player ? sim.player.z : 0, sim && sim.player ? sim.player.y || 0 : 0, sim && sim.waves && sim.waves.cabinDoor ? sim.waves.cabinDoor.angle || 0 : 0)); // (DP2a) at the cabin's open doors, the room's light
     // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
     if (tavern) tavern.group.visible = lastZone === 'tavern';
     if (pequod) pequod.group.visible = !(lastZone === 'tavern' || lastZone === 'underPier');
@@ -883,6 +922,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
         const lf = atmo.update(sim, dtS, camera, { zone: lastZone, density: lastDensity * fogK });
         fog.color.setHex(fogColor).multiplyScalar(lf.fog); background.copy(fog.color);
         hemi.intensity = hemiFillAt(HEMI_I, fillK, lf.fill); // set from the shipped base every frame (stepSeats has just set the zone's own); never a product of the frame before
+        // (DP2a) the cabin's window light breathes with the sky it comes from: the fog's own factor, which only ever falls and is halved under reduced flash by the atmosphere itself; at home the spot is a lamp and is not touched
+        gangwayLantern.intensity = spotSlot.base * Math.PI * (1 + (lf.fog - 1) * spotSlot.w);
       } catch (err) { if (!warned) { warned = true; console.warn('the sky and fog stopped updating:', err && err.message); } }
     }
     // the atmosphere round: the inn's far swap and what the frustum leaves out, from the camera this frame is drawn with
@@ -993,7 +1034,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     });
     let poolI = 0; for (const sl of slots) poolI += sl.light.intensity / Math.PI;
     const tc = triCount();
-    const out = { innDoorAngle: innDoor.angle * 180 / Math.PI, poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck', 'cabin'].indexOf(lastZone),
+    const out = { cabinSpotI: gangwayLantern.intensity / Math.PI, cabinSpotX: gangwayLantern.position.x, cabinSpotY: gangwayLantern.position.y, cabinSpotZ: gangwayLantern.position.z, cabinSpotAimZ: gangwayLantern.target.position.z, cabinSpotAngle: gangwayLantern.angle, cabinSpotReach: gangwayLantern.distance, cabinSpotCasts: gangwayLantern.castShadow ? 1 : 0, cabinSpotSeated: spotSlot.to.breathe ? 1 : 0, innDoorAngle: innDoor.angle * 180 / Math.PI, poolI, points, spots, casters, mapsMs, tier: tier.name === 'phone' ? 1 : 0, zoneIndex: ['quay', 'pier', 'underPier', 'tavern', 'deck', 'cabin'].indexOf(lastZone),
       fogK, fillK, tris: tc.all, flatTris12: tc.flat, reliefTris12: tc.relief, flatShare12: tc.flat + tc.relief > 0 ? tc.flat / (tc.flat + tc.relief) : 0,
       heads: LAMP_HEADS.filter((h) => !h.same).length, halos: haloMeshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0) };
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)

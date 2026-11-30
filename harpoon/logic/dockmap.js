@@ -103,8 +103,19 @@ export const UNDER_PIER = f({
   floor: -2.4,
   top: 0,
   stair: { rect: R(-2.6, -2, -19, -17), axis: 'x', head: -2, dir: -1, landing: 0, run: 0.12, rise: 0.4, treads: 6, top: 0, smooth: true },
-  props: [aabb(-1.4, 0.4, -18.6, -17.4, 1.0, 'whaleboat')], // out of reach by hand (R6)
+  // The log's whaleboat (R6: out of reach by hand). The follow-up (DP4a iii): with the sea 3.05 m down the stage under the
+  // pier is a planked landing, and the boat cannot lie on it: she is moored in the water along the landing's west edge
+  // (LOG_BOAT below, drawn by engine/dock.js), where no warden can stand, so she needs no box. Her old box stood in the
+  // middle of the pier's own planks overhead as well, with nothing drawn there: it is gone.
+  props: [],
 });
+
+/**
+ * The log's whaleboat (the follow-up, DP4a iii): moored fore and aft along the landing's west edge, by the foot of the
+ * stair down from the pier, afloat on the sea (SEA_Y). `x`, `z` her middle; `len` and `beam` the ship's own boats'
+ * (engine/pequod.js BOAT). Her inboard side lies 0.2 m off the landing's edge (x -3).
+ */
+export const LOG_BOAT = f({ x: -3.95, z: -18, len: 5.6, beam: 1.5 });
 
 // ---- the Pequod (the ship round: the owner, 2026-11-29, "railings ... not a low wall", "there should not be a cut-out
 // where the gangway attaches", "a fore deck and a poop deck", "the stern should be slightly narrower") -----------------
@@ -420,7 +431,17 @@ export const TAVERN_PATHS = f([
  */
 export const TAVERN_BARKEEP = f({ x: -20.9, z: 3.14, yaw: 0, foot: { r: 0.3, h: 1.8 } });
 
-/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; then the tavern's chimney breast; and last the barkeep. */
+/**
+ * The Spouter-Inn's bar (the follow-up, DP4a iv: it was drawn and could be walked through): its top's own footprint,
+ * overhang and all - 3.2 m long, centred on the lay tickets' spike (x -20), from its front edge 0.25 m behind the spike
+ * to its back edge at z 3.0 - and 1.05 m high, where engine/tavern.js draws it. Solid (dockProps below, through the
+ * kit). The spike stands out over the front edge on its arm, so a warden stopped at the bar's front (his middle no
+ * nearer than z 1.85) is 0.15 m from it and takes a ticket with E; the door-to-bar line (TAVERN_PATHS[0]) ends 0.65 m
+ * short of the front; the barkeep stands behind it.
+ */
+export const TAVERN_BAR = f({ rect: R(-21.6, -18.4, 2.25, 3.0), h: 1.05 });
+
+/** Props with their own boxes: the knot board, the chandler's window, the mast and its fittings, the try-works, the tiller; then the tavern's benches and tables; the forecastle's furniture and the masts' feet; then the tavern's chimney breast, its bar, and last the barkeep. */
 export function dockProps() {
   return [
     aabb(-14.6, -13.4, 3.4, 4.6, 1.6, 'knotBoard'),
@@ -440,6 +461,8 @@ export function dockProps() {
     aabb(PLACES_BELL.x - 0.4, PLACES_BELL.x + 0.4, PLACES_BELL.z - 0.2, PLACES_BELL.z + 0.2, 1.6, 'bell'),
     // the critic fix round: the tavern's chimney breast on the west wall (TAVERN_HEARTH), solid like the wall it stands on
     aabb(TAVERN_HEARTH.rect.minX, TAVERN_HEARTH.rect.maxX, TAVERN_HEARTH.rect.minZ, TAVERN_HEARTH.rect.maxZ, TAVERN_HEARTH.h, 'hearth'),
+    // the follow-up (DP4a iv): the bar itself
+    aabb(TAVERN_BAR.rect.minX, TAVERN_BAR.rect.maxX, TAVERN_BAR.rect.minZ, TAVERN_BAR.rect.maxZ, TAVERN_BAR.h, 'bar'),
     // the dock round: the barkeep behind the bar (TAVERN_BARKEEP), a man's footprint through the kit's footBox
     footBox(TAVERN_BARKEEP.x, TAVERN_BARKEEP.z, TAVERN_BARKEEP.foot, TAVERN_BARKEEP.yaw, 'barkeep', { id: 'barkeep' }),
   ];
@@ -461,15 +484,16 @@ export const PLACES = f({
   tryworks: { x: 9, z: -22 },
   tiller: { x: 9, z: -3 }, // on the poop
   contestMark: { x: 0, z: -33 },
+  nedStand: { x: 1.4, z: -33 }, // where Ned Land stands, beside the mark (dockcast.js draws him here); what Speak is aimed at (the follow-up, DP4a ii)
   queequegWait: { x: 0, z: -30 },
   knotBoard: { x: -14, z: 4 },
   chandlerWindow: { x: -14, z: 8 },
   posterWall: { x: -15, z: 1 },
   tavernDoor: { x: -16.2, z: 2 },
   layTicketSpike: { x: -20, z: 2 },
-  logBoat: { x: -0.5, z: -18 },
+  logBoat: { x: -3.95, z: -18 }, // the log's whaleboat's middle (LOG_BOAT): what a thrown iron is tested against, and what the mate looks at
   whaleboatSteps: { x: -2.3, z: -18 },
-  burstSpot: { x: 0.5, z: -20 }, // P5: only the scare's starting value, before it is placed off the warden at arming time (dock.js stepScare)
+  burstSpot: { x: -7, z: -20 }, // P5: only the scare's starting value, before it is placed off the warden at arming time (dock.js stepScare)
 });
 
 /** The four clippings, each a tag E reads (R7). */
@@ -506,6 +530,62 @@ export const WATER = f([
 export function inWater(x, z) {
   if (SHIP_LEVELS.some((L) => inRect(L.rect, x, z))) return false; // aboard the Pequod: her forecastle stands over the harbour past the pier's end, and nobody on it is in the water
   return WATER.some((r) => inRect(r, x, z));
+}
+
+/**
+ * Open water for the scare (the dock round's follow-up; the owner's call DP3a): where the creature may break the surface,
+ * be seen, and be struck. SCARE_KEEP_OUT is everything that is not open sea, each with the creature's own room about it
+ * (its half length turned 45 degrees and its beam, 2.5 m; its 1.2 m slide): the land south of the quay's edge, the inn,
+ * the pier with its landing and the Pequod abreast of it, and her bow and head gear past the pier's end. SCARE_SEA is the
+ * harbour the sea is drawn over.
+ */
+export const SCARE_KEEP_OUT = f([
+  R(-60, 60, -4.5, 60), // the quay and the wharf street (their edge is z -2)
+  R(-60, -13.5, -8.5, 60), // the inn (its north wall is z -6, its east x -16)
+  R(-7.0, 17.2, -36.6, 1), // the pier and its landing (x -3 to 3) with the log's boat moored along it (to x -4.7), the gangplank's gap, the ship (to x 14.4)
+  R(2.6, 15.4, -49.5, -36), // her bow, bowsprit and bobstay, past the pier's end
+]);
+export const SCARE_SEA = f(R(-38, 38, -58, -4.5));
+/** True when (x, z) is open sea, clear of the quay, the inn, the pier, the landing and the hull. */
+export function openWaterAt(x, z) {
+  const S = SCARE_SEA; if (!(x >= S.minX && x <= S.maxX && z >= S.minZ && z <= S.maxZ)) return false;
+  for (const r of SCARE_KEEP_OUT) if (x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ) return false;
+  return true;
+}
+/**
+ * "So it is seen": false when the Pequod's hull (SCARE_HULL, her plan from stern to stem) stands between a warden at
+ * `from` and the water at (x, z). Aboard her he looks over her rail to either side, so nothing is hidden.
+ */
+export const SCARE_HULL = f(R(4, 14, -36.2, 0));
+export function scareSeenFrom(from, x, z) {
+  if (zoneAt(from.x, from.z) === 'deck') return true;
+  const r = SCARE_HULL; let t0 = 0; let t1 = 1; const dx = x - from.x; const dz = z - from.z;
+  for (const [p, d, lo, hi] of [[from.x, dx, r.minX, r.maxX], [from.z, dz, r.minZ, r.maxZ]]) {
+    if (Math.abs(d) < 1e-12) { if (p <= lo || p >= hi) return true; continue; }
+    const a = (lo - p) / d; const b = (hi - p) / d; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+    if (t0 >= t1) return true;
+  }
+  return false; // the line to it crosses her
+}
+/**
+ * The open water nearest (x, z) that is at least `keep` metres from `from` (the warden) and not hidden from him by the
+ * ship: (x, z) itself when it is open;
+ * else the first open point on rings of 0.2 m about it, each ring searched from the bearing straight away from the
+ * warden outward to either side. Pure and the same every time; `moved` is how far the point came.
+ */
+export function nearestOpenWater(x, z, from = null, keep = 0) {
+  const ok = (px, pz) => openWaterAt(px, pz) && (!from || (Math.hypot(px - from.x, pz - from.z) >= keep && scareSeenFrom(from, px, pz)));
+  if (ok(x, z)) return { x, z, moved: 0 };
+  const base = from ? Math.atan2(x - from.x, z - from.z) : 0; const N = 48;
+  for (let i = 1; i <= 600; i++) {
+    const r = i * 0.2;
+    for (let k = 0; k < N; k++) {
+      const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (2 * Math.PI / N);
+      const px = x + Math.sin(a) * r; const pz = z + Math.cos(a) * r;
+      if (ok(px, pz)) return { x: px, z: pz, moved: r };
+    }
+  }
+  return { x: PLACES.burstSpot.x, z: PLACES.burstSpot.z, moved: Math.hypot(x - PLACES.burstSpot.x, z - PLACES.burstSpot.z) }; // (never reached: the harbour is 76 m wide)
 }
 
 /** Mood id by zone (R11; mood.json carries the records). */

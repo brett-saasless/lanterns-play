@@ -363,7 +363,7 @@ export function createActors(scene) {
         sparkBurst(ev.x, ev.y, ev.z, 8, 2);
         break;
       case 'sceneStart':
-        if (ev.kind === 'crater') fling(ev);
+        if (ev.kind === 'crater' || ev.kind === 'breach') fling(ev); // the yard round: the breach's foe careens off as the crater's does
         else if (ev.kind === 'vault' && ev.foe) {
           // the Cantor's last blast: its dying view rears and fires before it folds (fauna.js)
           const d = dying.find((x) => x.id === ev.foe.id);
@@ -372,6 +372,9 @@ export function createActors(scene) {
         break;
       case 'craterBlast':
         if (!ev.skipped) sparkBurst(ev.x, 0.3, ev.z, 60, 9); // the lantern's last sparks, out of the blast
+        break;
+      case 'breach': // the yard round: the same sparks, out of the stack's face where it struck
+        if (!ev.skipped) sparkBurst(ev.x - 0.6, WAYOUT.breach.hit + FLING_PIVOT, ev.z, 60, 9);
         break;
       default:
     }
@@ -456,14 +459,14 @@ export function createActors(scene) {
     v.shell.opacity = 1;
     v.coreMat.opacity = 1;
     v.shadow.visible = false;
-    flung = { v, heading: v.g.rotation.y, apex: flightApex(foe, ev, lastCfg.boxes || []), out: {}, trail: 0, popped: false };
+    flung = { v, heading: v.g.rotation.y, apex: flightApex(foe, ev, lastCfg.boxes || [], ev.kind), out: {}, trail: 0, popped: false };
   }
 
   /** The flung foe at this frame of the scene: shuddering up as its lantern overloads, then tumbling over. */
   function flyFoe(sim, dt) {
     const w = sim.waves;
     const sc = w && w.scene;
-    if (!sc || sc.kind !== 'crater' || sc.struck || !w.wayout) { removeView(flung.v); flung = null; return; }
+    if (!sc || (sc.kind !== 'crater' && sc.kind !== 'breach') || sc.struck || !w.wayout) { removeView(flung.v); flung = null; return; }
     const v = flung.v;
     const f = foeFlightAt(sc, w.wayout, sc.t, flung.out, flung.apex);
     const k = f.wind;

@@ -832,6 +832,7 @@ async function boot() {
       }
       if (ev.type === 'roadThud') shake('boulder'); // #29: the boulder lands: the ground shakes, not the warden (no hurt jolt, no flinch)
       if (ev.type === 'craterBlast' && !ev.skipped) shake('crater'); // #29: the last foe slams into the concrete
+      if (ev.type === 'breach' && !ev.skipped) shake('crater'); // the yard round: and into the east wall's stack, as hard
       if (ev.type === 'vaultBreak' && !ev.skipped) shake('vault'); // #29: the vault is struck, and comes down
       if (ev.type === 'allClear' && inCourt() && keepRules && typeof keepRules.keep.enterRoad === 'function') journeyDue = 'castle'; // #29: the wood's end runs on
       if (ev.type === 'won') {

@@ -74,8 +74,14 @@ export const WAYOUT = f({
   // of the crater. The site is fixed (the stack in the east wall), never searched; the flight
   // into it reuses the crater's own beat, fly, lift, sink, spin and apex numbers (WAYOUT.yard)
   // unchanged, since it is the same foe flung the same way, just at a different wall.
+  // The yard round (the owner, 2026-11-30: "it is supposed to careen off and hit the wall of the
+  // yard and explode to reveal the dock ... like how it spirals off in the main Lantern yard
+  // branch to create the cave entrance"): the flight is the crater's own (foeFlightAt, flightApex),
+  // ending `hit` metres up the stack's face instead of `sink` into the concrete.
   breach: f({
     r: 3, // the mouth's radius: half the design's 6 m gap
+    hit: 2.4, // metres up the stack its feet are as it strikes (its middle then about 3.3 m up a 6 m stack)
+    face: 0.35, // metres short of the wall's line its feet end: its body meets the stack's face
     lane: 3, // the walkable lane's width through the debris either side of it (config.js breachDebris)
     beat: 0.6, // the last foe's shudder before it is flung (the yard's own number, reused)
     flight: 1.15, // its flight into the stack (the yard's own fly number, reused)
@@ -560,9 +566,11 @@ export function sightTop(from, site, boxes) {
   return top;
 }
 
-export function flightApex(foe, site, boxes = []) {
+export function flightApex(foe, site, boxes = [], kind = 'crater') {
   const Y = WAYOUT.yard;
-  const dx = site.x - foe.x; const dz = site.z - foe.z;
+  const wall = kind === 'breach';
+  const to = flightEnd(foe, site, kind);
+  const dx = to.x - foe.x; const dz = to.z - foe.z;
   const y0 = (foe.y || 0) + Y.lift;
   const base = Math.max(foe.y || 0, 0);
   let apex = Math.max(Y.apex, Y.steep * Math.hypot(dx, dz));
@@ -571,12 +579,28 @@ export function flightApex(foe, site, boxes = []) {
     const h = along(u);
     const x = foe.x + dx * h; const z = foe.z + dz * h;
     let top = 0;
-    for (const b of boxes) if (toRect(x, z, b) < Y.girth && drawnTop(b) > top) top = drawnTop(b);
+    for (const b of boxes) {
+      if (wall && (b.kind === 'stack' || b.kind === 'wall')) continue; // the breach: the wall is what it hits, not what it clears
+      if (toRect(x, z, b) < Y.girth && drawnTop(b) > top) top = drawnTop(b);
+    }
     if (!top) continue;
     // foeFlightAt's height at u, solved for the apex that puts it `over` above the crate
-    apex = Math.max(apex, (top + Y.over + Y.sink * u - (1 - u) * y0) / (4 * u * (1 - u)) + 0.5 * y0 - base);
+    apex = Math.max(apex, (top + Y.over - to.y * u - (1 - u) * y0) / (4 * u * (1 - u)) + 0.5 * y0 - base);
   }
   return Math.min(apex, Y.apexMax);
+}
+
+/**
+ * Where the flung foe's feet end: { x, y, z }. The crater: the site, `sink` into the concrete. The
+ * breach: `face` short of the wall's line along its own path, `hit` up the stack (the yard round).
+ */
+export function flightEnd(foe, site, kind = 'crater') {
+  if (kind !== 'breach') return { x: site.x, y: -WAYOUT.yard.sink, z: site.z };
+  const B = WAYOUT.breach;
+  const dx = site.x - foe.x; const dz = site.z - foe.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const back = Math.min(B.face, len);
+  return { x: site.x - (dx / len) * back, y: B.hit, z: site.z - (dz / len) * back };
 }
 
 /** How far along the ground the foe is, 0 to 1, at u through its flight: straight up first, then over. */
@@ -588,29 +612,33 @@ const along = (u) => Math.pow(u, 1.5);
  * upright; wind: 0 to 1 as its lantern overloads before it leaves the ground; u: 0 to 1 through
  * the flight; gone once it has hit). It shudders up off the ground over WAYOUT.yard.beat, then is
  * flung: up first, then over in a high tumbling arc that comes down steeply onto the site. apex:
- * flightApex's answer (by default the height its distance alone asks for).
+ * flightApex's answer (by default the height its distance alone asks for). A scene of kind
+ * 'breach' flies the same flight to the stack's face (flightEnd): the same beat, lift, spin and
+ * arc, ending WAYOUT.breach.hit up the wall, where the crater's ends in the concrete.
  */
 export function foeFlightAt(scene, site, t, out = {}, apex = null) {
   const Y = WAYOUT.yard;
   const p = scene.foe;
+  const kind = scene.kind === 'breach' ? 'breach' : 'crater';
+  const to = flightEnd(p, site, kind);
   const u = clamp((t - Y.beat) / Y.fly);
   const wind = smooth(t / Y.beat);
   const y0 = p.y + wind * Y.lift;
-  const dx = site.x - p.x; const dz = site.z - p.z;
+  const dx = to.x - p.x; const dz = to.z - p.z;
   const len = Math.hypot(dx, dz) || 1;
   const rise = apex == null ? Math.min(Y.apexMax, Math.max(Y.apex, Y.steep * len)) : apex;
   const top = Math.max(p.y, 0) + rise;
   const h = along(u);
   out.x = p.x + dx * h;
   out.z = p.z + dz * h;
-  out.y = (1 - u) * y0 + 4 * (top - 0.5 * y0) * u * (1 - u) - Y.sink * u; // into the concrete at the end
+  out.y = (1 - u) * y0 + 4 * (top - 0.5 * y0) * u * (1 - u) + to.y * u; // into the concrete at the end (the breach: up the stack's face)
   out.ax = -dz / len; out.az = dx / len;
   const air = Math.max(0, t - Y.beat);
   out.spin = Y.spin * (air + 0.08 * wind * wind * Y.beat); // a slow tip as it lifts, then the full tumble
   out.twist = 2.3 * air;
   out.wind = wind;
   out.u = u;
-  out.gone = t >= strikeAt('crater');
+  out.gone = t >= strikeAt(kind);
   return out;
 }
 

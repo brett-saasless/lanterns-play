@@ -804,7 +804,7 @@ const bsAt = (f) => BOWSPRIT[0].map((v, i) => v + (BOWSPRIT[1][i] - v) * f); // 
 const JIB_STAYS = () => [[FORE_TOP, bsAt(0.5)], [[FORE.x, DECK_Y + FORE_H - 1.6, FORE.z], bsAt(0.93)]];
 /** The whaleboats: [z of the boat's middle]. All three hang on the seaward (east) side: the pier stands 1.2 m off her west side, and a boat there would hang over the pier's own walk. */
 const BOATS = Object.freeze([-20.6, -10.2, -4.3]);
-const BOAT = Object.freeze({ len: 5.6, beam: 1.5, depth: 0.55 });
+export const BOAT = Object.freeze({ len: 5.6, beam: 1.5, depth: 0.55 });
 const boatSeat = (z) => ({ x: MID_X + hullHalfBreadthAt(z) + 0.3 + BOAT.beam / 2, y: topsideAt(z) + 0.2, z });
 
 /**
@@ -871,7 +871,7 @@ function barkSpars(phone, far = false) {
   return T;
 }
 /** One whaleboat, 40 triangles: a double-ended hull in two strakes a side and its canvas cover, lying fore and aft with its keel at the origin's height. */
-function whaleboat() {
+export function whaleboat() {
   const S = shell(); const n = 4; const L = BOAT.len / 2; const st = []; for (let k = 0; k <= n; k++) st.push(-1 + (2 * k) / n);
   const half = (t) => (BOAT.beam / 2) * (1 - Math.pow(Math.abs(t), 2.4)) + 0.02; const rise = (t) => 0.22 * t * t; // the sheer and the rocker rise toward both ends
   const line = (side, k, y) => st.map((t) => [side * half(t) * k, y + rise(t) * (y > 0 ? 1 : 1.6), t * L]);
@@ -890,9 +890,9 @@ function whaleboat() {
 }
 /** The boats' paint, bottom to top of the strip (8 rows: 1 of tar at the keel, 5 of the pale side, 1 of the dark sheer strake, 1 of the cover's canvas). v picks a row. */
 const BOAT_TONES = Object.freeze({ tar: 0x17130f, side: 0xcdd0c8, sheer: 0x1c2630, cover: 0x9a917c });
-const BOAT_WASH = 0.22;
+export const BOAT_WASH = 0.22;
 const BOAT_V = Object.freeze({ keel: 0.03, bilge: 0.5, sheer: 0.865, cover: 0.94 }); // the bottom ribbon's lowest fifth is the keel's tar; the topside ribbon's top third is the sheer strake
-function boatPaint() {
+export function boatPaint() {
   const rows = ['tar', 'side', 'side', 'side', 'side', 'side', 'sheer', 'cover']; const d = new Uint8Array(rows.length * 4); const c = new THREE.Color();
   rows.forEach((k, i) => { c.set(BOAT_TONES[k]).convertLinearToSRGB(); d[i * 4] = Math.round(c.r * 255); d[i * 4 + 1] = Math.round(c.g * 255); d[i * 4 + 2] = Math.round(c.b * 255); d[i * 4 + 3] = 255; });
   const t = new THREE.DataTexture(d, 1, rows.length, THREE.RGBAFormat); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
@@ -1009,6 +1009,18 @@ function farShip(phone, tone) {
   const geo = mergePainted(P);
   for (const g of P) g.dispose();
   return geo;
+}
+
+/**
+ * The yard round (the owner, 2026-11-30: "from the yard, I can't tell I am looking at a dock"): the far ship's one painted
+ * geometry in the dock's own space, for the yard's view of her over its east wall (yardvista.js). The tones are the
+ * fallbacks buildPequod's own far version starts from; the caller owns (and disposes) the geometry.
+ */
+export function farShipGeometry(phone = false) {
+  const C = (hex) => new THREE.Color(hex);
+  const tone = { plank: C(0x3a2c20), timber: C(0x30241a), bone: C(0xb8b09c), rope: C(0x1c1610), canvas: C(0xa8a08c),
+    brick: C(0x4a3026).lerp(new THREE.Color(OIL_AMBER), 0.18), iron: C(0x2c3032), brass: C(0x8a6c30) };
+  return farShip(phone, tone);
 }
 
 // ---- the critic fix round: the hull's paint (K1, K7). No triangle, no light: colour only, placed in the ship's own space ----

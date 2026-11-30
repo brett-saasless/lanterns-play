@@ -174,10 +174,13 @@ export function buildWorld(canvas) {
   const half = CONFIG.arena.half;
 
   // Ground
+  // The yard round: east of the stack the concrete ends at the quay's edge, 1.4 m past the wall (yardvista.js), and the sea
+  // lies 10 ft under it; the other three sides run out to 2 x half as they did. The texel size is the same as before.
+  const quayEdge = half + 2.6;
   const concrete = concreteTexture();
-  concrete.repeat.set(16, 16);
+  concrete.repeat.set(16 * (quayEdge + 2 * half) / (4 * half), 16);
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(4 * half, 4 * half),
+    new THREE.PlaneGeometry(quayEdge + 2 * half, 4 * half).translate((quayEdge - 2 * half) / 2, 0, 0),
     new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.82, metalness: 0.05 }),
   );
   ground.rotation.x = -Math.PI / 2;

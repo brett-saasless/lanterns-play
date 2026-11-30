@@ -14,7 +14,7 @@
 import {
   PLACES, CLIPPINGS, KNOT_PEGS, LAY_SPOTS, KNOTS, LAY_TICKETS, inWater, zoneAt, floorZoneAt, SEA_Y,
   TAVERN_LEAF, tavernLeafBoxes, tavernDoorHolds,
-  DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds,
+  DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds, nearestOpenWater, POOP_BREAK_Z, POOP_Y,
 } from './dockmap.js';
 import { leafAngle } from './solidkit.js';
 import { swingStep } from './solidkit.js';
@@ -27,11 +27,14 @@ import { createMate, stepMate } from './mate.js';
 import { stepDawn } from './dawn.js';
 import { createWeapon } from './weapon.js';
 import { speak, addEntry } from './journal.js';
-import { talkTo, greet, talkState } from './talk.js';
+import { talkTo, greet, talkState, stepSpeaker } from './talk.js';
 import { seatCarry } from './journey.js';
 
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 const DOCK_SPEAK_REACH = 7;
+const PELEG_UP_CLEAR = 1.0; // how far forward of the poop's break the warden must stand on the main deck to speak up to Peleg
+const PELEG_HEAD = 1.5; // Peleg's face over the poop's deck
+const PELEG_UP_CONE = 0.9; // the cosine of the half-angle (26 degrees) the warden's look must fall within to speak up to him from the main deck
 const MARK_RADIUS = 3; // metres of the contest mark the warden must stand within to throw its iron
 // Below this, a thrown iron that struck nothing has gone into the sea (a miss): 0.22 m under the sea's surface, as it
 // was under the old surface (-0.3 under a sea at -0.08). The dock round: the sea lies at SEA_Y, 3.05 m below the dock.
@@ -62,6 +65,7 @@ export function createDock(cfg, rng = () => 0.5) {
     under: null,
     notice: null,
     line: null,
+    lineAfter: null, // a line waiting for the one on the plate to have its time: { who, key, after } (Ned's "Fair throw" after his challenge)
     boatFarSeen: false,
     dunkCool: 0,
     hush: 0, // the tavern's murmur (R7, Numbers): 0 full, 1 hushed; see stepTavernHush
@@ -183,15 +187,26 @@ export function focusOf(sim) {
   const ic = cfg.interact;
   let best = null;
   let bestD = Infinity;
+  // The follow-up (DP4a ii; the owner saw "E SPEAK" at the pier's end looking out to sea, and in the cabin): the castle's
+  // own rule (keep.js focusOf). A thing is in focus only within its reach AND before the warden - inside the cone
+  // cfg.interact.cone (the cosine of the half-angle: 0.8, 37 degrees either side of where he looks) - and of two the one
+  // nearer the middle of his view wins (distance times 2 - cosine). Nothing behind him or beside him is offered.
+  const fx = -Math.sin(pl.yaw); const fz = -Math.cos(pl.yaw);
   const consider = (cand, x, z, reach) => {
-    const d = Math.hypot(pl.x - x, pl.z - z);
-    if (d > reach || d >= bestD) return;
-    bestD = d;
+    const dx = x - pl.x; const dz = z - pl.z; const d = Math.hypot(dx, dz);
+    if (d > reach) return;
+    const cos = d < 0.25 ? 1 : (dx * fx + dz * fz) / d;
+    if (cos < ic.cone) return;
+    const score = d * (2 - cos);
+    if (score >= bestD) return;
+    bestD = score;
     best = { ...cand, x, z };
   };
+  // and each speaker only from where he really is: Elijah from the quay or the pier's top (not from under the pier, the inn
+  // or the ship); Peleg from aboard, on her open decks (not from the quay through her side); Ned from the pier's top
+  const zone = zoneAt(pl.x, pl.z); const open = !w.under;
 
-  const below = w.under === 'cabin'; // the dock round: in the captain's cabin nobody is spoken to through her deck or her side (Peleg sits on the poop overhead, Elijah stands on the quay astern)
-  if (!below) consider({ kind: 'elijah', verb: 'speak' }, PLACES.gangwayFoot.x, PLACES.gangwayFoot.z, DOCK_SPEAK_REACH);
+  if (open && (zone === 'quay' || zone === 'pier')) consider({ kind: 'elijah', verb: 'speak' }, PLACES.gangwayFoot.x, PLACES.gangwayFoot.z, DOCK_SPEAK_REACH);
   if (w.stage < 2) {
     for (const peg of KNOT_PEGS) consider({ kind: 'knot', verb: 'take', name: peg.name }, peg.x, peg.z, ic.reach);
     for (const spot of LAY_SPOTS) consider({ kind: 'lay', verb: 'take', key: spot.key }, spot.x, spot.z, ic.reach);
@@ -200,11 +215,24 @@ export function focusOf(sim) {
     if (w.proofs.clippings.includes(c.key)) continue;
     consider({ kind: 'clipping', verb: 'read', key: c.key }, c.x, c.z, ic.reach);
   }
-  if (!below) consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
-  if (best) return best;
-  if (w.stage < 1 && within(pl, PLACES.contestMark.x, PLACES.contestMark.z, DOCK_SPEAK_REACH)) {
-    return { kind: 'ned', verb: 'speak', x: PLACES.contestMark.x, z: PLACES.contestMark.z };
+  // (the follow-up, the Opus hand-off: at the cabin's doors, looking at them or in, he was offered over the warden's head, and the
+  // prompt read as the doors'.) Peleg is the one speaker on another level. On the poop (and the upper half of its stairs) the rule
+  // is the castle's, as before. From the main deck he is spoken UP to: only from at least a metre forward of the poop's break, and
+  // only when the warden's look, pitch and all, goes up to him (the same cone in three dimensions, narrowed to PELEG_UP_CONE).
+  // (Aft of the break below is the cabin, closed by `open`.)
+  if (open && zone === 'deck') {
+    const up = w.tier !== 'poop' && pl.z <= POOP_BREAK_Z;
+    if (!up) consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
+    else if (pl.z < POOP_BREAK_Z - PELEG_UP_CLEAR) {
+      const dx = PLACES.pelegSeat.x - pl.x; const dz = PLACES.pelegSeat.z - pl.z; const dy = (POOP_Y + PELEG_HEAD) - ((pl.y || 0) + cfg.player.eyeHeight);
+      const d3 = Math.hypot(dx, dy, dz); const cp = Math.cos(pl.pitch || 0);
+      const cos3 = (dx * fx * cp + dy * Math.sin(pl.pitch || 0) + dz * fz * cp) / d3;
+      if (cos3 >= PELEG_UP_CONE) consider({ kind: 'peleg', verb: 'speak' }, PLACES.pelegSeat.x, PLACES.pelegSeat.z, DOCK_SPEAK_REACH);
+    }
   }
+  // Ned: looked at, from the pier's top (he stands beside the mark; it was anywhere within 7 m of the mark, whichever way the warden faced), and not mid-round, when Speak does nothing
+  if (w.stage < 1 && !w.contest.active && open && zone === 'pier') consider({ kind: 'ned', verb: 'speak' }, PLACES.nedStand.x, PLACES.nedStand.z, DOCK_SPEAK_REACH);
+  if (best) return best;
   if (!w.proofs.log && w.harpoon.stands && w.harpoon.stands.target === 'boat') {
     return { kind: 'boat', verb: 'haul', x: PLACES.logBoat.x, z: PLACES.logBoat.z };
   }
@@ -261,7 +289,9 @@ function startNedRound(sim, events) {
   const i = w.contest.round;
   events.push({ type: 'contestRound', round: i, who: 'ned', hit: w.contest.nedStuck[i] });
   events.push({ type: w.contest.nedStuck[i] ? 'barrelHit' : 'barrelMiss', who: 'ned', round: i });
-  if (i === 0) speak(sim, 'ned', 'ned2', events); // (ned2's "Fair throw" also covers Ned's own good first throws, visually)
+  // (ned2's "Fair throw" also covers Ned's own good first throws, visually.) The newest line wins and lines never stack, so said
+  // here it replaced ned1 in the very step ned1 was spoken, and Ned's challenge was never seen: it follows ned1 now (stepDock).
+  if (i === 0) { if (w.line && w.line.key === 'ned1') w.lineAfter = { who: 'ned', key: 'ned2', after: 'ned1' }; else speak(sim, 'ned', 'ned2', events); }
 }
 
 function startContestAt(sim, events) {
@@ -432,10 +462,17 @@ function stepDunk(sim, dt, events) {
 
 /** P5 (R8, "so it is seen"): where the scare breaks the surface, placed off the warden's own
  * position and facing at the moment it arms - between burstNear and burstFar metres out, dead
- * ahead (the middle of the view), not dockmap.js's fixed burstSpot. */
-function placeScareBurst(pl, cfg) {
+ * ahead (the middle of the view), not dockmap.js's fixed burstSpot.
+ * The dock round's follow-up (DP3a): always in open water. With the sea 3.05 m below the dock a
+ * point dead ahead can lie under the pier, its landing, the quay or the Pequod's hull; such a
+ * point is moved to the nearest open water (dockmap.js nearestOpenWater), never nearer the
+ * warden than SCARE_KEEP metres. This one point is where the creature is drawn and what a
+ * thrown iron is tested against. */
+export const SCARE_KEEP = 3;
+export function placeScareBurst(pl, cfg) {
   const dist = (cfg.scare.burstNear + cfg.scare.burstFar) / 2;
-  return { x: pl.x - Math.sin(pl.yaw) * dist, z: pl.z - Math.cos(pl.yaw) * dist };
+  const at = nearestOpenWater(pl.x - Math.sin(pl.yaw) * dist, pl.z - Math.cos(pl.yaw) * dist, pl, SCARE_KEEP);
+  return { x: at.x, z: at.z };
 }
 
 function stepScare(sim, dt, events) {
@@ -530,6 +567,13 @@ function stepTavernHush(sim, dt) {
 /** One frame (sim.js ENCOUNTERS.dock.step). Order: the scene (handled by sim.js before this runs), the inn's door, flight, hauls, dunk, scare, dawn, hints, the focus and E, the glass, the mate. */
 export function stepDock(sim, dt, events, input) {
   const { cfg, waves: w } = sim;
+  // a spoken line has its time and goes (as keep.js's stepKeep; nothing counted it down here, so a line once said stood for ever),
+  // and Elijah's greeting's second line follows its first (talk.js stepSpeaker, as the court's and the castle's speakers)
+  if (w.line) { w.line.left -= dt; if (w.line.left <= 0) w.line = null; }
+  if (w.lineAfter && !(w.line && w.line.key === w.lineAfter.after)) { // the line it waits on has had its time (it is said now), or another speaker has spoken over it (it is dropped)
+    const q = w.lineAfter; w.lineAfter = null; if (!w.line) speak(sim, q.who, q.key, events);
+  }
+  stepSpeaker(sim, 'elijah', dt, events);
   stepTavernHush(sim, dt);
   stepDoor(sim, dt, events);
   stepHarpoonFlight(sim, dt, events);

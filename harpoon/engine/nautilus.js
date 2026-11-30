@@ -20,7 +20,7 @@
 // middle 1.0 s, slide 1.2 m.
 
 import * as THREE from 'three';
-import { glowAt, FLASH, SCARE, scarePose, BAR, dockTier, scareSeat } from './dockart.js';
+import { glowAt, FLASH, SCARE, scarePose, BAR, dockTier } from './dockart.js';
 import { SEA_Y } from '../logic/dockmap.js';
 
 const VERNE_BRASS = 0xb08a3c;
@@ -215,9 +215,9 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
     if (!sc.played && sc.surfaceT > 0) { T = Math.max(0, Math.min(surface, surface - sc.surfaceT)); sawActive = true; tail = 0; }
     else if (sc.played && sawActive) { tail += Math.max(0, dt || 0); T = surface + tail; if (T > SCARE.tail) { sawActive = false; T = -1; } }
     if (T < 0) { hide(); return state; }
-    // the dock round: it breaks the surface in open water. Where the logic's burst falls under the landing, the pier or the ship, it is drawn beside them (dockart.js scareSeat)
-    const seat = scareSeat(sc.x, sc.z);
-    state.on = true; state.T = T; state.x = seat.x; state.z = seat.z; state.moved = seat.moved;
+    // the dock round's follow-up (DP3a): it is drawn at the logic's own burst point, which the logic now always puts in open water (dock.js placeScareBurst); what is seen is what a thrown iron is tested against
+    const seat = sc;
+    state.on = true; state.T = T; state.x = seat.x; state.z = seat.z; state.moved = 0;
     // the long axis: warden to burst, nose toward the warden
     let dx = 0; let dz = -1;
     if (pl) { const ex = seat.x - pl.x; const ez = seat.z - pl.z; const l = Math.hypot(ex, ez); if (l > 0.01) { dx = ex / l; dz = ez / l; } }
@@ -237,14 +237,14 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
       light.color.setHex(ARC_WHITE); light.distance = 9;
       light.intensity = glowAt('scare', T, reduced) * Math.PI;
     }
-    pr.y = pivot.position.y; pr.seaY = SEA_Y; pr.seatX = seat.x; pr.seatZ = seat.z; pr.seatMoved = seat.moved; pr.roll = pose.roll; pr.slide = pose.slide; pr.glow = g;
+    pr.y = pivot.position.y; pr.seaY = SEA_Y; pr.seatX = seat.x; pr.seatZ = seat.z; pr.seatMoved = 0; pr.roll = pose.roll; pr.slide = pose.slide; pr.glow = g;
     return state;
   }
   return {
     group, update, hide, state,
     setReducedFlash(v) { reduced = !!v; },
     probe: () => {
-      const o = { T: state.T, on: state.on ? 1 : 0, y: pr.y, roll: pr.roll, slide: pr.slide, glow: pr.glow, plates, tris, meshes: 3, brassCatch: brassMat.emissiveIntensity };
+      const o = { T: state.T, on: state.on ? 1 : 0, drawX: state.x, drawZ: state.z, y: pr.y, roll: pr.roll, slide: pr.slide, glow: pr.glow, plates, tris, meshes: 3, brassCatch: brassMat.emissiveIntensity };
       for (const [side, sz] of [['L', -1], ['R', 1]]) {
         const a = 0.42 * sz; const at = (x) => hullPoint(x, a, BACK_LAP + LAP * (1 - plateAt(x, plates).f) + 0.01);
         const p0 = at(HALF_L * 0.8); const p1 = at(-HALF_L * 0.8);

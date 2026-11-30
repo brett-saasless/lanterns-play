@@ -5,7 +5,7 @@
 
 import { makeRng } from '../logic/rng.js';
 import { stairHeight } from '../logic/levels.js';
-import { GANGWAY, PLACES, DECK_Y, POOP_Y, SEA_Y, CABIN, zoneAt, floorZoneAt } from '../logic/dockmap.js';
+import { GANGWAY, PLACES, DECK_Y, POOP_Y, SEA_Y, CABIN, CABIN_DOOR, zoneAt, floorZoneAt } from '../logic/dockmap.js';
 
 // ---- tier (R1, R2, R3, R5, R9) ---------------------------------------------------------------
 
@@ -536,23 +536,8 @@ export const SCARE = Object.freeze({
 });
 const _clamp01 = (v) => Math.max(0, Math.min(1, v));
 
-/**
- * Where the creature is drawn breaking the surface, for the logic's burst point (x, z) (the dock round). The logic puts
- * the burst dead ahead of the warden, wherever he faces; with the sea 3.05 m below the dock that can fall under the
- * landing's planks, under the pier or inside the Pequod's hull, where nothing could be seen. Such a point is moved
- * the short way to open water: abreast the pier and the ship, to the west of the landing (x SCARE_SEAT.west); off her
- * bow, to the clear water before the pier's end (x SCARE_SEAT.ahead). A point already in open water is not moved.
- * Pure; `moved` is how far (metres). The logic's own point (what a thrown iron is tested against) is not changed.
- */
 /** The sea's surface for the engine files that read no logic of their own (the dock round): `y` is the logic's SEA_Y (3.05 m below the dock), `drop` how far it has come down from where the water plane lay (-0.08). */
 export const SEA = Object.freeze({ y: SEA_Y, drop: SEA_Y + 0.08 });
-export const SCARE_SEAT = Object.freeze({ west: -5.6, east: 17.2, pierEnd: -36.6, bowEnd: -49.5, ahead: 1.2, bowWest: 2.6, bowEast: 15.4 });
-export function scareSeat(x, z) {
-  const Q = SCARE_SEAT; let sx = x;
-  if (z > Q.pierEnd && z < 1 && x > Q.west && x < Q.east) sx = Q.west;
-  else if (z <= Q.pierEnd && z > Q.bowEnd && x > Q.bowWest && x < Q.bowEast) sx = Q.ahead;
-  return { x: sx, z, moved: Math.abs(sx - x) };
-}
 
 /** The creature's rise above its hidden depth (0 to SCARE.rise metres), roll (radians) and forward slide (metres) at t seconds into the burst; null when it is not on the surface. */
 export function scarePose(t, surface = SCARE.surface) {
@@ -729,17 +714,53 @@ export const LIGHT_SEATS = Object.freeze({
   // every zone. Seats 0 and 2 stand just inside the stern lights, port and starboard, and seat 3 inside the doors' glass:
   // the dawn's cool grey through the panes (DAWN). Seat 1 is the binnacle's light, come below to the hung oil lamp (warm).
   // Seat 4 is the same grey, low, on the port side by the bed, where the windows' light would have bounced.
-  cabin: Object.freeze([[CABIN.rect.minX + 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.5, 8, DAWN], [9.0, DECK_Y + 1.85, -3.7, 0.7, 5, AMB], [CABIN.rect.maxX - 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.5, 8, DAWN], [9, DECK_Y + 1.5, CABIN.rect.minZ + 0.5, 0.6, 5, DAWN], [6.9, DECK_Y + 1.2, -4.2, 0.5, 5, DAWN]].map(Object.freeze)),
+  // The follow-up (DP2a): the window light itself is the pool's one spot now (SPOT_SEATS.cabin below); seats 0 and 2 are its soft
+  // spill at the outer stern lights, where the spot's cone does not reach (1.2 each; they were the room's whole window light at 1.5).
+  cabin: Object.freeze([[CABIN.rect.minX + 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.2, 8, DAWN], [9.0, DECK_Y + 1.85, -3.7, 0.7, 5, AMB], [CABIN.rect.maxX - 2.0, DECK_Y + 1.45, CABIN.rect.maxZ - 0.45, 1.2, 8, DAWN], [6.4, DECK_Y + 1.7, -3.6, 1.0, 7, DAWN], [10.7, DECK_Y + 1.7, CABIN.rect.minZ + 1.0, 1.0, 9, DAWN]].map(Object.freeze)), // (DP2a) seats 3 and 4 are the window light come back, port amidships and starboard forward: what lights the faces turned from the windows. Neither stands over R27's shaded floor in the port forward quarter (one there read 0.8). (Seat 3 was 0.6 at the doors; seat 4 was 0.5 by the bed.)
   deck: Object.freeze([[PLACES.tryworks.x, DECK_Y + 1.3, PLACES.tryworks.z, 1.2, 12, AMB], [PLACES.tiller.x, POOP_Y + 1.1, PLACES.tiller.z, 0.5, 6, ARC], [PLACES.mast.x + 0.55, DECK_Y + 3, PLACES.mast.z, 1.0, 9, AMB], [PLACES.gangwayLamp.x, 4.4, PLACES.gangwayLamp.z, 1.0, 7, AMB], [13.45, DECK_Y + 1.5, -27, 0.8, 8, AMB]].map(Object.freeze)),
 });
 /** The sea-2 intensity of every seat (the reduced-flash table's ceiling: no seat may rise above it). */
-export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]), cabin: Object.freeze([1.5, 0.7, 1.5, 0.6, 0.5]) });
+export const SHIPPED_SEAT_I = Object.freeze({ quay: Object.freeze([1.4, 1.5, 1.2, 1.3, 0.9]), tavern: Object.freeze([1.3, 1.1, 0.9, 1.0, 0.8]), underPier: Object.freeze([0.6, 0.5, 0.5, 0.4, 0.4]), deck: Object.freeze([1.2, 0.5, 1.0, 1.0, 0.8]), cabin: Object.freeze([1.2, 0.7, 1.2, 1.0, 1.0]) });
 
 /**
  * Which seats stand for a flame (R27). The two under-pier fills on the stage's centre line (z -8 and -28) are spill
  * from the pier lamps above, not a flame: a lantern there would hang at chest height in the walk. The binnacle's
  * cold lamp is arc white, not amber.
  */
+/**
+ * The pool's one spot light, by zone (the follow-up, DP2a; the owner, 2026-11-30: "add internal lighting to the cabin make it
+ * light by allowing light thru the windows, enough to see the cabin well"). The dock has exactly one SpotLight (dock.js:
+ * the stern lantern's on the quay). In the captain's cabin, and only there, that same light is the window light: it is
+ * re-seated just inside the middle of the stern lights, aimed forward and down into the room, the dawn's cool grey,
+ * wide and soft-edged. Everywhere else it is where it has always been ('home'). No light is made and none is switched on
+ * or off, so the scene's light counts are the same in every zone (5 points, 1 spot) and no material is recompiled.
+ * A seat: at [x, y, z], to [x, y, z] (its target), strength (times pi), range (m), cone half-angle (rad), penumbra, decay, colour.
+ * `decay` is the light's fall-off exponent: 2 for the lamp at home; 1 in the cabin, because a window is a broad source and its
+ * light does not die away as a flame's does (at 2 the desk under the lights burned out before the doors, 6.8 m away, were lit;
+ * at 0.5 the far floor was as bright as the window seat and R27 fell to 1.39). Its pool falls 3.3 m in, by the desk and globe.
+ * It cross-fades with the five points (RESEAT_S through reseatGainAt). `breathe`: it follows the atmosphere's one slow
+ * envelope (lightFactors().fog: it only ever falls, by the envelope's amplitude at most; the amplitude is the
+ * atmosphere's own, halved under reduced flash). It casts the pool's one shadow on the same rule as at home.
+ */
+export const SPOT_SEATS = Object.freeze({
+  home: Object.freeze({ at: Object.freeze([PLACES.sternLantern.x, 3.4, PLACES.sternLantern.z]), to: Object.freeze([PLACES.sternLantern.x, 0, PLACES.sternLantern.z]), strength: 1.6, range: 9, angle: 0.9, penumbra: 0.5, decay: 2, colour: AMB, breathe: false }),
+  cabin: Object.freeze({ at: Object.freeze([9, DECK_Y + 1.62, CABIN.rect.maxZ - 0.12]), to: Object.freeze([9, DECK_Y, CABIN.rect.maxZ - 3.3]), strength: 4.5, range: 13, angle: 1.2, penumbra: 0.85, decay: 1, colour: DAWN, breathe: true }),
+});
+/** The spot's seat for a zone: the cabin's in the cabin, home everywhere else. */
+export function spotSeatOf(zone) { return zone === 'cabin' ? SPOT_SEATS.cabin : SPOT_SEATS.home; }
+/**
+ * Which zone's lights to seat (the follow-up, DP2a, the Opus hand-off). The zone itself, except at the captain's cabin's open doors:
+ * standing on the main deck in the doors' approach (the doorway's width and 0.5 m more each side, up to 1.4 m forward of the
+ * bulkhead, at the main deck's level) with the doors open, the warden is looking into the room, so the room's light is seated:
+ * the window light and its spill, as inside. With the doors shut, or stepped back, or up on the poop, it is the zone's own.
+ */
+export const CABIN_THRESHOLD = Object.freeze({ minX: CABIN_DOOR.rect.minX - 0.5, maxX: CABIN_DOOR.rect.maxX + 0.5, minZ: CABIN.rect.minZ - 1.5, maxZ: CABIN.rect.minZ, maxY: DECK_Y + 1.0 });
+export function lightKeyAt(zone, x, z, y, doorAngle) {
+  const T = CABIN_THRESHOLD;
+  if (zone === 'deck' && doorAngle > 0.02 && x >= T.minX && x <= T.maxX && z >= T.minZ && z <= T.maxZ && y <= T.maxY) return 'cabin';
+  return zone;
+}
+
 export const FLAME_SEATS = Object.freeze({ quay: [0, 1, 2, 3, 4], tavern: [0, 1, 2, 3, 4], underPier: [0, 3, 4], deck: [0, 2, 3, 4], cabin: [1] }); // (the cabin's one flame is its hung lamp; its other four seats are window light)
 
 /**
@@ -760,7 +781,7 @@ export const LAMP_HEADS = Object.freeze([
   { zone: 'tavern', seat: 2, kind: 'hung', by: 'tavern', at: [-18, 2.0, 5] },
   { zone: 'tavern', seat: 3, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], same: 'quay:0' },
   { zone: 'tavern', seat: 4, kind: 'hung', by: 'dock', at: [-22, 2.4, -3], chain: 3.2 },
-  { zone: 'underPier', seat: 0, kind: 'post', by: 'dock', at: [-1, -1.05, -18], post: [-1, -18, -1.2] },
+  { zone: 'underPier', seat: 0, kind: 'hung', by: 'dock', at: [-1, -1.05, -18], chain: -0.06 }, // the follow-up (DP4a iii): hung on its chain from the pier's planking over the landing (it stood on a post on the old boat's thwart, and floated when the boat left)
   { zone: 'underPier', seat: 3, kind: 'bracket', by: 'dock', at: [-2.3, -1.0, -14], arm: [-2.62, -0.75, -14] },
   { zone: 'underPier', seat: 4, kind: 'bracket', by: 'dock', at: [2.3, -1.0, -22], arm: [2.62, -0.75, -22] },
   { zone: 'cabin', seat: 1, kind: 'hung', by: 'cabin', at: [9.0, DECK_Y + 1.85, -3.7] }, // the captain's hung oil lamp (cabin.js CABIN_LAMP)
@@ -784,7 +805,7 @@ export function zoneFogK(zone) {
  * lamps carry the light; the quay and pier a little ("the lanterns, not the sky, carry the light", sea-1 B1); the deck,
  * signed on at dawn, as shipped.
  */
-const FILL_K = Object.freeze({ quay: 0.32, 'wharf-street': 0.32, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4, cabin: 0.5 });
+const FILL_K = Object.freeze({ quay: 0.32, 'wharf-street': 0.32, pier: 0.6, deck: 1.0, tavern: 0.45, underPier: 0.4, 'under-pier': 0.4, cabin: 0.9 });
 export function zoneFillK(zone) {
   return Object.prototype.hasOwnProperty.call(FILL_K, zone) ? FILL_K[zone] : 1.0;
 }

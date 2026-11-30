@@ -3,7 +3,7 @@
 // by key; this file lays it out and never retypes it. It holds no game state: the sim is the
 // source of truth and these are read from it each frame (the card and the open page aside).
 
-import { CARDS, DOCK_CARDS, LINES, ENTRIES, NAMES, READS, COPY } from '../logic/script.js';
+import { CARDS, DOCK_CARDS, LINES, DOCK_LINES, ENTRIES, NAMES, DOCK_NAMES, READS, COPY } from '../logic/script.js';
 import { interactPrompt } from '../logic/prompt.js';
 import { COURT_CONFIG } from '../logic/courtconfig.js';
 import { pagesOf } from '../logic/journal.js';
@@ -46,12 +46,17 @@ const ICON = {
   lantern: SVG('<circle cx="12" cy="3.4" r="1.9"/><path d="M8 8.4L12 5.4l4 3z"/><path d="M7.6 8.6h8.8v10.2H7.6z"/><path d="M6.6 20.6h10.8"/><path d="M12 11c1.3 1.5 1.7 2.7 1.7 3.6a1.7 1.7 0 0 1-3.4 0c0-.9.4-2.1 1.7-3.6z"/>'), // the castle's hand lantern
 };
 
+/** Every line the speech plate can show and every speaker it can name: the court's and castle's, and the dock's (script.js keeps the two apart; no key is in both). */
+export const SPOKEN = Object.freeze({ lines: Object.freeze({ ...LINES, ...DOCK_LINES }), names: Object.freeze({ ...NAMES, ...DOCK_NAMES }) });
+
 /**
  * opts (all optional, for tests): words (lines, names, reads, entries) and now(), the clock in ms.
  * Every word reaches the page by textContent (security A5): never markup, whatever it contains.
  */
 export function createPages(opts = {}) {
-  const words = { lines: LINES, names: NAMES, reads: READS, entries: ENTRIES, ...(opts.words || {}) };
+  // the dock's lines and speakers are on the one plate too (the owner, 2026-11-30: "on the quay, none of the characters speak when i press the E button":
+  // journal.speak set waves.line to a DOCK_LINES key, and this table held LINES alone, so line() found no words and showed nothing)
+  const words = { lines: SPOKEN.lines, names: SPOKEN.names, reads: READS, entries: ENTRIES, ...(opts.words || {}) };
   const el = {
     clue: $$('clue-card'), clueBody: $$('clue-body'), logged: $$('clue-logged'),
     card: $('card'), cardlog: $('cardlog'), carddoc: $('carddoc'),

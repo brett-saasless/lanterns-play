@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { WAYOUT } from '../logic/wayout.js';
 import { glowAt, tumblePlan, dustOpacityAt, DUST_COLOR, dockTier } from './dockart.js';
+import { buildYardVista } from './yardvista.js'; // the yard round: the harbour seen from the yard
 
 const STRIKE = WAYOUT.breach.beat + WAYOUT.breach.flight; // 1.75 s: the blast itself
 const TUMBLE_S = WAYOUT.breach.flight; // 1.15 s: pieces land by STRIKE + TUMBLE_S = 2.9 s (design)
@@ -37,28 +38,15 @@ export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: '
     yard.add(stackMesh);
   }
 
-  // ---- the harbour seen through the gap once it opens (lifted unchanged from world.js) --------
+  // ---- the harbour seen through the gap and over the fences (the yard round: yardvista.js) --------
+  // The owner, 2026-11-30: "from the yard, I can't tell I am looking at a dock". What stood here was a 14 x 10 m unlit plane
+  // in fog grey 18 m past the stack, three box masts and three amber spheres: the flat grey rectangle in his screenshot. The
+  // quay, the sea 10 ft down, the Pequod's far version, the rooflines, the lighthouse and the gulls replace it (no light added).
   const gapX = (stack && stack.x) || CONFIG.arena.half + 0.6;
-  const backdropMat = new THREE.MeshBasicMaterial({ color: 0x8a908c }); // fog grey, unlit: a value step, not a lit wall
-  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(14, 10), backdropMat);
-  backdrop.rotation.y = -Math.PI / 2;
-  backdrop.position.set(gapX + 18, 4, 0);
-  yard.add(backdrop);
+  const vista = buildYardVista(yard, gapX, { phone: tier && tier.name === 'phone' });
   const gapLight = new THREE.PointLight(0xb8c4c8, 0.7 * Math.PI, 20, 2);
   gapLight.position.set(gapX + 3, 3, 0);
   yard.add(gapLight);
-  const mastMat = new THREE.MeshBasicMaterial({ color: 0x14110f });
-  const lanternMat = new THREE.MeshBasicMaterial({ color: 0xe8a040 });
-  for (const [dz, h, dist] of [[-4, 11, 14], [3, 9, 20], [-1, 13, 26]]) {
-    const mast = new THREE.Mesh(new THREE.BoxGeometry(0.25, h, 0.25), mastMat);
-    mast.position.set(gapX + dist, h / 2, dz);
-    yard.add(mast);
-  }
-  for (const [dz, dist] of [[-2.5, 10], [1.5, 16], [3.5, 22]]) {
-    const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), lanternMat);
-    lantern.position.set(gapX + dist, 2.4, dz);
-    yard.add(lantern);
-  }
 
   // ---- the dust fade plane (lifted unchanged; WAYOUT.breach.dust replaces the old local copy) ---
   const fadeMat = new THREE.MeshBasicMaterial({ color: DUST_COLOR, transparent: true, opacity: 0 });
@@ -87,12 +75,17 @@ export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: '
   const boxMat = new THREE.MeshStandardMaterial({ color: 0x5a4330, roughness: 0.9 });
   const boxInstanced = new THREE.InstancedMesh(boxGeo, boxMat, Math.max(1, boxPieces.length));
   boxInstanced.count = boxPieces.length;
+  // The yard round: an instanced batch takes its bounds once, from the first frame it is drawn, and these start hidden
+  // 50 m under the yard at a thousandth of their size, so the tumble and the heap were culled from every view (the
+  // stills from dadc701 show the gap bare). Their bounds are the stack's own footprint: never worth a test.
+  boxInstanced.frustumCulled = false;
   yard.add(boxInstanced);
 
   const caskGeo = new THREE.CylinderGeometry(0.4, 0.4, 1, 10);
   const caskMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.85 });
   const caskInstanced = new THREE.InstancedMesh(caskGeo, caskMat, Math.max(1, caskPieces.length));
   caskInstanced.count = caskPieces.length;
+  caskInstanced.frustumCulled = false;
   yard.add(caskInstanced);
 
   const o3 = new THREE.Object3D();
@@ -145,6 +138,7 @@ export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: '
   let settled = false;
 
   function update(sim, dt) {
+    vista.update(dt);
     if (!stackMesh) return;
     const w = sim && sim.waves;
     const open = !!(w && w.wayout && w.wayout.kind === 'breach' && w.wayout.open);
@@ -180,6 +174,7 @@ export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: '
 
   return {
     update,
+    vista,
     setReducedFlash(v) { reduced = !!v; },
   };
 }
