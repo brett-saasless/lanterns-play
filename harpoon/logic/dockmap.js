@@ -13,7 +13,7 @@
 // (DECK_Y) 6.25 m over it. The plan itself has not moved: every wall, rail, edge and water rect is
 // where it was, so the one way into the sea is still the pier's end at the contest mark (the dunk).
 
-import { levelAt, STEP_UP } from './levels.js';
+import { levelAt, stairHeight, STEP_UP } from './levels.js'; // (dock-swim: stairHeight, the ladders' own rise, as the yard's climb ladders)
 import { aabb, footBox } from './solidkit.js';
 import { leafAngle, leafRun } from './solidkit.js'; // the hinged-leaf maths, the castle's own (the dock round: the Spouter-Inn's door) // the one collision kit: the castle's own boxes, called the castle's way (minX, maxX, minZ, maxZ, maxY, kind, minY = 0)
 
@@ -102,7 +102,10 @@ export const UNDER_PIER = f({
   rect: R(-3, 3, -34, -2),
   floor: -2.4,
   top: 0,
-  stair: { rect: R(-2.6, -2, -19, -17), axis: 'x', head: -2, dir: -1, landing: 0, run: 0.12, rise: 0.4, treads: 6, top: 0, smooth: true },
+  // (dock-swim: run 0.1, it was 0.12: the six rises now end at the rect's west side, where the warden's middle can reach (the
+  // edge holds him 0.4 m in from x -3), so the foot meets the landing; and climb: walked at the ladders' pace, dock.js dockMove.
+  // Before, the planks over it stood solid and its foot stood 0.4 m over the landing: it could be walked neither down nor up.)
+  stair: { rect: R(-2.6, -2, -19, -17), axis: 'x', head: -2, dir: -1, landing: 0, run: 0.1, rise: 0.4, treads: 6, top: 0, smooth: true, climb: true },
   // The log's whaleboat (R6: out of reach by hand). The follow-up (DP4a iii): with the sea 3.05 m down the stage under the
   // pier is a planked landing, and the boat cannot lie on it: she is moored in the water along the landing's west edge
   // (LOG_BOAT below, drawn by engine/dock.js), where no warden can stand, so she needs no box. Her old box stood in the
@@ -232,6 +235,7 @@ export const LOWER = f([...SHIP_LEVELS, UNDER_PIER]);
 /** The upper surface's solidity: the pier's planking (always, over the stage); the gangway's plank has none but its stair; a raised deck only behind its break. */
 function upperSolid(L, x, z) {
   if (L.part === 'gangway' || L.part === 'poopStair') return false;
+  if (L === UNDER_PIER && inRect(L.stair.rect, x, z)) return false; // (dock-swim) the stair's own opening through the planks
   if (L.part === 'poop') return z >= POOP_BREAK_Z;
   if (L.part === 'forecastle') return z <= FC_BREAK_Z;
   return true;
@@ -271,8 +275,9 @@ export function dockWalls() {
   return f([
     // the quay: north edge open onto the pier's mouth (x -2.4..2.4) and the gangway's foot beside it (x 2.4..3.6),
     // rails either side of them instead; the Pequod's hull stands where the rail's east run would be
-    aabb(-16, -2.4, -2.4, -2, 1.1, 'rail'),
-    aabb(14.4, 16, -2.4, -2, 1.1, 'rail'),
+    // (dock-swim: each run is broken for a ladder's head, dockmap.js LADDERS: the quay's west run at x -10 to -9, its east one at 14.7 to 15.7)
+    ...gapped(-16, -2.4, -2.4, -2, 1.1, 'rail', 'x'),
+    ...gapped(14.4, 16, -2.4, -2, 1.1, 'rail', 'x'),
     // the tavern: four walls, the doorway cut out of the east one
     aabb(-28.4, -28, -6, 8, 3.2, 'wall'),
     aabb(-28, -16, 7.6, 8, 3.2, 'wall'),
@@ -354,7 +359,7 @@ export function dockEdges() {
     aabb(-16.4, -16, 8, 18.4, 1.1, 'edge'),
     // the stage under the pier: its sides and its end either side of the opening. The east side stops short of the
     // gangway's gap (the pier's own east rail, solid on every level, already holds the stage there).
-    aabb(-3.4, -3, -34.4, -2, 1.1, 'edge'),
+    ...gapped(-3.4, -3, -34.4, -2, 1.1, 'edge', 'z'), // (dock-swim: broken at the landing's two side ladders, LADDERS)
     aabb(3, 3.4, -34.4, GANGWAY.head - 0.4, 1.1, 'edge'),
     aabb(-3.4, -2.4, -34.4, -34, 1.1, 'edge'),
     aabb(2.4, 3.4, -34.4, -34, 1.1, 'edge'),
@@ -432,6 +437,16 @@ export const TAVERN_PATHS = f([
 export const TAVERN_BARKEEP = f({ x: -20.9, z: 3.14, yaw: 0, foot: { r: 0.3, h: 1.8 } });
 
 /**
+ * The Spouter-Inn's fiddler (the tavern-fiddler round; the owner, 2026-11-30: "hwave an fiddler in the tavern playing somber
+ * sailing diddies quietly"): an old foremast hand seated on his own sea chest in the room's south-east corner, under the
+ * room's third lantern (dockart.js LAMP_HEADS' (-18, 5)), half turned to the room (yaw 0 faces -z). He is 5 m and more
+ * off both walking lines (door to bar, door to hearth), clear of the door leaves' sweep (z 0.8 to 3.2) and of every
+ * clipping. `foot` is the chest and his knees and boots before it, `dz` forward of his seat: solid through the kit's
+ * footBox (dockProps below). engine/fiddler.js draws him here; game/logic/fiddletunes.js plays from here.
+ */
+export const TAVERN_FIDDLER = f({ x: -17.0, z: 7.0, yaw: 0.3, foot: { w: 0.95, d: 1.0, h: 1.4, dz: -0.22 } });
+
+/**
  * The ship chandler (the knot board round; the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"): he stands on the
  * quay beside his knot board, between it and his own shop door (the inn's east face at z 5.8), half turned from the quay
  * toward the board (yaw 0 faces -z; -PI/2 faces the quay, +x). `foot` is his footprint: solid (dockProps below, through
@@ -471,6 +486,8 @@ export function dockProps() {
     aabb(PLACES_BELL.x - 0.4, PLACES_BELL.x + 0.4, PLACES_BELL.z - 0.2, PLACES_BELL.z + 0.2, 1.6, 'bell'),
     // the knot board round: the ship chandler beside his board (CHANDLER), a man's footprint through the kit's footBox
     footBox(CHANDLER.x, CHANDLER.z, CHANDLER.foot, CHANDLER.yaw, 'chandler', { id: 'chandler' }),
+    // the tavern-fiddler round: the fiddler on his sea chest (TAVERN_FIDDLER), placed before the hearth so the last three stay the hearth, the bar and the barkeep
+    footBox(TAVERN_FIDDLER.x, TAVERN_FIDDLER.z, TAVERN_FIDDLER.foot, TAVERN_FIDDLER.yaw, 'fiddler', { id: 'fiddler' }),
     // the critic fix round: the tavern's chimney breast on the west wall (TAVERN_HEARTH), solid like the wall it stands on
     aabb(TAVERN_HEARTH.rect.minX, TAVERN_HEARTH.rect.maxX, TAVERN_HEARTH.rect.minZ, TAVERN_HEARTH.rect.maxZ, TAVERN_HEARTH.h, 'hearth'),
     // the follow-up (DP4a iv): the bar itself
@@ -508,26 +525,37 @@ export const PLACES = f({
   burstSpot: { x: -7, z: -20 }, // P5: only the scare's starting value, before it is placed off the warden at arming time (dock.js stepScare)
 });
 
-/** The four clippings, each a tag E reads (R7). */
+/**
+ * The four clippings, each a tag E reads (R7). The clippings round (the owner, 2026-11-30: "the newspaper clippings are not
+ * visible"): each now stands where engine/clippings.js draws it, on a real surface (engine/clipplan.js CLIP_PLAN): the first
+ * pasted on the inn's quay face between its door and the north window (the poster wall; it was 1.3 m inside the room, where
+ * the open north leaf stands), the second tucked into a print's frame on the tavern's north wall (it was 1.4 m out in the
+ * room), the third lying on the bar's top at its west end and the fourth tacked to the bar's front at its east end (both were on the floor).
+ */
 export const CLIPPINGS = f([
-  { key: 'clipping1', x: -17.3, z: 1 },
-  { key: 'clipping2', x: -24, z: -4.6 },
-  { key: 'clipping3', x: -22, z: 2 },
-  { key: 'clipping4', x: -20.4, z: 1.5 },
+  { key: 'clipping1', x: -15.985, z: 0.36 },
+  { key: 'clipping2', x: -23.86, z: -5.972 },
+  { key: 'clipping3', x: -21.32, z: 2.68 },
+  { key: 'clipping4', x: -18.75, z: 2.284 },
 ]);
 
 /** The knot board's six pegs, named (the right one is the bowline), each on its own peg. */
-export const KNOTS = f(['bowline', 'reef', 'sheetbend', 'clove', 'figureeight', 'granny']);
+// (fix round 2, F2a: "reef and granny side by side") the reef and the granny hang next to each other in the board's middle,
+// so the one tell that parts them (where the ends lie) is read across one peg's width; the bowline keeps the left-hand peg.
+export const KNOTS = f(['bowline', 'sheetbend', 'reef', 'granny', 'clove', 'figureeight']);
+
+/** The pegs' spacing along the board (F2a: the knots drawn larger for phones want more room than the 0.3 m they had). */
+export const KNOT_SPACING = 0.34;
 
 /**
  * Each peg's place, left to right along the board as the warden sees it from the quay (PLACES.knotBoard). The knot board
  * round (the owner, 2026-11-30: "the knots are hard to find ... the box where they are kept does not give any indication
  * they are there"): the board hangs on the stand's quay face (+x, the stand's box ends at x -13.4) and faces the quay, so
- * its pegs run along z, 0.3 m apart, and each knot hangs 0.1 m proud of the stand (x -13.3), where engine/chandlery.js
+ * its pegs run along z, KNOT_SPACING apart (0.34 m since fix round 2; 0.3 m before), and each knot hangs 0.1 m proud of the stand (x -13.3), where engine/chandlery.js
  * draws it. Left to right looking west is +z to -z. They ran along x at z 4 before, through the stand, and were never drawn.
  */
 export const KNOT_PEGS = f(KNOTS.map((name, i) => ({
-  name, x: PLACES.knotBoard.x + 0.7, z: PLACES.knotBoard.z + 0.75 - i * 0.3,
+  name, x: PLACES.knotBoard.x + 0.7, z: PLACES.knotBoard.z + KNOT_SPACING * (KNOTS.length - 1) / 2 - i * KNOT_SPACING,
 })));
 
 /** The three lay tickets on the bar's spike (the 300th is right: Melville ch. 16). */
@@ -549,6 +577,136 @@ export function inWater(x, z) {
   if (SHIP_LEVELS.some((L) => inRect(L.rect, x, z))) return false; // aboard the Pequod: her forecastle stands over the harbour past the pier's end, and nobody on it is in the water
   return WATER.some((r) => inRect(r, x, z));
 }
+
+// ---- the swim (dock-swim; the owner, 2026-11-30, about 21:15 PST: "if you fall in off the dock the user should end up in the
+// water and have to swim to a laddr at the dock near where he fell in to climb out instead of respawining") ---------------
+// Positions only; the swim's own numbers (its pace, the climb's pace, the bob) are dock.js SWIM. The plan's rails and edges
+// stand where they stood, so the warden still goes into the water only off the pier's end at the contest mark (from its
+// planking, or from the landing under it) - and now also down any ladder, by choice. In the water he swims; the sea's
+// floor for him (dock.js dockFloor) holds his eye SWIM_EYE over the surface. Collision is flat (2-D boxes, the one kit), so
+// what stops a swimmer is its own set, swapped in by tier as the poop's is (dock.js dockBoxes 'sea'): the hull and the inn's
+// walls as they stand, and SEA_SOLIDS below (the quay's face, the landing on its piles, the shore, the log's boat).
+
+/** The warden's eye over the sea's surface while he swims, metres. */
+export const SWIM_EYE = 0.15;
+/** His feet's level for that eye with the shipped eye height (dockconfig.js player.eyeHeight, 1.65): what the ladders' slopes are cut to. */
+export const SWIM_FEET = SEA_Y + SWIM_EYE - 1.65;
+/** The quay's seaward edge (z): north of it, outside every zone and the landing, is the sea. */
+const SEA_EDGE_Z = -2;
+/** The open harbour a swimmer is held inside (dock.js pushes him gently back past its edges, well inside the fog). */
+export const SWIM_BOUND = f(R(-30, 30, -50, SEA_EDGE_Z));
+
+/**
+ * A ladder from the water to a walk. The climb is the yard's own (climb.js): the feet ride a smooth, steep `climb` stair of
+ * levels.js as the warden moves in toward the face, at the climb's pace. Two of them, end to end: `stair`, the rungs,
+ * nearly upright (his middle comes in 0.15 m while he rises all but the last STEP_OVER metres, his eye 0.3 to 0.45 m off
+ * the rungs), then `over`, the step over the edge at 1:1 (the last STEP_OVER metres of rise as he comes in onto the
+ * planks), so his eye comes over the edge before his middle crosses the face and nothing drawn is ever passed through.
+ * `axis` is the axis the stairs run along (out from the face), `along` the other coordinate (its middle), `dir` the way
+ * down and out to sea (-1: toward lower coordinates), `head` where the climb ends (his middle just onto the planks), `top`
+ * the walk's floor, `rungs` the drawn rungs' plane, `foot` where the climb starts (CLIMB_OUT out from the head, where the
+ * rungs' stair stands at the swimmer's feet). `rect`: 0.35 m farther out to sea than the foot and 0.45 m onto the planks
+ * past the head; LADDER_HALF either side, which is also the half-width of the gap left in the rail or edge at its head.
+ */
+const RUNG = 0.3; const CLIMB_OUT = 0.65; const LADDER_HALF = 0.5; const STEP_OVER = 0.5;
+function ladder(id, face, axis, along, head, dir, top, rungs) {
+  const out = head + dir * (CLIMB_OUT + 0.35); const land = head - dir * 0.45;
+  const a0 = Math.min(out, land); const a1 = Math.max(out, land);
+  const rect = axis === 'z' ? R(along - LADDER_HALF, along + LADDER_HALF, a0, a1) : R(a0, a1, along - LADDER_HALF, along + LADDER_HALF);
+  const k = (top - STEP_OVER - SWIM_FEET) / (CLIMB_OUT - STEP_OVER); // the rungs: metres risen for each metre his middle comes in
+  const treads = Math.ceil((top - STEP_OVER - (SEA_Y - 1.5)) / RUNG); // down past the swimmer's feet: below them the sea's own floor holds him
+  return {
+    id, face, axis, along, head, dir, top, rungs, foot: head + dir * CLIMB_OUT, half: LADDER_HALF, slope: k, rect,
+    over: { rect, axis, head, dir, landing: 0, run: RUNG, rise: RUNG, treads: STEP_OVER / RUNG, top, smooth: true, climb: true },
+    stair: { rect, axis, head: head + dir * STEP_OVER, dir, landing: 0, run: RUNG / k, rise: RUNG, treads, top: top - STEP_OVER, smooth: true, climb: true },
+  };
+}
+/**
+ * The dock's five ladders (dock-swim). Two on the quay's seaward face (to the quay: one west of the pier, one in the
+ * bay east of the ship's stern); two on the landing's open west side, which is the pier's west side at the water (to
+ * the landing, whose stair goes on up to the pier); one at the pier's end, at the contest mark, to the landing's end
+ * under it (where a warden stepping off the mark goes in). The pier's east side is the Pequod's berth: no water there.
+ * Spaced so no point of water along any edge is more than 12 m of swimming from one (tests/dock-swim.test.js).
+ */
+export const LADDERS = f([
+  ladder('quayWest', 'quay', 'z', -9.5, -2.15, -1, 0, -2.34),
+  ladder('quayEast', 'quay', 'z', 15.2, -2.15, -1, 0, -2.34),
+  ladder('landingSouth', 'landing', 'x', -8.75, -2.95, -1, UNDER_PIER.floor, -3.15), // (midway between two of the landing's piles, LANDING_PILES)
+  ladder('landingNorth', 'landing', 'x', -26.25, -2.95, -1, UNDER_PIER.floor, -3.15),
+  ladder('pierEnd', 'pierEnd', 'z', 0, -33.9, -1, UNDER_PIER.floor, -34.15),
+]);
+
+/** A box of the kit, broken at every ladder whose gap crosses it (LADDERS, `along` +- LADDER_HALF on the box's long axis `axis`). */
+function gapped(minX, maxX, minZ, maxZ, h, kind, axis) {
+  let runs = axis === 'x' ? [[minX, maxX]] : [[minZ, maxZ]];
+  const lo = axis === 'x' ? minZ : minX; const hi = axis === 'x' ? maxZ : maxX;
+  for (const L of LADDERS) {
+    if (L.axis === axis) continue; // a ladder runs across the face it stands on
+    const a = L.along - L.half; const b = L.along + L.half;
+    const across = axis === 'x' ? [L.rect.minZ, L.rect.maxZ] : [L.rect.minX, L.rect.maxX];
+    if (across[1] < lo || across[0] > hi) continue;
+    runs = runs.flatMap(([u, v]) => (b <= u || a >= v ? [[u, v]] : [[u, a], [b, v]].filter(([p, q]) => q - p > 1e-9)));
+  }
+  return runs.map(([u, v]) => (axis === 'x' ? aabb(u, v, minZ, maxZ, h, kind) : aabb(minX, maxX, u, v, h, kind)));
+}
+
+/** The ladder whose stair holds (x, z) for feet at y, or null: only at or under its top (a warden on the pier's planks over the landing's ladder is not on it). */
+export function ladderAt(x, z, y = 0) {
+  for (const L of LADDERS) if (inRect(L.rect, x, z) && y <= L.top + STEP_UP) return L;
+  return null;
+}
+/** Which of a ladder's two stairs is under (x, z): `over` within STEP_OVER of its head (and on the planks past it), else `stair` (the rungs). */
+export function ladderStair(L, x, z) {
+  const m = ((L.axis === 'x' ? x : z) - L.head) * L.dir; // metres out from the head toward the sea
+  return m <= STEP_OVER ? L.over : L.stair;
+}
+/** The ladder's own height under (x, z): its stairs' (levels.js stairHeight), the top on the planks past its head. */
+export function ladderHeight(L, x, z) {
+  return stairHeight(ladderStair(L, x, z), x, z);
+}
+/** True when (x, z) is open sea: north of the quay's edge, on no zone, the landing or the ship (the plan's walls keep a walker off it but at the pier's end). */
+export function seaAt(x, z) {
+  return z < SEA_EDGE_Z && !zoneAt(x, z) && !inRect(UNDER_PIER.rect, x, z);
+}
+/** True when a warden at (x, z) with feet at y is in the water or below a ladder's head on its rungs: the swim's tier (dock.js). On a ladder, the ladder decides. */
+export function wetAt(x, z, y = 0) {
+  const L = ladderAt(x, z, y);
+  if (L) return y < L.top - 0.25 && ladderHeight(L, x, z) < L.top - 1e-6;
+  return seaAt(x, z);
+}
+
+/**
+ * The landing's own tier (dock-swim; dock.js dockBoxes 'landing'). The collision is flat, so the pier's west rail, which
+ * stands on the planks overhead, also held a warden on the landing under it 0.4 m inside the rail's line: the landing's
+ * drawn west side (to x -3) and its ladders could not be reached. On the landing the west rail is not solid; the outer row
+ * of the landing's piles is, where engine/dock.js stands them (every 2.5 m from z -32.5, 0.3 m in from each side, 0.21 m
+ * round at the foot). The east rail stays (east of it is only a 0.6 m strip above the gangway's gap).
+ */
+export const LANDING_PILES = f(Array.from({ length: 13 }, (_, i) => UNDER_PIER.rect.minZ + 1.5 + 2.5 * i)
+  .filter((z) => z < UNDER_PIER.stair.rect.minZ - 0.6 || z > UNDER_PIER.stair.rect.maxZ + 0.6) // (the one behind the stair's foot is the stair's own post: the stair holds the warden there)
+  .map((z) => aabb(UNDER_PIER.rect.minX + 0.3 - 0.21, UNDER_PIER.rect.minX + 0.3 + 0.21, z - 0.21, z + 0.21, UNDER_PIER.top, 'pile', UNDER_PIER.floor)));
+/** True for a box that is solid on the pier's planks but not on the landing under them: the pier's west rail. */
+export function pierTopOnly(b) {
+  return b.kind === 'rail' && b.minX >= -2.4 - 1e-9 && b.maxX <= -2 + 1e-9 && b.maxZ > -34 + 1e-9;
+}
+
+/**
+ * What stops a swimmer, at the water's level (dock.js dockBoxes, tier 'sea', with the hull's and the inn's walls): the
+ * quay's seaward face (its fender piles stand to z -2.45) west of the pier and in the bay east of the ship; the landing
+ * on its piles, one block from the face to past its fascia (its beam's underside is 0.39 m over the water: no swimmer
+ * goes under it), notched for its three ladders; the shore beyond the quay's ends and the inn's foundations; and the
+ * log's whaleboat on her painters (she is not a ladder). Each a box of the one kit; each ladder's notch is its gap.
+ */
+export const SEA_SOLIDS = f([
+  ...gapped(-16.4, -3.1, -2.45, SEA_EDGE_Z, 1.1, 'seaFace', 'x'),
+  ...gapped(14.4, 16.4, -2.45, SEA_EDGE_Z, 1.1, 'seaFace', 'x'),
+  aabb(-2.5, 3.4, -33.5, SEA_EDGE_Z, 1.1, 'seaLanding'), // the landing's core
+  ...gapped(-3.1, -2.5, -33.5, SEA_EDGE_Z, 1.1, 'seaLanding', 'z'), // its west side, notched at its two side ladders
+  ...gapped(-3.1, 3.4, -34.1, -33.5, 1.1, 'seaLanding', 'x'), // its end, notched at the pier's end ladder
+  aabb(-60, -16.4, -6.4, 60, 1.1, 'seaShore'), // the inn's foundations and the shore west of it
+  aabb(16, 60, -2.45, 60, 1.1, 'seaShore'), // the shore east of the quay
+  aabb(LOG_BOAT.x - LOG_BOAT.beam / 2, LOG_BOAT.x + LOG_BOAT.beam / 2, LOG_BOAT.z - LOG_BOAT.len / 2, LOG_BOAT.z + LOG_BOAT.len / 2, 1.1, 'logBoat'),
+]);
 
 /**
  * Open water for the scare (the dock round's follow-up; the owner's call DP3a): where the creature may break the surface,

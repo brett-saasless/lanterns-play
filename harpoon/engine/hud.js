@@ -38,8 +38,8 @@ const ROOM_COPY = {
     // The plate's label is read from sim.weapon.name every frame (R22); the halberd and the cup have no ammunition.
     // The castle's garlic (#9) is named by its approved notice word, 'Garlic'.
     // The castle's hand lantern shows its own label and a dash, as the garlic.
-    ammoBy: { bore: 'Salt', crossbow: 'Stakes', halberd: LABELS.halberd, cup: LABELS.cup, garlic: NOTICES.garlic, lantern: LABELS.lantern },
-    dryBy: { crossbow: '', halberd: '', cup: '', garlic: '', lantern: '' }, drawing: 'Drawing',
+    ammoBy: { bore: 'Salt', crossbow: 'Stakes', halberd: LABELS.halberd, cup: LABELS.cup, garlic: NOTICES.garlic, lantern: LABELS.lantern, fist: 'Fist' },
+    dryBy: { crossbow: '', halberd: '', cup: '', garlic: '', lantern: '', fist: '' }, drawing: 'Drawing',
     // The court's end card leads into the castle (main.js): there is no closing card, so no won words.
     reached: 'Place reached', wonTitle: '', wonSub: '',
     lostSub: (st, n, at) => `The warden wakes at ${PLACES[at] || PLACES[0]}.`,
@@ -118,7 +118,7 @@ export function handShown(sim, weapon) {
   const w = sim && sim.waves;
   if (!w) return true;
   if (w.glass && w.glass.up) return false;
-  if (w.kit === 'slung') return !!(weapon && weapon.name === 'harpoon');
+  if (w.kit === 'slung') return !!(weapon && (weapon.name === 'harpoon' || weapon.name === 'fist')); // (fist: the bare hands show, the owner, 2026-11-30)
   return true;
 }
 
@@ -141,7 +141,15 @@ export function handShown(sim, weapon) {
  * cross before the word and no strike (wrong never looks done); not yet taken is the word dimmed in a dashed outline. They
  * stay 24 px tall, so the tray's top stays 132 px up; in a short window they are set closer, so the tray keeps to its old width (the
  * quay's R27 shade patch lies just right of it at 667 by 320).
+ *
+ * Fix round 2 (F1a, the owner: "Cap the plate's height on touch so long lines never cover the crosshair or the harpoon (scroll
+ * or split them), hold pickup messages back while a plate shows, and give long lines more time on screen"). On a phone the
+ * plate's words are capped at PLATE_TOUCH_LINES lines of 21 px (pages.js splits a longer line into pages, each shown its share
+ * of the line's time), so its top stays below the crosshair's lower tick and the held harpoon's head. While a plate is up the
+ * pickup toast and the notice line are hidden at once (no 0.3 s fade over the plate) and their clocks wait (tick below), and
+ * the swiping thumb, drawn over the look zone where the plate's first line sits, is hidden.
  */
+export const PLATE_TOUCH_LINES = 3; // fix round 2 (F1a): the most lines the plate shows on a phone (pages.js splits a longer line into pages)
 export const PLATE_CSS = `
 #speech { left: 24px; bottom: 140px; transform: none; max-width: min(44ch, calc(50vw - 48px)); }
 @media (max-height: 480px) {
@@ -149,7 +157,10 @@ export const PLATE_CSS = `
   html:not(.touch) #speech .said { font-size: 16px; line-height: 21px; }
   html:not(.touch) #speech .who { font-size: 10px; margin-bottom: 2px; }
   html.touch #speech { left: calc(24px + var(--sal) + clamp(110px, 38vh, 170px) + 8px); right: calc(20px + var(--sar) + clamp(110px, 40vh, 180px) + 14px + clamp(56px, 18vh, 80px) + 8px); bottom: calc(8px + var(--sab)); max-width: none; transform: none; }
+  html.touch #speech .said { display: block; max-height: ${PLATE_TOUCH_LINES * 21}px; overflow: hidden; }
 }
+#hud:has(#speech.on) #toast, #hud:has(#speech.on) #notice-line { opacity: 0; transition: none; }
+body:has(#speech.on) #touch > .lookhint { opacity: 0; transition: none; }
 @media (max-height: 400px) {
   #tray:has(.proof) { padding: 4px 6px; gap: 3px; }
   #tray .slot.proof { font-size: 14px; padding: 0 4px; height: 22px; line-height: 20px; }
@@ -274,6 +285,7 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
       // either, dockmap.js's own BANNER_OF/zoneAt, left for a fuller pass).
     } else {
       set('wave', el.wavenum, `${sim.waves.index + 1}/${sim.waves.count}`);
+      set('ammolab', el.ammolab, spec.fist ? 'Fist' : copy.ammo); // the bare hands (config.js FIST): the plate names them
     }
     const boss = room === 'cave' && sim.waves.index === sim.waves.count - 1 && sim.waves.bossId != null
       ? sim.enemies.find((e) => e.id === sim.waves.bossId && !e.dead) : null;
@@ -303,7 +315,7 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     // same no-ammunition path the court's melee weapons use, so there is never a numeric 0/0 to
     // misread as "out of ammo, go find some".
     const dock = room === 'dock';
-    const noAmmo = (court && !!(spec.melee || spec.splash || spec.ward || spec.lamp)) || dock;
+    const noAmmo = (court && !!(spec.melee || spec.splash || spec.ward || spec.lamp)) || dock || !!spec.fist; // (the bare hands, every room: a dash)
     const isCup = noAmmo && !dock && w.name === 'cup';
     const cupFull = isCup && !!sim.waves.items && sim.waves.items.cup === 'full';
     const dockLabel = dock ? (spec.slung ? 'Slung' : w.name.charAt(0).toUpperCase() + w.name.slice(1)) : null;
@@ -362,7 +374,8 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
       const rel = a - pl.yaw;
       el.dirarc.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
     }
-    timers.toast = Math.max(0, timers.toast - dt);
+    // Fix round 2 (F1a): a pickup's toast waits under a plate as the notice line does, and is shown its whole time after.
+    if (!speechUp()) timers.toast = Math.max(0, timers.toast - dt);
     if (timers.toast === 0) el.toast.classList.remove('on');
     timers.banner = Math.max(0, timers.banner - dt);
     if (timers.banner === 0) el.banner.classList.remove('on');

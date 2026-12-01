@@ -28,6 +28,7 @@ import { skyOf } from '../logic/dawn.js';
 import { glowAt, copyNumbers, dockTier, dockZoneAt, reseatGainAt, RESEAT_S, LIGHT_SEATS, spotSeatOf, lightKeyAt, LAMP_HEADS, EMBER_SEATS, BAR, zoneFogK, zoneFillK, WALK_LINES, INN, innFrontPlan, lodBand, hemiFillAt, ATMO } from './dockart.js';
 import { createLod, lodFade, paint, mergePainted, meanTone, fogNoiseUnder } from './distance.js';
 import { createAtmosphere } from './atmosphere.js';
+import { buildDockVista } from './dockvista.js'; // the dock back-view round: the yard seen from the quay
 import { createEngraving, tileBox, tilePlane, TILE, mergeGeo, slab, strand, chamfer, planking, setts, jointPlane, nearLines, moulding, lapped } from './engraving.js';
 import { createSea } from './sea.js';
 import { buildCast } from './dockcast.js';
@@ -37,6 +38,9 @@ import { buildPequod, whaleboat, boatPaint, BOAT, BOAT_WASH } from './pequod.js'
 import { buildTavern } from './tavern.js';
 import { buildCabin } from './cabin.js';
 import { buildChandlery } from './chandlery.js';
+import { buildClippings } from './clippings.js';
+import { buildLadders } from './dockladders.js'; // dock-swim: the ladders out of the water, and the splash
+import { LADDERS } from '../logic/dockmap.js';
 
 // Flat palette colours (UI direction, Palette) - no canvas textures this pass.
 const LAMP_BLACK = 0x14110f;
@@ -520,6 +524,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       for (let k = 0; k < n; k++) { // fender piles standing against it, their heads a little over the quay's edge
         const u = (k + 0.5) / n; const px = alongX ? x0 + (x1 - x0) * u : x1 + 0.27; const pz = alongX ? z0 - 0.27 : z0 + (z1 - z0) * u;
         if (alongX && px > UR.minX - 0.6 && px < 3.8) continue; // none under the pier's root or the gangplank's foot
+        if (alongX && LADDERS.some((L) => L.face === 'quay' && Math.abs(px - L.along) < 0.8)) continue; // (dock-swim) nor where a ladder stands on the face
         const h = 0.35 - FOOT_Y; const pile = new THREE.CylinderGeometry(0.15, 0.18, h, 5);
         const uvp = pile.attributes.uv; for (let i = 0; i < uvp.count; i++) uvp.setXY(i, uvp.getX(i) * 1.2, uvp.getY(i) * (h / TILE.timber));
         pile.translate(px, 0.35 - h / 2, pz); cut.timber.push(pile);
@@ -589,6 +594,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     if (b.kind === 'hearth') continue; // the tavern's chimney breast (K5): solid in the logic, drawn by tavern.js to the same rectangle
     if (b.kind === 'chandler') continue; // the ship chandler (the knot board round): solid in the logic, drawn by chandlery.js where he stands
     if (b.kind === 'barkeep' || b.kind === 'bar') continue; // the Spouter-Inn's barkeep (the dock round): solid in the logic, drawn by tavern.js where he stands
+    if (b.kind === 'fiddler') continue; // the Spouter-Inn's fiddler (the tavern-fiddler round): solid in the logic, drawn by fiddler.js on his sea chest
     const onDeck = b.x >= DECK.rect.minX && b.x <= DECK.rect.maxX && b.z >= DECK.rect.minZ && b.z <= DECK.rect.maxZ;
     if (b.kind !== 'tiller' && b.kind !== 'tryworks' && !onDeck) { // sea-3: the quay's props cut with chamfered edges, merged
       cut.timber.push(chamfer('timber', b.minX, b.maxX, 0, b.h, b.minZ, b.maxZ, 0.02));
@@ -857,6 +863,13 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // The knot board round (the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"): the chandler's knot board with its six
   // knots, his hanging sign and the chandler himself (chandlery.js). Guarded last, so no builder's probe index moves.
   const chandlery = guarded('chandlery', () => buildChandlery(group, tier));
+  // The clippings round (the owner, 2026-11-30: "the newspaper clippings are not visible"): the four clippings E reads, the first on the
+  // inn's quay face, the other three in the tavern's own group (clippings.js). Guarded last, so no builder's probe index moves.
+  const clippings = guarded('clippings', () => buildClippings(group, tavern && tavern.group, tier));
+  // dock-swim (the owner, 2026-11-30: fall in and swim to a ladder): the five ladders and the splash (dockladders.js). Guarded last, so no builder's probe index moves.
+  const ladders = guarded('ladders', () => buildLadders(group));
+  // The dock back-view round (the owner, 2026-11-30 21:40 PST): the yard he came from, seen south across the basin from behind her stern (dockvista.js). After the chandlery, so no builder's probe index moves.
+  const backview = guarded('backview', () => buildDockVista(group, tier, { phone: tier.name === 'phone' }));
 
   // sea-3, the atmosphere round: the sky dome, the fog sheets and the ground fog, the gulls, and the clock the light
   // envelope and the fog's density ride (atmosphere.js). It makes no light; if it fails the plain fog-grey sky stands.
@@ -908,6 +921,8 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     const dtS = lastMs ? Math.max(0, Math.min(0.1, (nowMs - lastMs) / 1000)) : 0;
     lastMs = nowMs;
     if (sim && sim.player) { lastZone = dockZoneAt(sim.player.x, sim.player.z, sim.player.y || 0) || lastZone; lastAt.set(sim.player.x, (sim.player.y || 0) + 1.6, sim.player.z); }
+    if (sim && sim.waves && sim.waves.swim) lastZone = 'pier'; // dock-swim: in the water he is in the open harbour (the ship drawn, the landing's stand-in not), whatever he fell from
+    if (ladders) ladders.update(sim, lastZone);
     reseat(lightKeyAt(lastZone || 'quay', sim && sim.player ? sim.player.x : 0, sim && sim.player ? sim.player.z : 0, sim && sim.player ? sim.player.y || 0 : 0, sim && sim.waves && sim.waves.cabinDoor ? sim.waves.cabinDoor.angle || 0 : 0)); // (DP2a) at the cabin's open doors, the room's light
     // the tavern is a closed room and the ship cannot be seen from inside it or from under the pier: each is drawn only where it can be seen
     if (tavern) tavern.group.visible = lastZone === 'tavern';
@@ -924,6 +939,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       for (const [m] of landWas) m.visible = false; }
     if (cabin) cabin.room.visible = lastZone === 'cabin' || (lastZone === 'deck' && !!(sim && sim.waves && sim.waves.cabinDoor && sim.waves.cabinDoor.angle > 0.02));
     hullStandIn.visible = lastZone === 'underPier'; // the dock round: her side, stood in for while she is not drawn
+    if (backview) backview.update(sim, lastZone); // the dock back-view round: not drawn where it cannot be seen
     stepSeats(dtS);
     // the atmosphere round: one slow envelope moves the sky dome, the fog colour's value and the sky's fill together (dockart.js lightFactors).
     // The fill only ever falls from today's; the low sun, the five pool lights, the spot, every lamp head, halo and lit window are not touched.
@@ -976,7 +992,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       const dist = t < CASTOFF_RAMP_S
         ? (CASTOFF_SPEED / (2 * CASTOFF_RAMP_S)) * t * t
         : (CASTOFF_SPEED / (2 * CASTOFF_RAMP_S)) * CASTOFF_RAMP_S * CASTOFF_RAMP_S + CASTOFF_SPEED * (t - CASTOFF_RAMP_S);
-      harbour.position.z = -dist;
+      harbour.position.z = dist; // the owner, 2026-11-30: "the boat sails off in the wrong direction ... towards the bow". She lies bow-north (bow toward -z, stern at z 0), so the harbour slides +z past her and she makes way toward the bow (it slid -z: she backed out stern first)
     } else if (sim.waves.stage < 4) {
       harbour.position.z = 0; // a fresh run, or before cast-off starts: the harbour is home
     }
@@ -987,6 +1003,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       if (iron && sim.player) iron.update(sim, { x: sim.player.x, y: (sim.player.y || 0) + eyeY - 0.3, z: sim.player.z }, dtS);
       if (nedIron) nedIron.update(sim);
       if (chandlery) chandlery.update(sim, dtS);
+      if (clippings) clippings.update(sim, dtS, lastZone);
     } catch (err) { if (!warned) { warned = true; console.warn('a dock part stopped updating:', err && err.message); } }
   }
   // Security A1: the flag is held here and handed to every builder inside that builder's own guard,

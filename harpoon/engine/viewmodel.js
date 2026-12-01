@@ -12,9 +12,10 @@ import { createTinCup } from './tincup.js';
 import { createBraid } from './braid.js';
 import { createHandLamp } from './handlamp.js'; // the castle's hand lantern (logic/lantern.js)
 import { createHarpoonTool } from './harpoonview.js'; // sea-2 R11: Melville's iron, the seventh tool
+import { createFistTool } from './fistview.js'; // the bare hands, every room's (logic/config.js FIST), the eighth
 import { drawnTool, handShown } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
 
-const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon']; // the tools with a model of their own; anything else is the carbine
+const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon', 'fist']; // the tools with a model of their own; anything else is the carbine
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -167,8 +168,12 @@ export function createViewmodel(aspect, worldCamera) {
   const harpoon = createHarpoonTool(worldCamera);
   harpoon.group.visible = false;
   rig.add(harpoon.group);
-  const tools = { bore, crossbow, halberd, cup, garlic, lantern, harpoon };
+  const fist = createFistTool(worldCamera);
+  fist.group.visible = false;
+  rig.add(fist.group);
+  const tools = { bore, crossbow, halberd, cup, garlic, lantern, harpoon, fist };
   let weaponName = 'carbine';
+  let home = 'carbine'; // the room's own tool (setWeapon): what an unnamed weapon in hand is drawn as (the yard's carbine)
   let lighting = 'yard'; // which light group the tools are seen by: yard, cave or court
   let specs = null; // the room's weapons table (court only) and its swap time
   let swapTime = 0.4;
@@ -177,7 +182,7 @@ export function createViewmodel(aspect, worldCamera) {
 
   function onEvent(ev) {
     if (ev.type === 'swap') {
-      startSwap(ev.weapon);
+      startSwap(ev.weapon || home); // (the yard's carbine is unnamed: a swap back from the hands names nothing)
       return;
     }
     if (swapTo) return; // a swap is lowering the old tool: its events (they carry no weapon name) belong to neither
@@ -214,6 +219,7 @@ export function createViewmodel(aspect, worldCamera) {
   function setWeapon(name, weaponCfg, room = name === 'bore' ? 'cave' : 'yard') {
     lighting = room;
     weaponName = TOOLS.includes(name) ? name : 'carbine';
+    home = weaponName;
     applyWeapon(weaponName, weaponCfg);
     cancel();
     flash.visible = false;
@@ -235,7 +241,7 @@ export function createViewmodel(aspect, worldCamera) {
     if (tools[name]) tools[name].setConfig(weaponCfg || (specs && specs[name]));
     // The salt gun's pilot light is the cave's; in daylight it would only add a light to the world.
     bore.setActive(isBore && lighting === 'cave');
-    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon']) tools[k].setActive(k === name);
+    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon', 'fist']) tools[k].setActive(k === name);
   }
 
   /** The court's weapons table and swap time, so a `swap` event can seat either tool. */
@@ -245,7 +251,7 @@ export function createViewmodel(aspect, worldCamera) {
   }
 
   function startSwap(name) {
-    if (!tools[name]) return;
+    if (!tools[name] && name !== 'carbine') return;
     if (name === weaponName && !swapTo) return;
     swapTo = name;
     swapLeft = swapTime;
@@ -278,8 +284,9 @@ export function createViewmodel(aspect, worldCamera) {
     rig.visible = handShown(sim, weapon);
     if (!rig.visible) return;
     rig.scale.setScalar(seatScale); // D9: the short-viewport seat shrink, every tool alike
-    const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : null;
-    if (held && (lighting === 'court' || lighting === 'castle' || lighting === 'dock')) {
+    // (every room since the bare hands: an unnamed weapon, the yard's carbine, is drawn as the room's own tool)
+    const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : weapon ? home : null;
+    if (held) {
       const d = drawnTool(held, weaponName, swapLeft, swapTo);
       swapTo = d.swapTo;
       if (d.apply) {
@@ -334,7 +341,7 @@ export function createViewmodel(aspect, worldCamera) {
 
     rig.position.set(
       base.x + bx + sprintBlend * 0.04,
-      base.y + by - dip - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - climbDip(dt, player) - seatDrop,
+      base.y + by - dip - swapDip - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - climbDip(dt, player) - seatDrop, // (swapDip: to and from the bare hands)
       base.z + kick * 0.04,
     );
     rig.rotation.set(kick * 0.035 - sprintBlend * 0.25, sprintBlend * 0.5, -roll + sprintBlend * 0.15);

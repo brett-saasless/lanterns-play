@@ -7,11 +7,13 @@
 // { at, greeted, logged, next, nextIn, last, dead }.
 
 import { LINES, DOCK_LINES } from './script.js';
-import { speak, addEntry } from './journal.js';
+import { speak, addEntry, lineTimeOf } from './journal.js';
 
 // Line timing the design states (A spoken line: 4 s or 0.06 s per character, whichever is
-// longer, at most 10 s). Read from cfg (lineTime, linePerChar, lineMax) when it carries them.
-const TUNE = Object.freeze({ lineTime: 4, linePerChar: 0.06, lineMax: 10 });
+// longer), with fix round 2's reading pace for a line of more than 20 words (1.5 s plus 0.3 s a
+// word, if longer still; journal.js READING), at most 16 s. Read from cfg (lineTime, linePerChar,
+// lineLead, linePerWord, longWords, lineMax) when it carries them.
+const TUNE = Object.freeze({ lineTime: 4, linePerChar: 0.06, lineLead: 1.5, linePerWord: 0.3, longWords: 20, lineMax: 16 });
 
 const keys = (stem, n) => Object.freeze(Array.from({ length: n }, (_, i) => `${stem}${i + 1}`));
 
@@ -143,10 +145,10 @@ export function plotSpeaker(holds) {
 
 const tune = (cfg, k) => (cfg && cfg[k] != null ? cfg[k] : TUNE[k]);
 
-/** Seconds a line of `text` stays up: lineTime, or linePerChar a character if longer, at most lineMax. */
+/** Seconds a line of `text` stays up: journal.js lineTimeOf (the one formula), with TUNE for whatever cfg does not carry. */
 export function lineSeconds(text, cfg) {
-  const n = typeof text === 'string' ? text.length : 0;
-  return Math.min(tune(cfg, 'lineMax'), Math.max(tune(cfg, 'lineTime'), n * tune(cfg, 'linePerChar')));
+  const k = ['lineTime', 'linePerChar', 'lineLead', 'linePerWord', 'longWords', 'lineMax'];
+  return lineTimeOf(text, Object.fromEntries(k.map((x) => [x, tune(cfg, x)])));
 }
 
 /** Seconds the line with script key `key` stays up (lineTime for an unknown key). */

@@ -8,9 +8,9 @@ export const MATE_SPEED = 3.2;
 /** How close he keeps to the warden while following. */
 export const FOLLOW_DIST = 2.2;
 
-/** A fresh mate at `at`, waiting (not yet won: dock.js does not step this until he is). */
+/** A fresh mate at `at`, waiting (`speed`: metres a second over his last step, which the engine's walk reads) (not yet won: dock.js does not step this until he is). */
 export function createMate(at) {
-  return { x: at.x, z: at.z, state: 'wait', lookAt: null };
+  return { x: at.x, z: at.z, state: 'wait', lookAt: null, speed: 0 };
 }
 
 function moveToward(m, tx, tz, speed, dt) {
@@ -21,6 +21,7 @@ function moveToward(m, tx, tz, speed, dt) {
   const step = Math.min(d, speed * dt);
   m.x += (dx / d) * step;
   m.z += (dz / d) * step;
+  m.speed = dt > 0 ? step / dt : 0;
 }
 
 /**
@@ -32,6 +33,7 @@ function moveToward(m, tx, tz, speed, dt) {
  * signed on).
  */
 export function stepMate(m, player, playerZone, followZones, lookTarget, edgePos, dt) {
+  m.speed = 0; // metres a second this step (queequeg-walk: the engine's gait reads it; 0 while he stands)
   if (followZones.includes(playerZone)) {
     m.state = 'follow';
     m.lookAt = null;

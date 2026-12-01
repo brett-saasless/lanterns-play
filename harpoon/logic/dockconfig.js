@@ -5,6 +5,7 @@
 // within 20 percent.
 
 import { dockWalls, dockEdges, dockProps, PLACES, UNDER_PIER } from './dockmap.js';
+import { FIST } from './config.js';
 
 function deepFreeze(o) {
   Object.values(o).forEach((v) => {
@@ -48,6 +49,10 @@ const CARBINE_SLUNG = {
   autoReloadDelay: 0,
 };
 
+// The bare hands (config.js FIST, every room's), harmless here: the dock's rule is no harm to people, so fire
+// with the fist does nothing at all (sim.js; the harpoon's stayed arm, dock.js aimHarpoon, is the same rule).
+const FIST_DOCK = { ...FIST, harmless: true };
+
 export const DOCK_CONFIG = deepFreeze({
   room: 'dock',
   encounter: 'dock', // sim.js picks dock.js
@@ -81,13 +86,16 @@ export const DOCK_CONFIG = deepFreeze({
   },
 
   weapon: HARPOON,
-  weapons: { carbine: CARBINE_SLUNG, harpoon: HARPOON },
-  weaponOrder: ['carbine', 'harpoon'], // the carbine leaves the cycle once stowed (R3)
+  weapons: { carbine: CARBINE_SLUNG, harpoon: HARPOON, fist: FIST_DOCK },
+  // the carbine leaves the cycle once stowed (R3); the hands head it (key 7), so the warden walks the quay
+  // bare-handed and the harpoon, once his, is drawn and put away on Q (the owner, 2026-11-30)
+  weaponOrder: ['fist', 'carbine', 'harpoon'],
+  swapTime: 0.4, // the viewmodel's lower-and-raise; a harpoon just drawn throws once it is up (sim.js)
 
   interact: { reach: 2.3, cone: 0.8, speakReach: 7 },
   lineTime: 4,
   linePerChar: 0.06,
-  lineMax: 10,
+  lineMax: 16, // fix round 2 (F1a): long lines stand longer (journal.js READING: 1.5 s plus 0.3 s a word); it was 10
   noticeTime: 4,
   loggedTime: 2,
 
@@ -107,6 +115,14 @@ export const DOCK_CONFIG = deepFreeze({
     nedHits: [true, true, false], // 8 m, 12 m, 16 m
     wardenWinsAt: 3, // of 3 barrels hit
     haulTime: 1.2, // the line bringing an iron home (same as the harpoon's)
+    // (contest-ned, the owner 2026-11-30: Ned "should take the first turn each round") Ned's turn, seconds: he turns from the
+    // warden to the sea, winds his arm back (the arm cocks in 0.4 s, dockart.js CAST_ARM, and holds his aim for the rest),
+    // sweeps it (the iron leaves his hand `throwS` into the 0.25 s sweep), the iron flies its arc (flight[round] seconds,
+    // under gravity, from his hand `handY` m up), and after it lands the beat before the warden's turn opens.
+    ned: { turnS: 0.5, windS: 0.6, throwS: 0.12, flight: [1.0, 1.2, 1.4], gravity: 9.8, handY: 1.95, beatS: 0.9 },
+    // (contest-ned) a cask struck by the warden after Ned splits along its length: each half moves out `sep` m and rolls
+    // `roll` rad outward (57 degrees: its open inside and its outer staves and hoops both face the mark), settling `sink` m, eased over partS seconds.
+    split: { partS: 1.6, sep: 0.65, roll: 1.0, sink: 0 }, // (sink 0: a half rides as high as the whole cask did, so the sea's surface does not cover its open inside)
   },
 
   // The boat haul (R6, Numbers): seconds of holding the use control to bring the whaleboat in.
@@ -124,7 +140,13 @@ export const DOCK_CONFIG = deepFreeze({
   // sea-3 fix-b (the owner, N1a, N2a): Verne's iron spindle, 22 m from the ram's point to the stern and 3.6 m in the beam
   // (it was the plated turtle's 6.9), and a little nearer: 13 m out (it was 16), where the log's boat or the pier's piles
   // share the view (dock.js placeReveal). Its look may start from the quay's edge too (quayEdge: metres in from the edge).
-  scare: { delayAfterLog: 2.5, cueAfter: 8, cueEvery: 20, lookCone: 30, dist: 13, spread: 25, length: 22, beam: 3.6, quayEdge: 2.5, hint: 3.5, rise: 5.0, hold: 9.0, sink: 4.5, foam: 5.0 },
+  // sea-3 nautilus-now (the owner, 2026-11-30, about 21:35 PST: "start bubbling immediatel after the log is pulled in ...
+  // loud splashing sounds ... it can come up long after a user has looked away"): no calm and no wait for his look
+  // (delayAfterLog, cueAfter and cueEvery are gone). The hint is the boil, 8 s (it was 3.5): long enough for a warden
+  // facing away to hear it and turn. lookCone now only serves the hold rule (dock.js revealHoldLength): if he has not
+  // looked at her by the hold's 9 s, counting from the rise's start, the hold runs on until afterLook seconds after his
+  // first look, never past holdMax seconds of hold.
+  scare: { lookCone: 30, dist: 13, spread: 25, length: 22, beam: 3.6, quayEdge: 2.5, hint: 8.0, rise: 5.0, hold: 9.0, holdMax: 20, afterLook: 4, sink: 4.5, foam: 5.0 },
 
   // The tavern's hush (R7, Numbers).
   tavern: { hushWithin: 3, murmurBack: 2 },

@@ -8,7 +8,7 @@
 // toward him (world +x); the origin is its peg's middle on the board's face. Each knot is one or two lines, each a run
 // of points the line's middle passes through (the engine runs a smooth curve through them); `r` is the line's radius.
 
-import { KNOT_PEGS, PLACES, KNOTS } from '../logic/dockmap.js';
+import { KNOT_PEGS, PLACES, KNOTS, KNOT_SPACING } from '../logic/dockmap.js';
 
 /**
  * The board. `faceX` its front face (it is 0.035 m thick, its back on the stand's quay face, x -13.4, over the stand's
@@ -19,13 +19,20 @@ import { KNOT_PEGS, PLACES, KNOTS } from '../logic/dockmap.js';
  * colour every surface of the board carries (under the 0.34 cap, no time term), as the inn's door leaves carry 0.22:
  * the chandler's lamp pool stands behind the board's plane (dockart.js LIGHT_SEATS, x -14), so no lamp falls on its face.
  */
+// Fix round 2 (F2a, the owner: "bigger lettering for phones", "'E TAKE' moved off the names"): the board is taller and
+// wider, the knots are drawn `scale` times larger (they filled about a third of the board's height; now about half, the
+// critic asked for 60%), and the names are painted ABOVE the knots, under the header. The interact prompt stands a fixed
+// share of the screen under the crosshair (index.html #prompt), so with the crosshair on a knot it now falls on the blank
+// board under the knots, never on a name. The lamp hangs over the board's middle (dockart.js CHANDLER_LAMP), and `glow`
+// is its baked warm falloff on the board's face (a constant, no time term): wash + glow.k stays under the 0.34 cap.
+const HALF = KNOT_SPACING * (KNOTS.length - 1) / 2 + 0.16; // the board's half width: the outer pegs and a margin
 export const KNOT_BOARD = Object.freeze({
-  faceX: -13.337, thick: 0.035, y0: 1.0, y1: 1.9, z0: PLACES.knotBoard.z - 0.92, z1: PLACES.knotBoard.z + 0.92,
-  pegY: 1.68, pegOut: 0.075, pegR: 0.013, knobR: 0.02,
-  header: Object.freeze({ y0: 1.775, y1: 1.885, inset: 0.05, proud: 0.006 }),
-  names: Object.freeze({ y: 1.205, w: 0.29, h: 0.14, proud: 0.004 }), // (KB2a: "make the names bigger"; it was 0.27 by 0.06 at 1.3 m) two lines of condensed sign-writer's letters, about 45 mm tall
+  faceX: -13.337, thick: 0.035, y0: 1.0, y1: 2.08, z0: PLACES.knotBoard.z - HALF, z1: PLACES.knotBoard.z + HALF,
+  pegY: 1.69, pegOut: 0.075, pegR: 0.013, knobR: 0.02, scale: 1.25,
+  header: Object.freeze({ y0: 1.945, y1: 2.065, inset: 0.05, proud: 0.006 }),
+  names: Object.freeze({ y: 1.84, w: KNOT_SPACING - 0.02, h: 0.17, proud: 0.004 }), // (F2a: over the knots; 0.32 by 0.17 m, it was 0.29 by 0.14 under them) two lines of condensed sign-writer's letters, about 60 mm tall
   border: Object.freeze({ inset: 0.022, r: 0.011 }),
-  wash: 0.24,
+  wash: 0.2, glow: Object.freeze({ k: 0.13, r: 1.0, hex: 0xffc070 }), // the lamp's baked pool on the board: k at the point under the lamp, falling to nothing r metres off
   title: 'KNOTS FOR THE GREEN HAND', // painted across the header (the brief's own words, for the owner's review)
   stain: 0x2a1f17, pale: 0xd8ccae, ink: 0x1a1410, hemp: 0x9a7448, hemp2: 0xb08a5a, tar: 0x4a3524,
   // (KB2a: "colour the sheet bend's two lines differently") a knot that joins two lines shows them in two lines of the
@@ -48,9 +55,23 @@ export const CHANDLER_SIGN = Object.freeze({
   words: 'SHIP CHANDLER', board: 0xd2c6a6, ink: 0x1a1410, iron: 0x15120f,
 });
 
+/**
+ * Fix round 2 (F2a, the owner: "'SHIP CHANDLER' painted large on the board over the shop doors so it reads from where you
+ * arrive"): a long painted fascia board on the inn's quay face over the chandler's door and shop window, in the blank band
+ * between the string course (its top 3.26 m) and the upper windows' sills (3.9 m). Pale ground, dark sign-writer's capitals
+ * as large as the band allows, a dark rule inside its edge and a small fouled anchor at each end (the hanging sign's own
+ * mark). Drawn only: `wallX` the wall's face (dockart.js INN.x1); the upper storey leans out 1.5 degrees, 0.017 m at the
+ * board's top, so the board stands plumb `out` off the wall's foot line and just clears it there. `thick` its board, z0..z1
+ * and y0..y1 its extent. Above 2.2 m it stands well under the fronts' 0.35 m (INN.highProud).
+ */
+export const CHANDLER_FASCIA = Object.freeze({
+  wallX: -16, out: 0.018, thick: 0.03, y0: 3.3, y1: 3.86, z0: 3.3, z1: 7.95,
+  words: 'SHIP CHANDLER', board: 0xd8ccaa, ink: 0x1a1410,
+});
+
 // ---- the knots, in a knot's own space ----------------------------------------------------------------------------
 
-const R = 0.0105; // the display line: about 21 mm of tarred hemp, stout enough to read at arm's length
+const R = 0.0105; // the display line: about 21 mm of tarred hemp, stout enough to read at arm's length (drawn KNOT_BOARD.scale larger, line and all)
 const P = (u, v, w) => [u, v, w];
 /** Points round an ellipse in the board's plane: centre (cu, cv), radii (ru, rv), from angle a0 to a1 (radians, 0 is +u, PI/2 is +v), n steps, depth w(t) for t 0..1. */
 function arc(cu, cv, ru, rv, a0, a1, n, w) {
@@ -85,12 +106,12 @@ function reefPair(granny) {
     P(a + rc * Math.cos(1.0), c + rc * Math.sin(1.0), MID), P(a + k, c + g, o[2]), P(a + rc, c, MID), P(a + k, c - g, o[3]), P(a + rc * Math.cos(1.0), c - rc * Math.sin(1.0), MID), // round its curve, over and under the white legs (C, D)
     P(a, c - rc, MID), P(0, c - 0.028, o[4]), P(-0.035, c - g, MID), P(-a - k, c - g, o[5]), P(-0.082, c - g - 0.002, MID), // back along the lower neck (E), across the white curve (F)
   ];
-  const endFlat = [P(-0.1, c - g - 0.003, MID), P(-0.12, c - g - 0.002, MID), P(-0.138, c - g, MID)]; // the reef: out along the line, under its standing part
-  const endAcross = [P(-0.094, c - g - 0.012, MID), P(-0.098, c - 0.055, MID), P(-0.1, c - 0.1, MID)]; // the granny: turned down across the line
+  const endFlat = [P(-0.1, c - g - 0.002, MID), P(-0.108, c - g - 0.001, MID), P(-0.115, c - g, MID)]; // the reef: out along the line, under its standing part (F2a: a little shorter, so the pair fit side by side)
+  const endAcross = [P(-0.094, c - g - 0.01, MID), P(-0.107, c - 0.039, MID), P(-0.12, c - 0.052, MID)]; // the granny: (F2a: "cock the granny's ends about 45 degrees") out and down across the line at 45 degrees
   const barked = [...drape(-0.006), P(-0.03, -0.06, MID), P(-0.075, c + 0.055, MID), ...core, ...(granny ? endAcross : endFlat)];
   const mirror = (q) => P(-q[0], q[1], flip(q[2]));
   const white = [P(0.004, -0.03, 0.04), P(0.03, -0.06, MID), P(0.075, c + 0.055, MID), ...core.map(mirror),
-    ...(granny ? [P(0.094, c - g + 0.012, MID), P(0.098, c + 0.045, MID), P(0.1, c + 0.085, MID)] // the granny's white end stands up across the line
+    ...(granny ? [P(0.094, c - g + 0.01, MID), P(0.107, c + 0.007, MID), P(0.12, c + 0.02, MID)] // the granny's white end: out and up across the line at 45 degrees
       : endFlat.map(mirror))];
   return [{ tone: 2, r: R, pts: barked }, { tone: 1, r: R, pts: white }];
 }
@@ -125,13 +146,17 @@ export function knotLines(name) {
           P(-0.04, -0.163, HI + 0.004), P(-0.012, -0.152, HI + 0.008), P(0.012, -0.142, LO + 0.01), P(0.03, -0.122, MID), P(0.04, -0.1, MID)] }, // over the left leg, under itself, its end up beside the bight
       ];
     }
-    case 'clove': { // over its peg, down to a short spar under it, two turns round the spar riding over each other, the end out under the second
-      const S = CLOVE_SPAR; const rr = S.r + R + 0.001;
-      const turn = (u0, u1, a0, a1, n) => { const out = []; for (let i = 0; i <= n; i++) { const k = i / n; const a = a0 + (a1 - a0) * k; out.push(P(u0 + (u1 - u0) * k, S.v + rr * Math.sin(a), S.w + rr * Math.cos(a))); } return out; };
-      return [{ tone: 0, r: R, pts: [...drape(-0.03), P(-0.034, -0.04, 0.05), // down to the spar
-        ...turn(-0.034, -0.012, Math.PI / 2 - 0.3, -Math.PI * 1.5, 14), // the first turn: down its face, under, up behind and over
-        ...turn(-0.012, 0.02, Math.PI / 2, -Math.PI * 1.5 - 0.2, 14).slice(1), // riding across the first, the second turn
-        P(0.004, S.v - rr * 0.6, S.w + rr + 0.004), P(0.004, S.v - 0.05, MID), P(0.0, S.v - 0.1, MID), P(-0.002, S.v - 0.15, MID)] }]; // the end out under the riding turn, hanging
+    case 'clove': { // (F2a: "clearer clove hitch"; it read as a cross: a line straight down from the peg through a short bar) no line
+      // above the spar now: the spar is a stout turned bar held off the board by a block at each end, and the hitch's two
+      // round turns wrap it with the riding turn crossing its face on the slant, the standing part and the end both
+      // hanging below, a hand apart. The line goes round the bar by angle `a` (0 its front, 90 its top, degrees); `u` is
+      // where along the bar it is at that angle.
+      const S = CLOVE_SPAR; const rr = S.r + R + 0.0015;
+      const KEYS = [[-80, -0.03], [90, -0.064], [270, -0.062], [450, 0.056], [630, 0.062], [700, 0.036]];
+      const uAt = (a) => { for (let i = 1; i < KEYS.length; i++) if (a <= KEYS[i][0]) { const [a0, u0] = KEYS[i - 1]; const [a1, u1] = KEYS[i]; return u0 + (u1 - u0) * (a - a0) / (a1 - a0); } return KEYS[KEYS.length - 1][1]; };
+      const wrap = []; for (let a = -80; a <= 700; a += 15) { const r = a * Math.PI / 180; wrap.push(P(uAt(a), S.v + rr * Math.sin(r), S.w + rr * Math.cos(r))); }
+      return [{ tone: 0, r: R, pts: [P(-0.06, S.v - 0.18, MID), P(-0.048, S.v - 0.12, MID), P(-0.034, S.v - 0.06, S.w + rr * 0.5), ...wrap, // the standing part up to the bar, the two turns
+        P(0.04, S.v - rr - 0.03, S.w + rr * 0.35), P(0.05, S.v - 0.09, MID), P(0.06, S.v - 0.14, MID), P(0.068, S.v - 0.18, MID)] }]; // (short legs, splayed: the turns on the bar are the knot) // the end out under the bar, hanging beside the standing part
     }
     case 'figureeight': return [{ tone: 0, r: R, pts: [ // a stopper in the line's end: an "8", the end out of its top and hanging down its right
       ...drape(0), P(0.0, -0.052, HI),
@@ -144,11 +169,11 @@ export function knotLines(name) {
 }
 
 /** The clove hitch's spar: a short turned bar across the board under its peg, in the knot's own space (v its height, w its middle's depth, half its length, r its radius). */
-export const CLOVE_SPAR = Object.freeze({ v: -0.1, w: 0.04, half: 0.085, r: 0.012 });
+export const CLOVE_SPAR = Object.freeze({ v: -0.06, w: 0.045, half: 0.11, r: 0.016 }); // (F2a: the spar is the hanger now, stouter and longer: it was v -0.1, half 0.085, r 0.012, under a peg)
 
-/** A knot-space point to the world, for the peg at (pz): x = face + w, y = pegY + v, z = pz - u. */
-export function knotToWorld(p, pz) {
-  return [KNOT_BOARD.faceX + p[2], KNOT_BOARD.pegY + p[1], pz - p[0]];
+/** A knot-space point to the world, for the peg at (pz): x = face + w, y = pegY + v, z = pz - u, every knot drawn `k` times its own size about its peg (F2a: KNOT_BOARD.scale). */
+export function knotToWorld(p, pz, k = KNOT_BOARD.scale) {
+  return [KNOT_BOARD.faceX + p[2] * k, KNOT_BOARD.pegY + p[1] * k, pz - p[0] * k];
 }
 
 /**
@@ -159,10 +184,13 @@ export function knotToWorld(p, pz) {
 export function knotBoardPlan() {
   const B = KNOT_BOARD;
   const knots = KNOT_PEGS.map((peg, i) => {
-    const lines = knotLines(peg.name).map((l) => ({ tone: l.tone, r: l.r, pts: l.pts.map((p) => knotToWorld(p, peg.z)) }));
+    const K = B.scale;
+    const lines = knotLines(peg.name).map((l) => ({ tone: l.tone, r: l.r * K, pts: l.pts.map((p) => knotToWorld(p, peg.z, K)) }));
     const all = lines.flatMap((l) => l.pts);
     const centre = all.reduce((a, p) => [a[0] + p[0] / all.length, a[1] + p[1] / all.length, a[2] + p[2] / all.length], [0, 0, 0]);
-    return { name: peg.name, index: i, peg: { x: B.faceX, y: B.pegY, z: peg.z }, lines, centre, nameAt: { x: B.faceX + B.names.proud, y: B.names.y, z: peg.z } };
+    // the clove hitch hangs on its spar, not a peg (F2a): the spar in the world, held off the board by a block at each end
+    const spar = peg.name === 'clove' ? { x: B.faceX + CLOVE_SPAR.w * K, y: B.pegY + CLOVE_SPAR.v * K, z: peg.z, r: CLOVE_SPAR.r * K, half: CLOVE_SPAR.half * K } : null;
+    return { name: peg.name, index: i, peg: { x: B.faceX, y: B.pegY, z: peg.z }, pegDrawn: !spar, spar, lines, centre, nameAt: { x: B.faceX + B.names.proud, y: B.names.y, z: peg.z } };
   });
-  return Object.freeze({ board: B, knots, sign: CHANDLER_SIGN, names: KNOTS });
+  return Object.freeze({ board: B, knots, sign: CHANDLER_SIGN, fascia: CHANDLER_FASCIA, names: KNOTS });
 }

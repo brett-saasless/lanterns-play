@@ -11,9 +11,33 @@
 
 import { bedGains, createBedClock } from './dockart.js';
 
+// sea-3 nautilus-now: the boil's strike times (seconds from its start), fixed so every boil is the same. The heavy splashes
+// come every 0.3 to 0.75 s and quicken toward the end; the spray between them; the glugs every 0.1 to 0.22 s.
+function boilTimes(seed, from, to, gap0, gap1, quicken) {
+  let s = seed; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const out = []; let at = from;
+  while (at < to) { out.push(Math.round(at * 1000) / 1000); const q = 1 - quicken * (at / to); at += (gap0 + (gap1 - gap0) * rnd()) * q; }
+  return Object.freeze(out);
+}
+export const BOIL = Object.freeze({
+  length: 8.0, // seconds of splashing (the logic's cfg.scare.hint)
+  whump: boilTimes(11, 0, 7.6, 0.3, 0.75, 0.35),
+  spray: boilTimes(29, 0.12, 7.8, 0.2, 0.5, 0.3),
+  glug: boilTimes(47, 0.05, 7.9, 0.1, 0.22, 0.2),
+  liftMax: 4, // the distance law's lift at most (attenuation 0.25, about 20 m)
+});
+/** The boil's lift: 1 over the distance law's gain at the spot (ev.d metres from the warden as it began), 1 to BOIL.liftMax. */
+export function boilLiftOf(ev, attenuation) {
+  const d = ev && Number.isFinite(ev.d) ? ev.d : 0;
+  const a = typeof attenuation === 'function' ? attenuation(d) : 1;
+  return Math.min(BOIL.liftMax, Math.max(1, a > 0 ? 1 / a : 1));
+}
+
 export function createDockCues(kit) {
   const tone = (...a) => kit.tone(...a);
   const burst = (...a) => kit.burst(...a);
+  const beats = (...a) => kit.beats(...a);
+  const boilLift = (ev) => boilLiftOf(ev, kit.attenuation);
 
   const cues = {
     signedOn(t) {
@@ -23,12 +47,15 @@ export function createDockCues(kit) {
     kitStowed(t) {
       burst('lowpass', 400, 1, t, 0.08, 0.25);
     },
-    contestRound(t) {
+    contestRound(t) { // (contest-ned) Ned's throw: it sounds as his iron leaves his hand (it was a tick as the round opened, before he moved)
       tone('square', 300, 300, t, 0.06, 0.2);
+      burst('bandpass', 700, 1.6, t, 0.12, 0.4, 300); // the iron's rush, as the warden's own (harpoonThrow)
     },
-    proof(t) {
+    proof(t, ev) {
       tone('sine', 660, 660, t, 0.1, 0.3);
       tone('sine', 880, 880, t + 0.08, 0.14, 0.3);
+      // the tavern-fiddler round: a lay ticket pulled off the spike flutters (the clipping's paper, twice, as it lifts)
+      if (ev && ev.proof === 'lay') { burst('highpass', 2200, 1, t, 0.03, 0.22); burst('bandpass', 3200, 0.9, t + 0.06, 0.05, 0.16); }
     },
     clipping(t) {
       burst('highpass', 2200, 1, t, 0.03, 0.25);
@@ -53,10 +80,20 @@ export function createDockCues(kit) {
     // The contest feedback round (the owner, 2026-11-30: no hit read as a hit; CF3a): a contest iron's landing, the warden's
     // throw and Ned's alike. In a cask a solid wooden thunk: the low knock of a full cask's belly and the iron's bite into
     // the stave. In the sea a splash: a falling wash of noise and its spray; on the planks (`on: 'ground'`) the iron's stick.
-    barrelHit(t) {
+    barrelHit(t, ev) {
+      if (ev && ev.split) { cues.caskSplit(t); return; }
       tone('sine', 150, 72, t, 0.22, 0.6, 0.002); // the cask's belly
       burst('lowpass', 520, 1.4, t, 0.08, 0.55); // the knock
       tone('triangle', 420, 260, t, 0.05, 0.3, 0.002); // the iron's bite
+    },
+    // (contest-ned) the warden's iron in a cask Ned's already stands in: the cask splits along its staves. Heavier than the
+    // thunk: a lower belly knock, the dry crack of oak tearing along a seam (two snaps 40 ms apart), then the halves' wash.
+    caskSplit(t) {
+      tone('sine', 110, 48, t, 0.3, 0.7, 0.002); // the belly, lower and longer
+      burst('bandpass', 1800, 1.1, t, 0.05, 0.6); // the crack
+      burst('bandpass', 1300, 1.3, t + 0.04, 0.07, 0.5); // ...and the seam's second give
+      burst('lowpass', 420, 1.2, t, 0.14, 0.55); // the knock
+      burst('lowpass', 1200, 0.7, t + 0.18, 0.4, 0.4, 240); // the halves falling apart into the sea
     },
     barrelMiss(t, ev) {
       if (ev && ev.on === 'ground') { cues.harpoonStick(t); return; }
@@ -100,6 +137,20 @@ export function createDockCues(kit) {
       tone('sine', 33, 45, t, 5.6, 0.36, 3.2); // a sub groan, climbing
       tone('sawtooth', 47, 37, t + 1.6, 3.4, 0.07, 1.8); // the hull's long iron creak
       burst('highpass', 1700, 0.5, t + 1.2, 4.6, 0.11, 800, 1.6); // water sheeting off its back
+    },
+    // sea-3 nautilus-now (the owner: "loud splashing sounds to get teh users attention"): the boil, 8 s at the spot (placed
+    // there by audio.js, so it pans as he turns). Heavy splashes (a low whump and its wash, a hiss of spray), a fast
+    // bubbling glug, a churning swell that keeps coming, and the old groan low under it. It starts at once with a big
+    // splash and thickens toward the rise. Lifted by the distance law at the spot (ev.d, boilLiftOf) so it reaches him at
+    // the catalogue's level (1.0) wherever she lies; master volume and mute act on it as on every voice.
+    nautilusBoil(t, ev) {
+      const k = boilLift(ev);
+      beats('lowpass', 520, 0.9, t, BOIL.whump, 0.42, 1.2 * k, 0.006); // the heavy splashes: a low whump
+      beats('bandpass', 1500, 0.6, t + 0.03, BOIL.whump, 0.55, 0.7 * k, 0.01); // each one's wash
+      beats('highpass', 3200, 0.7, t, BOIL.spray, 0.24, 0.3 * k, 0.004); // spray falling back
+      beats('bandpass', 260, 5, t, BOIL.glug, 0.08, 0.7 * k, 0.004); // the bubbling: big bubbles bursting
+      for (let i = 0; i < 6; i++) burst('lowpass', 300 + 40 * i, 0.9, t + 1.35 * i, 1.9, 0.75 * k, 700 + 60 * i, 0.6); // the churn, swell on swell
+      tone('sawtooth', 48, 36, t, 7.6, 0.1 * k, 2.0); // the piles' old groan, low under it
     },
     castOff(t) {
       burst('lowpass', 350, 0.8, t, 0.5, 0.3);

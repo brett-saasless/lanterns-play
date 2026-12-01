@@ -28,6 +28,47 @@ export function wrapLines(text, cols = SPEECH_COLS) {
   if (cur) out.push(cur);
   return out;
 }
+
+/** The mark a page of a longer line ends on, so the reader knows more follows. */
+export const PAGE_MORE = ' \u2026';
+const SENTENCE_END = /[.?!;:]['"\u2019\u201d]?$/;
+const CLAUSE_END = /[,\u2014]['"\u2019\u201d]?$/;
+
+/**
+ * Fix round 2 (F1a): splits a spoken line into pages that each fit the plate. fits(text) says whether a candidate page fits
+ * (in the page, the plate's own layout; in tests, a stand-in). Greedy by words; a full page ends at its last sentence end when
+ * that keeps at least 40% of its words (else at its last comma that keeps half), and every page but the last carries
+ * PAGE_MORE. A word too long for a page alone gets a page of its own. Always at least one page; a line that fits is one page, unchanged.
+ */
+export function pageText(text, fits) {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  if (fits(words.join(' '))) return [words.join(' ')];
+  const pages = [];
+  let i = 0;
+  while (i < words.length) {
+    let n = 1;
+    while (i + n < words.length && fits(words.slice(i, i + n + 1).join(' ') + PAGE_MORE)) n++;
+    if (i + n >= words.length) { pages.push(words.slice(i).join(' ')); break; }
+    // the rest might fit on this page without the more-mark
+    if (fits(words.slice(i).join(' '))) { pages.push(words.slice(i).join(' ')); break; }
+    const lastEnd = (re, least) => { for (let k = n; k >= Math.max(1, Math.ceil(n * least)); k--) if (re.test(words[i + k - 1])) return k; return 0; };
+    const cut = lastEnd(SENTENCE_END, 0.4) || lastEnd(CLAUSE_END, 0.5) || n;
+    pages.push(words.slice(i, i + cut).join(' ') + PAGE_MORE);
+    i += cut;
+  }
+  return pages;
+}
+
+/** Which page shows when `frac` (0 to 1) of the line's time has run: each page has a share of the time by its words, plus two (a page turned is a moment's look). */
+export function pageAt(pages, frac) {
+  const lens = pages.map((p) => String(p).split(/\s+/).filter((w) => w && w !== '\u2026').length + 2);
+  const total = lens.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  for (let i = 0; i < pages.length; i++) { acc += lens[i]; if (frac < acc / total) return i; }
+  return pages.length - 1;
+}
+
 const TICK_MS = 2000; // a new log entry is marked by the tick for this long
 const GHOST_MS = 2500; // the two empty outlines after E on the bowl with nothing to put in
 
@@ -68,6 +109,11 @@ export function createPages(opts = {}) {
   let spread = 0; // the log page showing
   let spreads = 1;
   let lineKey = null;
+  let lineObj = null; // the line on the plate (sim.waves.line, the same object while it counts down)
+  let lineStart = 0; // its time left when it was first shown: the page shows by the share of this that has run
+  let linePages = null; // its pages (pageText), or null before they are laid out
+  let lineWidth = ''; // the window size they were laid out at (a turned phone lays them out again)
+  let pageShown = -1;
   let traySig = '';
   let tickUntil = 0;
   let ghostUntil = 0;
@@ -192,17 +238,42 @@ export function createPages(opts = {}) {
   function line(sim) {
     const l = sim.waves && sim.waves.line;
     const key = l && has(words.lines, l.key) ? l.key : null;
-    if (key === lineKey) return;
+    if (key === lineKey && (!key || l === lineObj)) { if (key) page(l); return; }
     lineKey = key;
+    lineObj = key ? l : null;
+    linePages = null; lineWidth = ''; pageShown = -1;
     if (!key) {
       el.speech.classList.remove('on');
       return;
     }
+    lineStart = Number.isFinite(l.left) && l.left > 0 ? l.left : 0;
     const name = has(words.names, l.who) ? words.names[l.who] : '';
     el.who.textContent = name; // a speaker with no name entry shows the line alone
     if (el.who.style) el.who.style.display = name ? '' : 'none';
     el.said.textContent = words.lines[key].text;
     el.speech.classList.add('on');
+    page(l);
+  }
+
+  /**
+   * Fix round 2 (F1a): on a phone the plate's words are capped (hud.js PLATE_CSS, PLATE_TOUCH_LINES), so a longer line is
+   * split into pages that fit (pageText, measured on the plate itself) and each is shown for its share of the line's time.
+   * Where the plate is not capped (or there is no layout, as in the tests' stub) the whole line fits and nothing changes.
+   * Set as text only (security A5).
+   */
+  function page(l) {
+    const said = el.said;
+    const width = `${globalThis.innerWidth}x${globalThis.innerHeight}`; // the window's size: a turned phone lays the pages out again (no layout read each frame)
+    if (!linePages || width !== lineWidth) {
+      lineWidth = width;
+      const text = words.lines[lineKey].text;
+      const fits = (t) => { said.textContent = t; return !(said.scrollHeight > said.clientHeight + 1); };
+      linePages = fits(text) ? [text] : pageText(text, fits);
+      pageShown = -1;
+    }
+    const frac = lineStart > 0 && Number.isFinite(l.left) ? Math.min(1, Math.max(0, 1 - l.left / lineStart)) : 0;
+    const i = linePages.length > 1 ? pageAt(linePages, frac) : 0;
+    if (i !== pageShown || said.textContent !== linePages[i]) { pageShown = i; said.textContent = linePages[i]; }
   }
 
   // ---- the item tray and the tick ---------------------------------------------------------
@@ -302,6 +373,8 @@ export function createPages(opts = {}) {
     el.logged.classList.remove('on');
     close();
     lineKey = null;
+    lineObj = null;
+    linePages = null;
     traySig = '';
     tickUntil = 0;
     ghostUntil = 0;

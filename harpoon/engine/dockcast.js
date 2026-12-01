@@ -26,6 +26,8 @@ import { skin, head, limbs, cloth, merge, tint, count, breathe, noise, materials
 import { PLACES, POOP_Y } from '../logic/dockmap.js';
 import { CAST, CAST_TIMING, BAR, dockTier, elijahArmStep, newNedArm, nedArmStep, nedArmAngle, headTurnStep } from './dockart.js';
 import { ironGeometry } from './harpoonview.js';
+import { barrelAt } from '../logic/contest.js'; // (contest-ned) Ned faces the round's cask on his turn
+import { castWalker, walkLimbs } from './castrig.js'; // queequeg-walk: his jointed legs and his walk
 
 const D2R = Math.PI / 180;
 const LAMP = 0x14110f; const TAR = 0x3b2a1e; const BONE = 0xe6ddc6; const PAPER = 0xd9cfb8;
@@ -85,7 +87,7 @@ const SPECS = {
     arm: { rest: [0.4, 0, 0], elbow: [-0.05, -0.22, -0.12], wrist: [-0.2, -0.235, -0.3], tip: [-0.22, -0.24, -0.39] },
   },
   queequeg: {
-    seed: 53, h: CAST.queequeg.h, build: 1.08, stoop: 0, coat: 0x2a2f33, coat2: 0x1f2326, trousers: 0x3b2a1e, skin: SKIN_DARK, hair: LAMP, collar: 0x1f2326,
+    seed: 53, h: CAST.queequeg.h, build: 1.08, stoop: 0, walk: true, coat: 0x2a2f33, coat2: 0x1f2326, trousers: 0x3b2a1e, skin: SKIN_DARK, hair: LAMP, collar: 0x1f2326,
     hat: 'beaver', beard: 'none', marks: true, bareForearms: true, skirts: { length: 0.3, flare: 0.22, tatter: 0 },
     face: { skull: { wide: 0.98, cheek: 0.08, chin: 0.06, brow: 0.045 }, eyes: { open: 0.55 } },
     arm: { rest: [0, 0, 0.02], elbow: [-0.03, -0.28, 0.0], wrist: [0.0, -0.4, -0.2], tip: [0.01, -0.39, -0.29] },
@@ -225,7 +227,7 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
   const parts = [torso];
   const hx = 0.092 * b;
   const legCol = (u, a, colr) => { if (spec.patch && noise(u * 7, a * 1.3, 0.5, spec.seed) > 0.26) colr.set(spec.patch); };
-  for (const sx of [-1, 1]) {
+  for (const sx of spec.walk ? [] : [-1, 1]) { // a walker's legs are limb segments (castrig.js), not lofted here
     const boot = spec.seaBoots ? LAMP : spec.trousers;
     const rings = spec.seated ? [
       { at: [sx * hx, hipY + 0.02, 0.04], r: [0.095 * b, 0.1 * b], color: spec.trousers }, { at: [sx * hx * 1.15, hipY + 0.03, -0.2], r: 0.085 * b },
@@ -242,9 +244,10 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
     for (const x of [-0.4, -0.7]) parts.push(block(0.05, 0.63, 0.74, LAMP, [x, 0.315, -0.2], 7, 0));
     parts.push(block(0.08, 0.1, 0.03, PAPER, [-0.55, 0.52, -0.57], 8));
   }
-  if (spec.marks) { // his left forearm hangs still: its marks ride in the torso's draw
+  let hangInk = null;
+  if (spec.marks) { // his hanging forearm's marks ride in the torso's draw, merged last (castrig.js swings them with the arm)
     const shX0 = 0.2 * b + 0.022; const hg = V(shX0, sh - 0.055, zAt(sh));
-    parts.push(armInk(hg.clone().add(V(0.025, -0.29 * s, 0.012)), hg.clone().add(V(0.03, -0.55 * s, -0.03)), 0.05 * Math.sqrt(b), 0.05 * Math.sqrt(b) * 0.74));
+    parts.push(hangInk = armInk(hg.clone().add(V(0.025, -0.29 * s, 0.012)), hg.clone().add(V(0.03, -0.55 * s, -0.03)), 0.05 * Math.sqrt(b), 0.05 * Math.sqrt(b) * 0.74));
   }
   const torsoMesh = new THREE.Mesh(merge(parts), mat);
 
@@ -273,7 +276,7 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
   const headPivot = new THREE.Group(); headPivot.position.set(0, joint, zAt(joint)); headPivot.add(hd.group);
 
   // draw 5: arms, mitten hands with a thumb, boots (and Elijah's long forefinger), one instanced draw
-  const arms = limbs(11, { seed: spec.seed, sides: phone ? 5 : 9, noise: 0.05, material: mat, cast: false, taper: 0.74 });
+  const arms = limbs(spec.walk ? walkLimbs(spec).count : 11, { seed: spec.seed, sides: phone ? 5 : 9, noise: 0.05, material: mat, cast: false, taper: 0.74 });
   const shX = 0.2 * b + 0.022;
   const hang = V(shX, sh - 0.055, zAt(sh)); const work = V(-shX, sh - 0.055, zAt(sh));
   const sleeve = spec.coat; const fore = spec.bareForearms ? spec.skin : spec.coat;
@@ -347,7 +350,24 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
   for (const m of [torsoMesh, coat.mesh, hd.skull, hd.jaw, hd.features]) if (m) { m.castShadow = false; m.frustumCulled = true; m.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), reachR + top); }
   arms.mesh.castShadow = false; arms.mesh.frustumCulled = true; arms.mesh.boundingSphere = ball();
   if (prop) { prop.castShadow = false; prop.frustumCulled = true; prop.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), 3.2); }
-  return { root, inner, torsoMesh, hd, headPivot, arms, coat, prop, armPivot, armPts, work, eyeY: joint + c, R, rA, rF };
+  return { root, inner, torsoMesh, hd, headPivot, arms, coat, prop, armPivot, armPts, work, eyeY: joint + c, R, rA, rF, hangPts, hangInkN: hangInk ? hangInk.attributes.position.count : 0 };
+}
+
+/**
+ * (contest-ned) Ned turns from the warden to the sea for his turn - to face the round's cask through his turn, at 6 rad/s
+ * (Queequeg's walking turn: about 0.43 s for the 148 degrees from where he stands), and back to the warden after it.
+ * He has thrown his iron from its release until the warden's strike: his hand is empty while the warden throws.
+ */
+const NED_TURN_RATE = 6;
+function nedFaces(F, w, sim, dt) {
+  const turn = w.nedTurn; let want = F.seat.yaw;
+  if (turn && sim.cfg && sim.cfg.contest) {
+    const b = barrelAt(turn.round, sim.time || 0, sim.cfg);
+    want = Math.atan2(-(b.x - F.root.position.x), -(b.z - F.root.position.z)); // forward is -z at yaw 0
+  }
+  F.yaw += Math.max(-NED_TURN_RATE * dt, Math.min(NED_TURN_RATE * dt, wrap(want - F.yaw)));
+  const out = (turn && (turn.phase === 'flight' || turn.phase === 'landed')) || w.contestPhase === 'nedThrown';
+  if (F.f.prop) F.f.prop.visible = !out;
 }
 
 const _q = new THREE.Quaternion(); const _a = V(); const _b = V(); const _c = V(); const _d = V(); const _e = V();
@@ -390,8 +410,9 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
     const p = place[name];
     f.root.position.set(p.x, p.y, p.z); f.root.rotation.y = p.yaw;
     parent.add(f.root);
-    const rig = spec.seated ? { head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 } : { root: f.inner, chest: f.torsoMesh, head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 };
+    const rig = spec.seated ? { head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 } : spec.walk ? { chest: f.torsoMesh, head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 } : { root: f.inner, chest: f.torsoMesh, head: f.hd, cloths: [f.coat], seed: spec.seed, rate: 0.25 };
     figs[name] = { name, spec, f, rig, root: f.root, headPivot: f.headPivot, armPivot: f.armPivot, headYaw: 0, attend: 0, armK: 0, arm: newNedArm(), nodT: -1, pushT: -1, hits: 0, round: -1, yaw: p.yaw, seat: p, dist: 99, headDeg: 0, n: count(f.root) };
+    if (spec.walk) figs[name].walker = castWalker(figs[name], { x: p.x, z: p.z, heading: p.yaw });
     poseArm(figs[name]);
   }
   const reach = CAST.reach;
@@ -403,15 +424,13 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
     if (!w || !pl) return;
     const line = w.line && w.line.left > 0 ? w.line : null;
     for (const [name, F] of Object.entries(figs)) {
-      // where Queequeg is: the logic walks him (3.2 m/s, 2.2 m behind); the others stand where PLACES puts them
-      if (name === 'queequeg' && w.mate) {
-        const dx = w.mate.x - F.root.position.x; const dz = w.mate.z - F.root.position.z;
-        const moving = Math.hypot(dx, dz) > 0.003;
-        F.root.position.x = w.mate.x; F.root.position.z = w.mate.z;
-        if (moving) F.yaw += Math.max(-6 * dt, Math.min(6 * dt, wrap(Math.atan2(-dx, -dz) - F.yaw))); // the body turns to the way he walks
-        F.root.position.y = moving ? 0.015 * Math.abs(Math.sin(clock.t * 9)) : 0;
-        F.moving = moving;
+      // where Queequeg is: the logic walks him (3.2 m/s, 2.2 m behind) and castrig.js's gait walks his legs there, on the
+      // floor under him; standing, he turns his body on the spot to the warden or to what he looks toward. The others stand where PLACES puts them
+      if (F.walker) {
+        const m = w.mate; const tgt = m ? (F.dist <= reach ? pl : m.lookAt) : null;
+        F.walker.follow(m || F.seat, dt, tgt ? Math.atan2(-(tgt.x - F.root.position.x), -(tgt.z - F.root.position.z)) : null);
       }
+      if (name === 'ned') nedFaces(F, w, sim, dt);
       F.root.rotation.y = F.yaw;
       const dx = pl.x - F.root.position.x; const dz = pl.z - F.root.position.z;
       F.dist = Math.hypot(dx, dz);
@@ -439,10 +458,12 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
         if (F.pushT >= 0) { F.pushT += dt; const k = F.pushT / CAST_TIMING.pelegPushS; F.armPivot.rotation.x = REST + Math.sin(Math.min(1, k) * Math.PI) * 0.9; if (F.pushT > 1.6) F.pushT = -1; } else F.armPivot.rotation.x = REST;
         F.headPivot.rotation.x = !speaking && F.pushT < 0 && F.dist < reach ? -0.18 : 0; // looks up as the warden comes within reach
       } else if (name === 'ned') {
-        const c = w.contest;
+        // (contest-ned) his arm follows the logic's turn (waves.nedTurn): the wind-up begins with its 'wind' step, the throw
+        // with its 'throw' step (the iron leaves his hand 0.12 s into the 0.25 s sweep); it was read off the round number and
+        // his recorded throws, which both arrived the moment a round opened, before he had moved
+        const turn = w.nedTurn; const ph = turn ? `${turn.round}:${turn.phase}` : null;
         const ev = {};
-        if (c && c.active && c.round !== F.round) { F.round = c.round; ev.roundStart = true; }
-        if (c && c.nedHits && c.nedHits.length > F.hits) { F.hits = c.nedHits.length; ev.thrown = true; }
+        if (ph !== F.round) { F.round = ph; if (turn && turn.phase === 'wind') ev.roundStart = true; if (turn && turn.phase === 'throw') ev.thrown = true; }
         if (speaking && line.key === 'ned2' && F.nodT < 0) F.nodT = 0;
         nedArmStep(F.arm, dt, ev);
         F.armPivot.rotation.x = nedArmAngle(F.arm);
@@ -452,7 +473,7 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
         F.armK = Math.max(0, Math.min(1, F.armK + ((looking && Math.abs(F.headYaw - target) < 0.05) ? dt / CAST_TIMING.queequegArmS : -dt / CAST_TIMING.queequegArmS))); // head first, then the arm over 0.6 s
         F.armPivot.rotation.set(-smooth(F.armK) * 0.35, 0, 0.02);
       }
-      poseArm(F);
+      if (F.walker) F.walker.pose(clock.t, dt); else poseArm(F);
       // the kit's idle: a 4.0 s breath (rate 0.25) at amount 0.6, and the blink; it leaves the head's yaw to the turn above
       breathe(F.rig, clock.t, { amount: 0.6, sway: 0.5 });
     }
@@ -465,6 +486,7 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
       o[`${n}_x`] = F.root.position.x; o[`${n}_z`] = F.root.position.z; o[`${n}_y`] = F.root.position.y; o[`${n}_yaw`] = F.yaw;
       o[`${n}_eye`] = F.root.position.y + F.f.eyeY; o[`${n}_headDeg`] = F.headDeg; o[`${n}_arm`] = F.armPivot.rotation.x;
       o[`${n}_tris`] = F.n.triangles; o[`${n}_meshes`] = F.n.meshes; // sea-3 R24: sculpt.js count, against BAR.figure
+      if (F.walker) for (const [k, v] of Object.entries(F.walker.probe())) o[`${n}_walk_${k}`] = v; // queequeg-walk: his gait, for the harness
     }
     if (figs.queequeg) { // sea-3 R24: where his iron stands and how far its head clears his hat (the pass reads the far still there)
       const F = figs.queequeg; const tipL = F.spec.arm.tip;
@@ -474,7 +496,7 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
     return o;
   };
   return {
-    update, probe, setReducedFlash() { /* nothing flashes */ },
+    update, probe, setReducedFlash() { /* nothing flashes */ }, walkerOf: (n) => (figs[n] && figs[n].walker) || null, // queequeg-walk: the tests read his gait
     group: parent,
     dispose() { for (const F of Object.values(figs)) freeTree(F.root, keep); if (ownMat) ownMat.dispose(); },
   };

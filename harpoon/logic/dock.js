@@ -18,18 +18,25 @@ import {
 } from './dockmap.js';
 import { leafAngle } from './solidkit.js';
 import { swingStep } from './solidkit.js';
+import { aabb, firstBoxHit } from './solidkit.js'; // harpoon-collide: the one kit's swept segment, and its boxes
+import { FC_Y, FC_BREAK_Z, tavernLeafPose, cabinLeafPose, TAVERN_BARKEEP } from './dockmap.js'; // harpoon-collide: what a flying iron strikes
 import { DOCK_NOTICE_TEMPLATES, DOCK_KNOT_NAMES, DOCK_LAY_NAMES } from './script.js';
-import { createHarpoon, aim as aimHarpoon, throwIron, stepFlight, land as landHarpoon, startHaul, stepHaul } from './harpoon.js';
-import { createContest, startContest, barrelAt, nedThrow, wardenThrow, finished as contestFinished, tally } from './contest.js';
+import { createHarpoon, aim as aimHarpoon, throwIron, stepFlight, land as landHarpoon, startHaul, stepHaul, standIn } from './harpoon.js';
+import { createContest, startContest, barrelAt, nedThrow, wardenThrow, finished as contestFinished, tally, splits, nedFlightAt } from './contest.js';
 import { createProofs, takeKnot, takeLay, takeLog, readClipping, rightness, missing as proofsMissing, allRight } from './proofs.js';
 import { createGlass, raise as raiseGlass, lower as lowerGlass, stepCollar, stepHold } from './doubloon.js';
 import { createMate, stepMate } from './mate.js';
 import { stepDawn } from './dawn.js';
-import { createWeapon } from './weapon.js';
+import { createWeapon, carried, carryFist, carryWeapon, seatCarried, swapWeapon } from './weapon.js';
 import { speak, addEntry } from './journal.js';
 import { talkTo, greet, talkState, stepSpeaker } from './talk.js';
 import { seatCarry } from './journey.js';
 import { UNDER_PIER, LOG_BOAT, SCARE_KEEP_OUT, SCARE_SEA, scareSeenFrom } from './dockmap.js'; // sea-3 log-nautilus: the landing's floor, the log's boat, the reveal's open water
+import { LADDERS, ladderAt, ladderHeight, ladderStair, seaAt, wetAt, SEA_SOLIDS, SWIM_BOUND, SWIM_EYE, LANDING_PILES, pierTopOnly } from './dockmap.js'; // dock-swim: the water, its ladders and what stops a swimmer
+import { ladderLimit } from './climb.js';
+import { stairHeight, STEP_UP } from './levels.js'; // dock-swim: the yard's ladder pace, reused for the dock's ladders
+import { moveCircle } from './collide.js';
+import { surfaceAt } from './surfaces.js';
 
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 const DOCK_SPEAK_REACH = 7;
@@ -81,7 +88,8 @@ export function createDock(cfg, rng = () => 0.5) {
     stage: 0,
     kit: 'slung',
     contest: createContest(),
-    contestPhase: null, // null | 'nedThrown' | 'struck' (the warden's iron stands where it struck, STRUCK_STAND) | 'hauling'
+    contestPhase: null, // null | 'nedThrowing' (Ned's turn: nedTurn) | 'nedThrown' (the warden's turn) | 'struck' (the warden's iron stands where it struck, STRUCK_STAND) | 'hauling'
+    nedTurn: null, // (contest-ned) while contestPhase is 'nedThrowing': { round, hit, phase: 'turn' | 'wind' | 'throw' | 'flight' | 'landed', t, flight } (stepNedTurn)
     struck: null, // while contestPhase is 'struck': { left, round, hit } - seconds until the haul, the cask it stands in
     nedIron: null, // Ned's iron for the live round: { round, hit } (NED_IRON), null when no contest is live
     harpoon: createHarpoon('none', PLACES.contestMark),
@@ -105,13 +113,25 @@ export function createDock(cfg, rng = () => 0.5) {
     hush: 0, // the tavern's murmur (R7, Numbers): 0 full, 1 hushed; see stepTavernHush
     door: { p: 0, settle: 0, hold: 0, angle: 0 }, // the Spouter-Inn's leaves (stepDoor): p 0 shut to 1 open, the rebound's seconds left, the dwell's, and the angle they stand at
     cabinDoor: { p: 0, settle: 0, hold: 0, angle: 0 }, // the captain's cabin's two leaves, the same
-    tier: 'main', // which of the poop's two levels the collision is standing for: 'poop' on the poop deck (and the upper half of its stairs), else 'main'
+    tier: 'main', // which of the poop's two levels the collision is standing for: 'poop' on the poop deck (and the upper half of its stairs), 'sea' in the water or on a ladder's rungs (dock-swim), else 'main'
+    swim: null, // dock-swim: while in the water or on a ladder's rungs (stepSwim): { t, air, afloat, dipT, splash }; null on the planks
+    ladderAuto: null, // dock-swim: E's climb (interact on a ladder's focus): { id, left }, driven by dockMove until he stands on the planks
   };
 }
 
 // ---- floor and collision (security A3, as the castle's) ---------------------------------------
 
 export function dockFloor(sim, x, z, y) {
+  // dock-swim: a ladder's own rise (its stairs, no lower than the swimmer's floor) for a warden on it or stepping onto it within a
+  // step's reach (levels.js's own rule); a falling warden goes past its rungs into the water. Then the sea's floor, then the plan's.
+  const L = ladderAt(x, z, y);
+  if (L) {
+    const h = ladderHeight(L, x, z);
+    if (ladderOut(L, x, z) <= 0) return h; // on the planks past its head
+    const grounded = !sim.player || sim.player.grounded;
+    if (grounded && h <= y + STEP_UP) return Math.max(h, swimFloor(sim));
+  }
+  if (seaAt(x, z)) return swimFloor(sim);
   return floorZoneAt(x, z, y).floor;
 }
 
@@ -121,7 +141,8 @@ export function dockGround(sim) {
   const under = floorZoneAt(pl.x, pl.z, pl.y).under;
   // the dock round: the poop's deck and the cabin under it share a footprint; above the half height of the poop's stairs the
   // collision is the poop's (its breastwork, the binnacle), below it the main deck's and the cabin's (the bulkhead, the doors, the furniture)
-  const tier = pl.y > DECK_Y + POOP_TIER_UP ? 'poop' : 'main';
+  // dock-swim: in the water, what stops a swimmer; on the landing under the pier, its own piles and not the planks' west rail overhead
+  const tier = wetAt(pl.x, pl.z, pl.y) ? 'sea' : under === 'underPier' ? 'landing' : pl.y > DECK_Y + POOP_TIER_UP ? 'poop' : 'main';
   if (under !== w.under || tier !== w.tier) {
     w.under = under; w.tier = tier;
     sim.boxes = dockBoxes(sim.cfg, w);
@@ -130,13 +151,18 @@ export function dockGround(sim) {
 
 /** Live collision: the plan's walls, rails and named props - all always solid; nothing swaps by floor on the dock (the stage under the pier and the deck are reached by their own ramps, not a door) - and the Spouter-Inn's two door leaves at the angle they stand at this frame (the dock round: solid shut, swinging and open, as the castle's are). */
 export function dockBoxes(cfg, w) {
+  if (w && w.tier === 'sea') return [...cfg.boxes.filter((b) => SEA_KINDS.includes(b.kind)), ...SEA_SOLIDS]; // dock-swim: at the water's level
   const poop = !!w && w.tier === 'poop';
-  const out = cfg.boxes.filter((b) => (poop ? !(typeof b.kind === 'string' && b.kind.startsWith('cabin')) : !POOP_ONLY.includes(b.kind)));
+  const landing = !!w && w.tier === 'landing'; // dock-swim (dockmap.js LANDING_PILES)
+  const out = cfg.boxes.filter((b) => (poop ? !(typeof b.kind === 'string' && b.kind.startsWith('cabin')) : !POOP_ONLY.includes(b.kind)) && !(landing && pierTopOnly(b)));
+  if (landing) out.push(...LANDING_PILES);
   tavernLeafBoxes(w && w.door ? w.door.angle || 0 : 0, out);
   if (!poop) cabinLeafBoxes(w && w.cabinDoor ? w.cabinDoor.angle || 0 : 0, out); // the cabin's doors stand under the poop's deck: nothing of them is in the way up there
   return out;
 }
 const POOP_TIER_UP = 1.3; // metres over the main deck: past this the warden is on the poop's level (the forecastle is 1.2 m up and is not)
+/** dock-swim: the plan's own kinds that stand down into the water (the Pequod's sides, the inn's walls); the rest stand on the planks. */
+const SEA_KINDS = Object.freeze(['hull', 'wall']);
 
 /**
  * The Spouter-Inn's door (the dock round; the owner: "as i walk up", "small bounce"). The leaves open by themselves
@@ -177,9 +203,8 @@ function swingDoor(w, key, id, L, near, dt, events) {
 
 function seatTitle(sim) {
   const { cfg, waves: w } = sim;
-  sim.weapon = createWeapon(cfg, cfg.weapons.carbine);
-  sim.holster = null;
-  sim.rack = [];
+  // the bare hands in hand, the carbine slung on the warden's back (the owner, 2026-11-30): he walks the quay bare-handed
+  seatCarried(sim, [createWeapon(cfg, cfg.weapons.fist), createWeapon(cfg, cfg.weapons.carbine)]);
   sim.player.health = cfg.titleKit.health;
   w.log = ['dockArrive'];
   w.kit = 'slung';
@@ -193,16 +218,38 @@ export function arrive(sim, carry) {
   return [];
 }
 
-/** Drops the carbine from hand at signing on (R3): only the harpoon is ever carried again. */
+/** Drops the carbine at signing on (R3): the hands and the harpoon are carried on; the next on Q comes to hand if the carbine was in it. */
 function stowCarbine(sim) {
-  sim.weapon = sim.rack && sim.rack.length ? sim.rack[0] : sim.weapon;
-  if (sim.weapon && sim.weapon.name === 'carbine') sim.weapon = null;
-  sim.holster = null;
-  sim.rack = [];
+  seatCarried(sim, carried(sim).filter((x) => x && x.name !== 'carbine'));
+  if (!sim.weapon) seatCarried(sim, [createWeapon(sim.cfg, sim.cfg.weapons.fist)]);
   sim.waves.kit = 'stowed';
 }
 
+/** The contest iron to hand at Ned's word: any earlier contest iron goes back to the rack; the hands (and the carbine, slung) stay carried. */
+function contestIronToHand(sim) {
+  const rest = carried(sim).filter((x) => x && x.name !== 'harpoon');
+  seatCarried(sim, rest.length ? rest : [createWeapon(sim.cfg, sim.cfg.weapons.fist)]);
+  carryFist(sim);
+  const iron = createWeapon(sim.cfg, sim.cfg.weapons.harpoon);
+  carryWeapon(sim, iron); // at its place on Q (cfg.weaponOrder)
+  swapWeapon(sim, 'harpoon');
+  iron.cooldown = 0; // put in hand by Ned, not drawn: ready at once, as it always was
+}
+
+/** The contest won: the hands come up and Queequeg's harpoon goes on the warden's back, drawn on Q (or key 7 back to the hands). */
+function harpoonToBack(sim, events) {
+  carryFist(sim);
+  if (sim.weapon && sim.weapon.name !== 'fist' && swapWeapon(sim, 'fist')) events.push({ type: 'swap', weapon: sim.weapon.name });
+}
+
 // ---- focus (what E would act on) -------------------------------------------------------------
+
+/**
+ * The clippings round (the owner, 2026-11-30: "it is hard to find the newspaper clipping and to get teh read cta to flash"): a
+ * clipping is offered from a little further than the interact reach (3 m, not 2.3) and in a wider cone (cosine 0.7, 46 degrees
+ * either side, not 37). Scoring is unchanged, so of two candidates the one nearer the middle of the view still wins.
+ */
+const CLIPPING_REACH = 3; const CLIPPING_CONE = 0.7;
 
 /** The knot board's middle: the pegs' own (dockmap.js KNOT_PEGS), what focusOf scores them from. */
 const KNOT_MIDDLE = Object.freeze({ x: KNOT_PEGS.reduce((a, p) => a + p.x, 0) / KNOT_PEGS.length, z: KNOT_PEGS.reduce((a, p) => a + p.z, 0) / KNOT_PEGS.length });
@@ -223,6 +270,9 @@ export function focusOf(sim) {
   if (!w || pl.dead || w.scene) return null;
   const haul = boatHaulFocus(w);
   if (haul) return haul; // sea-3 log-nautilus: while the iron stands in the log's boat, E hauls her in, whatever else is near
+  const pull = standHaulFocus(w);
+  if (pull) return pull; // harpoon-collide: while the iron stands in a wall, a post or a hull, E hauls it home, whatever else is near
+  if (wetAt(pl.x, pl.z, pl.y)) return ladderFocus(sim); // dock-swim: in the water the one other thing E acts on is a ladder before him (read from where he is, as the floors are)
   const ic = cfg.interact;
   let best = null;
   let bestD = Infinity;
@@ -234,11 +284,11 @@ export function focusOf(sim) {
   // `near` (the knot board round): a cluster's own middle. Its members are scored from the warden's distance to that middle,
   // so among them the one nearest the middle of his view wins (the peg the crosshair is on), not the one nearest him; with
   // each peg's own distance, aimed at an outer knot from 1.5 m before the board, the next one in won.
-  const consider = (cand, x, z, reach, near = null) => {
+  const consider = (cand, x, z, reach, near = null, cone = ic.cone) => {
     const dx = x - pl.x; const dz = z - pl.z; const d = Math.hypot(dx, dz);
     if (d > reach) return;
     const cos = d < 0.25 ? 1 : (dx * fx + dz * fz) / d;
-    if (cos < ic.cone) return;
+    if (cos < cone) return;
     const score = (near ? Math.hypot(near.x - pl.x, near.z - pl.z) : d) * (2 - cos);
     if (score >= bestD) return;
     bestD = score;
@@ -254,11 +304,11 @@ export function focusOf(sim) {
   if (open && zone === 'quay') { const dx = CHANDLER.x - pl.x; const dz = CHANDLER.z - pl.z; const d = Math.hypot(dx, dz); if (d < 0.25 || (dx * fx + dz * fz) / d >= CHANDLER_CONE) consider({ kind: 'chandler', verb: 'speak' }, CHANDLER.x, CHANDLER.z, CHANDLER_REACH); }
   if (w.stage < 2) {
     for (const peg of KNOT_PEGS) consider({ kind: 'knot', verb: 'take', name: peg.name }, peg.x, peg.z, ic.reach, KNOT_MIDDLE);
-    for (const spot of LAY_SPOTS) consider({ kind: 'lay', verb: 'take', key: spot.key }, spot.x, spot.z, ic.reach);
+    for (const spot of LAY_SPOTS) if (spot.key !== w.proofs.lay) consider({ kind: 'lay', verb: 'take', key: spot.key }, spot.x, spot.z, ic.reach); // (the tavern-fiddler round: the ticket held is gone from the spike, so it is not offered there)
   }
   for (const c of CLIPPINGS) {
     if (w.proofs.clippings.includes(c.key)) continue;
-    consider({ kind: 'clipping', verb: 'read', key: c.key }, c.x, c.z, ic.reach);
+    consider({ kind: 'clipping', verb: 'read', key: c.key }, c.x, c.z, CLIPPING_REACH, null, CLIPPING_CONE); // (the clippings round) a little further and wider than the rest
   }
   // (the follow-up, the Opus hand-off: at the cabin's doors, looking at them or in, he was offered over the warden's head, and the
   // prompt read as the doors'.) Peleg is the one speaker on another level. On the poop (and the upper half of its stairs) the rule
@@ -356,28 +406,99 @@ function signOn(sim, events) {
   events.push({ type: 'kitStowed' });
 }
 
+/**
+ * (contest-ned, the owner 2026-11-30, about 21:20 PST: "when shooting harpoons with ned he should take teh first turn each
+ * round and miss on the the last one") a round opens on Ned's turn, seen: he turns to the sea, winds, throws, and his iron
+ * flies its arc to the round's cask (stepNedTurn). His result is the same fixed table (cfg.contest.nedHits: hit, hit, miss),
+ * recorded when the iron lands, not when the round opens; the warden's turn opens a beat after that (openWardenTurn).
+ */
 function startNedRound(sim, events) {
   const { cfg, waves: w } = sim;
-  nedThrow(w.contest, cfg);
-  w.contestPhase = 'nedThrown';
   const i = w.contest.round;
-  const hit = !!w.contest.nedStuck[i];
-  w.nedIron = { round: i, hit };
-  events.push({ type: 'contestRound', round: i, who: 'ned', hit });
-  // each its own cue (sounds.js, dockcues.js; the owner's CF3a): barrelHit a wooden thunk, barrelMiss a splash, Ned's and the warden's alike
-  events.push(hit ? { type: 'barrelHit', who: 'ned', round: i } : { type: 'barrelMiss', who: 'ned', round: i, on: 'sea' });
+  w.contestPhase = 'nedThrowing';
+  w.nedTurn = { round: i, hit: !!cfg.contest.nedHits[i], phase: 'turn', t: 0, flight: null };
+  if (i > 0) noticeKey(sim, 'nedThrows', events); // (round 1 opens with contestIron's notice, and the warden is facing Ned: he just spoke to him)
   // (ned2's "Fair throw" also covers Ned's own good first throws, visually.) The newest line wins and lines never stack, so said
   // here it replaced ned1 in the very step ned1 was spoken, and Ned's challenge was never seen: it follows ned1 now (stepDock).
   if (i === 0) { if (w.line && w.line.key === 'ned1') w.lineAfter = { who: 'ned', key: 'ned2', after: 'ned1' }; else speak(sim, 'ned', 'ned2', events); }
 }
 
+/** (contest-ned) The seconds each step of Ned's turn lasts (cfg.contest.ned), the flight's by round. */
+function nedTurnSpan(cfg, turn) {
+  const N = cfg.contest.ned;
+  if (turn.phase === 'turn') return N.turnS;
+  if (turn.phase === 'wind') return N.windS;
+  if (turn.phase === 'throw') return N.throwS;
+  if (turn.phase === 'flight') return turn.flight.T;
+  return N.beatS; // 'landed'
+}
+
+/**
+ * (contest-ned) One frame of Ned's turn: each step takes its own time and what is left of dt carries into the next, so a
+ * long frame cannot stretch or skip one (the iron is released, and lands, on the step it is due).
+ */
+function stepNedTurn(sim, dt, events) {
+  const { cfg, waves: w } = sim;
+  if (w.contestPhase !== 'nedThrowing' || !w.nedTurn) return;
+  const turn = w.nedTurn; let left = Math.max(0, dt || 0);
+  for (let guard = 0; guard < 6 && w.nedTurn === turn; guard++) {
+    const span = nedTurnSpan(cfg, turn); const use = Math.min(left, span - turn.t);
+    turn.t += use; left -= use;
+    if (turn.t < span - 1e-9) return;
+    turn.t = 0;
+    if (turn.phase === 'turn') turn.phase = 'wind';
+    else if (turn.phase === 'wind') turn.phase = 'throw';
+    else if (turn.phase === 'throw') releaseNedIron(sim, events, left);
+    else if (turn.phase === 'flight') landNedIron(sim, events);
+    else openWardenTurn(sim, events);
+  }
+}
+
+/** (contest-ned) Where Ned's iron goes in for this round: the round's cask as it will be when the iron gets there (NED_IRON). */
+function nedAim(cfg, round, hit, at) {
+  const b = barrelAt(round, at, cfg); const o = hit ? NED_IRON.hit : NED_IRON.miss;
+  return { x: b.x + o.dx, y: hit ? b.y + o.dy : Math.min(b.y + o.dy, SEA_Y + 0.1), z: b.z + o.dz };
+}
+
+/** (contest-ned) The iron leaves Ned's hand, over his shoulder on the side toward the cask, on an arc to where it goes in. */
+function releaseNedIron(sim, events, late) {
+  const { cfg, waves: w } = sim; const turn = w.nedTurn; const N = cfg.contest.ned;
+  const T = N.flight[turn.round] || N.flight[N.flight.length - 1];
+  const to = nedAim(cfg, turn.round, turn.hit, sim.time + T - late);
+  const nx = to.x - PLACES.nedStand.x; const nz = to.z - PLACES.nedStand.z; const n = Math.hypot(nx, nz) || 1;
+  const from = { x: PLACES.nedStand.x + (nx / n) * 0.3, y: N.handY, z: PLACES.nedStand.z + (nz / n) * 0.3 };
+  turn.flight = { from, to, T, g: N.gravity };
+  turn.phase = 'flight';
+  events.push({ type: 'contestRound', round: turn.round, who: 'ned', x: from.x, y: from.y, z: from.z }); // his throw's rush (dockcues.js)
+}
+
+/** (contest-ned) Ned's iron lands: his result is recorded now, his iron stands (or floats) where it went in, and its cue sounds. */
+function landNedIron(sim, events) {
+  const { cfg, waves: w } = sim; const turn = w.nedTurn;
+  nedThrow(w.contest, cfg);
+  const i = turn.round; const hit = !!w.contest.nedStuck[i];
+  w.nedIron = { round: i, hit };
+  turn.phase = 'landed';
+  const at = turn.flight.to;
+  // each its own cue (sounds.js, dockcues.js; the owner's CF3a): barrelHit a wooden thunk, barrelMiss a splash, Ned's and the warden's alike
+  events.push(hit ? { type: 'barrelHit', who: 'ned', round: i, x: at.x, y: at.y, z: at.z } : { type: 'barrelMiss', who: 'ned', round: i, on: 'sea', x: at.x, y: at.y, z: at.z });
+  if (!hit) speak(sim, 'ned', 'nedWide', events); // (contest-ned, for the owner's review) his grunt at the miss
+}
+
+/** (contest-ned) A beat after Ned's iron lands, the warden's turn opens: fire may throw now. */
+function openWardenTurn(sim, events) {
+  const w = sim.waves;
+  w.nedTurn = null;
+  w.contestPhase = 'nedThrown';
+  noticeKey(sim, 'yourThrow', events);
+}
+
 function startContestAt(sim, events) {
   const { waves: w } = sim;
   startContest(w.contest);
+  w.nedIron = null; // (contest-ned) a restarted contest: fresh barrels, and Ned's iron is in his hand again
   w.harpoon = { ...w.harpoon, held: 'contest' };
-  sim.weapon = createWeapon(sim.cfg, sim.cfg.weapons.harpoon);
-  sim.holster = null;
-  sim.rack = [];
+  contestIronToHand(sim);
   speak(sim, 'ned', 'ned1', events);
   noticeKey(sim, 'contestIron', events);
   startNedRound(sim, events);
@@ -392,6 +513,7 @@ export function interact(sim, focus, events) {
     return;
   }
   if (focus.kind === 'peleg') { speakPeleg(sim, events); return; }
+  if (focus.kind === 'ladder') { w.ladderAuto = { id: focus.id, left: LADDER_AUTO_S }; return; } // dock-swim: E climbs it (dockMove drives the climb)
   if (focus.kind === 'chandler') { speakChandler(sim, events); return; }
   if (focus.kind === 'ned') {
     if (w.contest.active) return; // a round is already live: fire throws, Speak does nothing mid-round
@@ -430,6 +552,7 @@ export function interact(sim, focus, events) {
     if (!w.harpoon.haul) startHaul(w.harpoon, cfg.boatHaul.time);
     return;
   }
+  if (focus.kind === 'iron') { haulStanding(sim); return; } // harpoon-collide
   if (focus.kind === 'glass') {
     if (focus.verb === 'raiseGlass') { raiseGlass(w.glass); events.push({ type: 'glassUp' }); return; }
     if (focus.verb === 'lowerGlass') { lowerGlass(w.glass); return; }
@@ -452,6 +575,9 @@ function bumpProofsIdle(sim, progressed) {
 export function fireHarpoon(sim, events) {
   const { cfg, player: pl, waves: w } = sim;
   if (w.harpoon.flight || w.harpoon.haul || w.contestPhase === 'struck') return false; // (struck: the iron still stands where it struck)
+  if (w.contestPhase === 'nedThrowing') return false; // (contest-ned) Ned's turn comes first: fire is refused until his iron has landed
+  if (w.swim || wetAt(pl.x, pl.z, pl.y)) return false; // dock-swim: in the water or on a ladder's rungs both hands are busy: fire does nothing
+  if (ironStanding(w)) return false; // harpoon-collide: there is one iron, and it stands in a solid; the prompt reads "Haul"
   if (w.harpoon.held === 'contest' && !within(pl, PLACES.contestMark.x, PLACES.contestMark.z, MARK_RADIUS)) return false; // off the mark: the round pauses
   const figures = pelegEtAl(sim);
   const a = aimHarpoon(pl, figures, cfg);
@@ -495,6 +621,7 @@ function pelegEtAl(sim) {
   const list = [PLACES.gangwayFoot, PLACES.pelegSeat];
   if (w.contest.active) list.push({ x: PLACES.contestMark.x, z: PLACES.contestMark.z });
   if (w.mate) list.push({ x: w.mate.x, z: w.mate.z });
+  list.push(CHANDLER, TAVERN_BARKEEP); // harpoon-collide: the two men who stand in the collision as boxes; the iron never strikes them, so the arm is stayed
   return list;
 }
 
@@ -539,6 +666,7 @@ function stepHarpoonFlight(sim, dt, events) {
       return;
     }
   }
+  if (strikeSolid(sim, from, p, events)) return; // harpoon-collide: the first solid along its path this frame
   if (ironDown(from ? from.y : Infinity, p)) {
     landHarpoon(w.harpoon, p, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
@@ -577,18 +705,169 @@ function closestOnSegment(a, b, c) {
   return { x: a.x + dx * k, y: a.y + dy * k, z: a.z + dz * k };
 }
 
+// ---- harpoon-collide: the iron meets solids, and stands in them ------------------------------------------------------
+/**
+ * The owner, 2026-11-30, about 21:25 PST: "the harpoon should be effected by collisions. if thrown at a wall it should stick
+ * to the wall until pulled pack". A flying iron is tested along its whole path a frame (solidkit.js firstBoxHit, the one
+ * kit's swept segment) against every solid (ironSolids), after the contest's cask, the log's boat and the Nautilus, and
+ * before the ground and the sea (ironDown). In an upright solid it stands: its point STAND.embed past the face along its
+ * flight, at its flight's angle, with the stick's thunk, until E hauls it home (standHaulFocus: "Haul"). While it stands no
+ * second iron is thrown (there is one). It is hauled home by itself after STAND.max seconds, or as soon as the warden is
+ * STAND.far metres from it, so it is never lost. In a door leaf it rides the leaf (stepStanding). The decks are the ship's
+ * ground: an iron that comes down on one lands as on the quay, and is hauled home as before.
+ * embed: metres the point goes in. max, far: the auto-haul. taut: seconds the line draws taut before the iron comes away
+ * (harpoonview.js reads it). speed: metres a second it comes home on the line after that, between haul.min and haul.max seconds.
+ */
+export const STAND = Object.freeze({ embed: 0.04, max: 20, far: 25, taut: 0.5, speed: 8, haul: Object.freeze({ min: 0.6, max: 2.5 }) });
+const IRON_SKIP = new Set(['edge', 'chandler', 'barkeep']); // the plan's boundary is never drawn; the two men are people, and the iron never strikes a person
+const SHIP_PROPS = Object.freeze({ mastBase: DECK_Y, tryworks: DECK_Y, mizzenMast: DECK_Y, foreMast: DECK_Y, tiller: POOP_Y, windlass: FC_Y, bell: FC_Y }); // the deck each stands on
+const SHIP_RAIL = 0.15 + 0.9; // the hull's planking stands 0.15 m over its deck and the rail's cap 0.9 m over that (engine/pequod.js WATERWAY, RAIL_H)
+const HULL_FOOT = SEA_Y - 0.6;
+const shipDeckAt = (z) => (z >= POOP_BREAK_Z ? POOP_Y : z <= FC_BREAK_Z ? FC_Y : DECK_Y);
+let ironStatic = null; let ironStaticOf = null;
+
+/**
+ * The boxes a flying iron strikes, in world heights: cfg.boxes (every level's at once: the iron is on no tier) read through
+ * the one kit's aabb, and the doors' leaves at their angles this frame (tavernLeafBoxes, cabinLeafBoxes, as dockBoxes). The
+ * collision list is flat (the warden's), so each box is stood at its real height here: the ship's props on their decks;
+ * the hull from under the water to its rail's cap, solid to its planking's top and the cap above (its rail is open between);
+ * the poop's breastwork and the cabin's bulkhead each on their own level; the masts to their heads; the decks themselves
+ * ('deckBody', the ship's ground). A rail ('rail') is struck where it is drawn (engine/dock.js: its posts every 1.8 m or
+ * less, its mid-rail and its cap), not in the air between. Never the plan's undrawn edges, and never a person.
+ */
+export function ironSolids(cfg, w) {
+  if (ironStaticOf !== cfg.boxes) { ironStatic = ironStaticBoxes(cfg.boxes); ironStaticOf = cfg.boxes; }
+  const out = ironStatic.slice();
+  tavernLeafBoxes(w && w.door ? w.door.angle || 0 : 0, out);
+  cabinLeafBoxes(w && w.cabinDoor ? w.cabinDoor.angle || 0 : 0, out);
+  return out;
+}
+
+function ironStaticBoxes(boxes) {
+  const out = [];
+  const lift = (b, y0, y1, kind = b.kind) => out.push({ ...aabb(b.minX, b.maxX, b.minZ, b.maxZ, y1, kind, y0), ...(b.id != null ? { id: b.id } : {}) });
+  for (const b of boxes) {
+    if (IRON_SKIP.has(b.kind)) continue;
+    if (b.kind === 'rail') { railParts(b, out); continue; }
+    if (b.kind === 'hull') {
+      if (b.minX < 3.55) continue; // the gangway's closed head: no hull there
+      const top = shipDeckAt(b.z) + 0.15;
+      lift(b, HULL_FOOT, top);
+      lift(b, shipDeckAt(b.z) + SHIP_RAIL - 0.1, shipDeckAt(b.z) + SHIP_RAIL, 'hullRail');
+      continue;
+    }
+    if (b.kind === 'breastwork') { lift(b, POOP_Y, POOP_Y + 1.0); continue; }
+    if (b.kind === 'cabinWall' && !(b.minY > 0)) { lift(b, DECK_Y, POOP_Y); continue; }
+    if (b.kind === 'break') { lift(b, DECK_Y, FC_Y + 1.0); continue; }
+    if (b.kind === 'ladder') { lift(b, DECK_Y, b.maxZ < -20 ? FC_Y : POOP_Y); continue; }
+    if (b.kind in SHIP_PROPS) { lift(b, SHIP_PROPS[b.kind], SHIP_PROPS[b.kind] + b.h); continue; }
+    out.push(b); // the quay's and the inn's, at y 0; and the cabin's, already at its deck
+  }
+  // the masts (engine/pequod.js: the main 12 m over the deck, the fore 11.2, the mizzen 10 over the poop)
+  for (const [m, top] of [[PLACES.mast, DECK_Y + 12], [PLACES.foreMast, DECK_Y + 11.2], [PLACES.mizzenMast, POOP_Y + 10]]) out.push(aabb(m.x - 0.25, m.x + 0.25, m.z - 0.25, m.z + 0.25, top, 'mast', DECK_Y));
+  // the decks: the main deck over her hull's footprint, the forecastle stepping in down the bow's taper, the poop's planking over the cabin
+  out.push(aabb(4, 14, FC_BREAK_Z, 0, DECK_Y, 'deckBody', HULL_FOOT));
+  for (const [x0, x1, z0, z1] of [[4.3, 13.7, -32.5, FC_BREAK_Z], [5.2, 12.8, -34.5, -32.5], [6.4, 11.6, -36.2, -34.5]]) out.push(aabb(x0, x1, z0, z1, FC_Y, 'deckBody', HULL_FOOT));
+  out.push(aabb(4, 14, POOP_BREAK_Z, 0, POOP_Y, 'deckBody', POOP_Y - 0.24));
+  return out;
+}
+
+/** A rail's parts where engine/dock.js draws them on its box: a 0.12 m post every 1.8 m or less, the mid-rail (0.5 to 0.58 m), the cap (its top 0.1 m). Pushed onto `out`. */
+function railParts(b, out) {
+  const alongX = b.maxX - b.minX >= b.maxZ - b.minZ;
+  const len = alongX ? b.maxX - b.minX : b.maxZ - b.minZ;
+  const cx = (b.minX + b.maxX) / 2; const cz = (b.minZ + b.maxZ) / 2;
+  const n = Math.max(1, Math.ceil(len / 1.8));
+  for (let i = 0; i <= n; i++) {
+    const t = (alongX ? b.minX : b.minZ) + Math.min(len - 0.06, Math.max(0.06, (len * i) / n));
+    const [px, pz] = alongX ? [t, cz] : [cx, t];
+    out.push(aabb(px - 0.06, px + 0.06, pz - 0.06, pz + 0.06, b.h - 0.08, 'railPost'));
+  }
+  const run = (y0, y1, half, kind) => out.push(alongX ? aabb(b.minX, b.maxX, cz - half, cz + half, y1, kind, y0) : aabb(cx - half, cx + half, b.minZ, b.maxZ, y1, kind, y0));
+  run(0.5, 0.58, 0.035, 'railMid');
+  run(b.h - 0.1, b.h, 0.08, 'railCap');
+  return out;
+}
+
+/** The first solid on the iron's path this frame, from `from` to `p`: it stands in it (or, on a deck, lands as on the ground). True when it struck. */
+function strikeSolid(sim, from, p, events) {
+  const { cfg, waves: w } = sim;
+  if (!from) return false;
+  const hit = firstBoxHit(from, p, ironSolids(cfg, w));
+  if (!hit) return false;
+  const dx = p.x - from.x; const dy = p.y - from.y; const dz = p.z - from.z; const L = Math.hypot(dx, dy, dz) || 1;
+  const dir = { x: dx / L, y: dy / L, z: dz / L };
+  if (hit.box.kind === 'deckBody') { // the ship's ground: as the quay's (ironDown), hauled home at once
+    landHarpoon(w.harpoon, hit.at, 'ground');
+    startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
+    return true;
+  }
+  const at = { x: hit.at.x + dir.x * STAND.embed, y: hit.at.y + dir.y * STAND.embed, z: hit.at.z + dir.z * STAND.embed };
+  standIn(w.harpoon, at, dir, hit.box);
+  if (hit.box.kind === 'leaf') w.harpoon.stands.rotY = leafRotY(w, hit.box);
+  events.push({ type: 'harpoonStick', x: at.x, y: at.y, z: at.z, kind: hit.box.kind });
+  return true;
+}
+
+/** True while the iron stands in a solid, not being hauled. */
+function ironStanding(w) {
+  return !!(w.harpoon.stands && w.harpoon.stands.target === 'solid' && !w.harpoon.haul);
+}
+
+/** E's haul of a standing iron, or null: offered wherever the warden is, while it stands. */
+function standHaulFocus(w) {
+  if (!ironStanding(w)) return null;
+  return { kind: 'iron', verb: 'haul', x: w.harpoon.stands.x, z: w.harpoon.stands.z };
+}
+
+/** Starts the haul of a standing iron: the line draws taut (STAND.taut), then it comes home at STAND.speed. */
+function haulStanding(sim) {
+  const { cfg, player: pl, waves: w } = sim; const st = w.harpoon.stands;
+  if (!ironStanding(w)) return false;
+  const d = Math.hypot(st.x - pl.x, st.y - (pl.y + cfg.player.eyeHeight), st.z - pl.z);
+  return startHaul(w.harpoon, STAND.taut + Math.max(STAND.haul.min, Math.min(STAND.haul.max, d / STAND.speed)));
+}
+
+/** The turn (three.js rotation.y) of the door leaf a box belongs to, at its door's angle now. */
+function leafRotY(w, box) {
+  const tavern = box.id === 'tavern';
+  const d = tavern ? w.door : w.cabinDoor; const a = d ? d.angle || 0 : 0;
+  return (tavern ? tavernLeafPose(box.side, a) : cabinLeafPose(box.side, a)).rotY;
+}
+
+/** One frame of a standing iron: in a leaf it rides the leaf about its hinge; it is hauled home by itself after STAND.max seconds, or once the warden is STAND.far metres off. */
+function stepStanding(sim, dt) {
+  const { player: pl, waves: w } = sim; const st = w.harpoon.stands;
+  if (!ironStanding(w)) return;
+  if (st.kind === 'leaf') {
+    const tavern = st.id === 'tavern'; const d = tavern ? w.door : w.cabinDoor; const a = d ? d.angle || 0 : 0;
+    const pose = tavern ? tavernLeafPose(st.side, a) : cabinLeafPose(st.side, a);
+    const turn = pose.rotY - st.rotY;
+    if (turn !== 0) {
+      const c = Math.cos(turn); const s = Math.sin(turn);
+      const ox = st.x - pose.hx; const oz = st.z - pose.hz;
+      st.x = pose.hx + ox * c + oz * s; st.z = pose.hz - ox * s + oz * c;
+      const ddx = st.dx * c + st.dz * s; const ddz = -st.dx * s + st.dz * c; st.dx = ddx; st.dz = ddz;
+      st.rotY = pose.rotY;
+    }
+  }
+  st.t += dt;
+  if (st.t >= STAND.max || Math.hypot(st.x - pl.x, st.z - pl.z) > STAND.far) haulStanding(sim);
+}
+
 /** The warden's iron has struck (a cask, or the sea): the result, its cue and the score now; the haul after STRUCK_STAND (stepStruck). */
 function finishWardenThrow(sim, hit, events, at) {
   const { waves: w } = sim;
   const round = w.contest.round;
-  // the cue's own event (CF3a): a thunk for a hit; for a miss a splash, or on the planks (`on: 'ground'`) the iron's old stick
-  events.push(hit ? { type: 'barrelHit', who: 'warden', round, x: at.x, y: at.y, z: at.z }
+  const split = splits(w.contest, hit); // (contest-ned) Ned's iron already stands in this cask: the warden's hit splits it
+  // the cue's own event (CF3a): a thunk for a hit (a split's heavier crack, `split: true`); for a miss a splash, or on the planks (`on: 'ground'`) the iron's old stick
+  events.push(hit ? { type: 'barrelHit', who: 'warden', round, x: at.x, y: at.y, z: at.z, split }
     : { type: 'barrelMiss', who: 'warden', round, x: at.x, y: at.y, z: at.z, on: zoneAt(at.x, at.z) ? 'ground' : 'sea' });
   const t = tally(w.contest);
   noticeText(sim, DOCK_NOTICE_TEMPLATES.score(t.ned, hit ? t.warden + 1 : t.warden), events);
-  wardenThrow(w.contest, hit);
+  wardenThrow(w.contest, hit, sim.time);
   w.contestPhase = 'struck';
-  w.struck = { left: STRUCK_STAND, round, hit, at: sim.time };
+  w.struck = { left: STRUCK_STAND, round, hit, at: sim.time, split, fall: 0 };
 }
 
 /** While a struck iron stands: in a cask it rides the cask's bob and drift (contest.barrelAt); then the line hauls it home. */
@@ -600,6 +879,7 @@ function stepStruck(sim, dt) {
     const a = barrelAt(s.round, s.at, cfg); const b = barrelAt(s.round, sim.time, cfg);
     st.x += b.x - a.x; st.y += b.y - a.y; st.z += b.z - a.z;
     s.at = sim.time;
+    if (s.split) fallFromSplit(s, st, dt);
   }
   s.left -= dt;
   if (s.left > 0) return;
@@ -608,32 +888,199 @@ function stepStruck(sim, dt) {
   startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
 }
 
+/**
+ * (contest-ned) A split cask lets go of the warden's iron: it drops into the sea between the halves (from rest under 9.8 m/s^2)
+ * and lies at the surface, in reach of its line, until the haul brings it home as any struck iron's does.
+ */
+const SPLIT_FLOAT_Y = SEA_Y - 0.05;
+function fallFromSplit(s, st, dt) {
+  const v0 = 9.8 * s.fall; s.fall += Math.max(0, dt || 0);
+  st.y = Math.max(SPLIT_FLOAT_Y, st.y - (v0 + 4.9 * Math.max(0, dt || 0)) * Math.max(0, dt || 0));
+  st.fallen = st.y <= SPLIT_FLOAT_Y + 1e-9;
+}
+
 // ---- water, the scare, the hint ladder --------------------------------------------------------
 
-function stepDunk(sim, dt, events) {
-  const { player: pl, waves: w } = sim;
-  w.dunkCool = Math.max(0, w.dunkCool - dt);
-  if (inWater(pl.x, pl.z) && w.dunkCool <= 0) {
-    pl.x = 0; pl.z = -2; pl.y = 0; pl.vy = 0; pl.grounded = true;
-    w.dunkCool = 1.0;
-    events.push({ type: 'dunk' });
-    noticeKey(sim, 'dockDunk', events);
+// ---- dock-swim: the water and its ladders (the owner, 2026-11-30, about 21:15 PST: "if you fall in off the dock the user should end
+// up in the water and have to swim to a laddr at the dock near where he fell in to climb out instead of respawining"). It was the
+// dunk: a warden in the water was set back on the quay at once. Now he falls into the sea and swims to a ladder (dockmap.js
+// LADDERS) and climbs out. The floor under him (dockFloor), what stops him (dockBoxes 'sea'), his pace and no jump (dockGait),
+// the climb's pace (dockMove), and what is underfoot (dockSurface) are all read from his position, as the floors are (A3).
+
+/**
+ * The swim's numbers. speed: metres a second through the water (a steady breaststroke; sprint does nothing). climb: metres a
+ * second up or down a ladder (the yard's ladders are 1.6; these are wet and slower, so the climb reads). bob: metres up and
+ * down about SWIM_EYE, over bobPeriod seconds. dip: how far the eye goes down after a fall in (to 0.03 m over the surface)
+ * and dipTime the seconds it takes to come back up: the camera's plunge. splash: seconds the ring on the water is drawn
+ * (engine/dockladders.js). push: metres a second the open harbour's edge (SWIM_BOUND) pushes back, at `soft` metres past it.
+ */
+export const SWIM = Object.freeze({ speed: 1.8, climb: 1.2, bob: 0.04, bobPeriod: 2.6, dip: 0.12, dipTime: 0.9, splash: 1.4, push: 1.8, soft: 1.5 });
+/** Seconds E's climb may run before it gives up (the longest climb, the quay's 4.6 m, takes under 4). */
+const LADDER_AUTO_S = 8;
+/** How far onto the planks E's climb walks him past the ladder's head before it lets go, metres. */
+const STEP_OFF = 0.45;
+
+/** The sea's floor for a swimmer: his feet where his eye is SWIM_EYE over the surface, riding the bob, and the plunge after a fall in. */
+export function swimFloor(sim) {
+  const eye = (sim.cfg && sim.cfg.player && sim.cfg.player.eyeHeight) || 1.65;
+  const s = sim.waves && sim.waves.swim;
+  const dip = s && s.dipT > 0 ? SWIM.dip * Math.sin(Math.PI * (1 - s.dipT / SWIM.dipTime)) : 0;
+  return SEA_Y + SWIM_EYE - eye + SWIM.bob * Math.sin((2 * Math.PI * (sim.time || 0)) / SWIM.bobPeriod) - dip;
+}
+
+/** sim.js movePlayer's gait hook: in the water (or on a ladder's rungs) the swim's pace and no jump; on the planks, none. */
+export function dockGait(sim) {
+  return sim.waves && sim.waves.swim ? SWIM_GAIT : null;
+}
+const SWIM_GAIT = Object.freeze({ speed: SWIM.speed, noJump: true });
+
+/** sim.js groundAt's surface hook: water in the sea, iron rungs on a ladder below its head, else the room's own surfaces. */
+export function dockSurface(sim, x, z) {
+  const y = sim.player ? sim.player.y : 0;
+  const L = ladderAt(x, z, y);
+  if (L && wetAt(x, z, y)) return y > swimFloor(sim) + 0.05 ? RUNGS : WATER_UNDER;
+  if (!L && seaAt(x, z)) return WATER_UNDER;
+  return surfaceAt(sim, x, z);
+}
+const WATER_UNDER = Object.freeze({ material: 'pool', family: 'wet' });
+const RUNGS = Object.freeze({ material: 'ramp', family: 'metal' }); // the yard's ladder reads the same (climb.js climbSurface)
+
+/** Metres out from a ladder's head toward the sea at (x, z) (0 or less on the planks). */
+const ladderOut = (L, x, z) => ((L.axis === 'x' ? x : z) - L.head) * L.dir;
+
+/** True while the warden's middle at (x, z) is on a ladder's rungs: on its stair, above the swimmer's floor and below its top. */
+function onRungs(sim, L, x, z) {
+  if (!L || !inLadder(L, x, z)) return false;
+  const h = ladderHeight(L, x, z);
+  return h < L.top - 1e-6 && h > swimFloor(sim) + 1e-6;
+}
+/** True while a grounded warden at pl is on the landing's stair or stepping onto its slope at (nx, nz): standing on its surface (not walking under it) with its slope here or there. */
+function onLandingStair(pl, nx, nz) {
+  const st = UNDER_PIER.stair; const r = st.rect;
+  const inR = (x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+  const slope = (x, z) => { const h = stairHeight(st, x, z); return h < st.top - 1e-6 && h > UNDER_PIER.floor + 1e-6; };
+  if (!inR(pl.x, pl.z) && !inR(nx, nz)) return false;
+  if (inR(pl.x, pl.z) && pl.y < stairHeight(st, pl.x, pl.z) - 0.05) return false; // under it, on the landing
+  return (inR(pl.x, pl.z) && slope(pl.x, pl.z)) || (inR(nx, nz) && slope(nx, nz));
+}
+const inLadder = (L, x, z) => x >= L.rect.minX && x <= L.rect.maxX && z >= L.rect.minZ && z <= L.rect.maxZ;
+
+/**
+ * sim.js movePlayer's move hook (the dock): the move by `delta`, at the climb's pace on a ladder's rungs (climb.js ladderLimit:
+ * the ground covered for SWIM.climb metres a second of rise, as the yard's ladders), E's climb driven in toward the head and
+ * on onto the planks, the kit's own moveCircle against this tier's boxes, and in the water a gentle push back from the
+ * open harbour's edge. Returns true on a collision.
+ */
+export function dockMove(sim, pl, delta, radius, grounded, dt) {
+  const { cfg, waves: w } = sim;
+  let dx = delta.x; let dz = delta.z;
+  const auto = w.ladderAuto && LADDERS.find((L) => L.id === w.ladderAuto.id);
+  if (auto) {
+    const ux = auto.axis === 'x' ? -auto.dir : 0; const uz = auto.axis === 'z' ? -auto.dir : 0; // in toward the head
+    const along = auto.axis === 'x' ? pl.x : pl.z; const past = (along - (auto.head - auto.dir * STEP_OFF)) * -auto.dir;
+    w.ladderAuto.left -= dt;
+    if (dx * ux + dz * uz < -1e-9 || past >= 0 || w.ladderAuto.left <= 0 || !grounded) w.ladderAuto = null; // backed off, stepped off onto the planks, or gave out
+    else {
+      const side = (auto.axis === 'x' ? pl.z : pl.x) - auto.along; const step = Math.max(SWIM.speed, cfg.player.walkSpeed * 0.5) * dt;
+      dx = ux * step - (auto.axis === 'z' ? side : 0) * Math.min(1, 4 * dt);
+      dz = uz * step - (auto.axis === 'x' ? side : 0) * Math.min(1, 4 * dt);
+    }
   }
+  if (grounded) {
+    const L = ladderAt(pl.x, pl.z, pl.y) || ladderAt(pl.x + dx, pl.z + dz, pl.y);
+    // the pace of the steeper of the stairs he is on and steps onto (the rungs, or the step over the edge), as the yard's ladders
+    // (not for a swimmer in under the rungs' overhang, out of a step's reach: he swims at his own pace)
+    const under = !!L && inLadder(L, pl.x, pl.z) && ladderOut(L, pl.x, pl.z) > 0 && ladderHeight(L, pl.x, pl.z) > pl.y + STEP_UP;
+    const stairs = [];
+    if (L && !under && onRungs(sim, L, pl.x, pl.z)) stairs.push(ladderStair(L, pl.x, pl.z));
+    if (L && !under && onRungs(sim, L, pl.x + dx, pl.z + dz)) stairs.push(ladderStair(L, pl.x + dx, pl.z + dz));
+    if (!stairs.length && onLandingStair(pl, pl.x + dx, pl.z + dz)) stairs.push(UNDER_PIER.stair); // the landing's own steep stair, at the same pace
+    if (stairs.length) {
+      const len = Math.hypot(dx, dz); const max = Math.min(...stairs.map((st) => ladderLimit(null, st, dt, SWIM.climb)));
+      if (len > max) { dx *= max / len; dz *= max / len; }
+    }
+    // in the water, a ladder's rungs out of a step's reach overhead are as solid as its face: he swims round to its foot (each axis alone, so he slides)
+    if (w.swim) {
+      const hereH = (L2) => (inLadder(L2, pl.x, pl.z) ? ladderHeight(L2, pl.x, pl.z) : -Infinity);
+      const high = (nx, nz) => { const L2 = ladderAt(nx, nz, pl.y); if (!L2 || ladderOut(L2, nx, nz) <= 0) return false; const h = ladderHeight(L2, nx, nz); return h > pl.y + STEP_UP && h > hereH(L2) + 1e-9; }; // (in under them, never out)
+      if (high(pl.x + dx, pl.z + dz)) { if (!high(pl.x + dx, pl.z)) dz = 0; else if (!high(pl.x, pl.z + dz)) dx = 0; else { dx = 0; dz = 0; } }
+    }
+  }
+  const hit = moveCircle(pl, { x: dx, z: dz }, radius, sim.boxes, cfg.arena.half);
+  if (w.swim) holdInHarbour(pl, dt);
+  return hit;
+}
+
+/** The open harbour's edge (SWIM_BOUND): past it the sea pushes a swimmer back, gently, harder the farther out (SWIM.push at SWIM.soft metres past it). */
+function holdInHarbour(pl, dt) {
+  const B = SWIM_BOUND;
+  const back = (over) => Math.min(over, SWIM.push * Math.min(1, over / SWIM.soft) * dt);
+  if (pl.x < B.minX) pl.x += back(B.minX - pl.x);
+  if (pl.x > B.maxX) pl.x -= back(pl.x - B.maxX);
+  if (pl.z < B.minZ) pl.z += back(B.minZ - pl.z);
+}
+
+/** The ladder E would climb: one whose foot is within reach and before him (the cone), while he is in the water at its foot (not already on its rungs). */
+function ladderFocus(sim) {
+  const { cfg, player: pl } = sim;
+  if (ladderAt(pl.x, pl.z, pl.y) && pl.y > swimFloor(sim) + 0.1) return null; // on the rungs: forward climbs
+  const fx = -Math.sin(pl.yaw); const fz = -Math.cos(pl.yaw); const ic = cfg.interact;
+  let best = null; let bestD = Infinity;
+  for (const L of LADDERS) {
+    const x = L.axis === 'x' ? L.rungs : L.along; const z = L.axis === 'z' ? L.rungs : L.along;
+    const dx = x - pl.x; const dz = z - pl.z; const d = Math.hypot(dx, dz);
+    if (d > ic.reach || (d > 0.25 && (dx * fx + dz * fz) / d < ic.cone) || d >= bestD) continue;
+    bestD = d; best = { kind: 'ladder', verb: 'climb', id: L.id, x, z };
+  }
+  return best;
 }
 
 /**
- * sea-3 log-nautilus (the owner, 2026-11-30: "the nautils scare is too quick. it shoud be impressive more so than the
- * jumpscare ... an impressive view while the usere is faced that way and given time to wonder what it is"): the
- * Nautilus is a slow reveal now, not a jump scare (docs/features/sea-3-nautilus-reveal/beat-sheet.md). After the log it
- * arms; after cfg.scare.delayAfterLog seconds of calm it waits for the warden's look: it begins only when he stands on
- * the pier's top, the landing or the quay's edge (revealStand; the quay's edge since sea-3 fix-b) and his look (pitch and
- * all, within cfg.scare.lookCone degrees) takes in a reveal point in open water (placeReveal). Until then, every cueEvery seconds from cueAfter, a soft cue invites him (nautilusStir:
- * the gulls go quiet and lift away, a groan through the piles); nothing is in the water behind his back. Then the
- * phases run on their own clock, whatever he does: hint, rise, hold, sink (cfg.scare's seconds), and it is played.
- * waves.scare: { armed, played, t (seconds since armed), phase (null | 'wait' | 'hint' | 'rise' | 'hold' | 'sink' |
- * 'done'), phaseT, x, z (the reveal point: where it is drawn and what a thrown iron is tested against), nx, nz (its
- * nose's heading, fixed when it begins), surfaceT (seconds left on the surface: > 0 through rise, hold and sink, so the
- * monster hit and the gulls read it as they did), cues, nextCue, stirred (the invitation or the reveal has begun) }.
+ * dock-swim: one frame of the water. While the warden is in it or on a ladder's rungs (dockmap.js wetAt) waves.swim holds:
+ * the first frame he is afloat after a fall (he was in the air) is the splash: the 'dunk' event (its own cue, dockcues.js),
+ * the dockDunk notice (once a second at most), the ring on the water and the camera's plunge (swimFloor's dip). Climbed down
+ * into it, he goes in quietly. Both hands are busy (the climb pose: nothing in hand, fire does nothing). Out on the planks,
+ * the swim is over: waves.swim is null again and the pose is dropped.
+ */
+function stepSwim(sim, dt, events) {
+  const { player: pl, waves: w } = sim;
+  w.dunkCool = Math.max(0, w.dunkCool - dt);
+  if (!wetAt(pl.x, pl.z, pl.y)) {
+    if (w.swim) { w.swim = null; pl.climbing = false; }
+    return;
+  }
+  const s = w.swim || (w.swim = { t: 0, air: false, afloat: false, dipT: 0, splash: null });
+  s.t += dt;
+  s.dipT = Math.max(0, s.dipT - dt);
+  if (s.splash) { s.splash.t += dt; if (s.splash.t >= SWIM.splash) s.splash = null; }
+  const afloat = pl.grounded && pl.y <= swimFloor(sim) + 0.05; // (on the rungs he is over the water's floor)
+  if (!pl.grounded) s.air = true;
+  if (afloat && !s.afloat && s.air) {
+    s.dipT = SWIM.dipTime; s.splash = { x: pl.x, z: pl.z, t: 0 };
+    events.push({ type: 'dunk' });
+    if (w.dunkCool <= 0) { noticeKey(sim, 'dockDunk', events); w.dunkCool = 1.0; }
+  }
+  if (afloat) s.air = false;
+  s.afloat = afloat;
+  pl.climbing = true; // in the water or on the rungs: nothing in hand (the viewmodel's ladder dip, sim.js's fire)
+}
+
+/**
+ * sea-3 nautilus-now (the owner, 2026-11-30, about 21:35 PST: "the nautilis shoudl start bubbling immediatel after the log is
+ * pulled in and make loud splashing sounds to get teh users attention. it can come up long after a user has looked away.
+ * there should be no pause between landing the log an dseeing the sub"). The Nautilus no longer waits for calm or for the
+ * warden's look. The step that lands the log (proofs.log) arms it and places it at once (placeRevealNow: placeReveal's
+ * open water, the boat or a pile for scale, from where he stands, his own look first) and the hint begins: the boil, a
+ * widening patch of boiling water and spray with loud splashing at the spot (nautilusBoil, at its x and z), cfg.scare.hint
+ * seconds. Then the rise, the hold and the sink run on their own clock, whatever he does. The hold rule (revealHoldLength):
+ * if he has not looked at her (revealLooked) by the hold's cfg.scare.hold seconds, counting from the rise's start, the hold
+ * runs on until cfg.scare.afterLook seconds after his first look, never past cfg.scare.holdMax seconds. (It was: 2.5 s of
+ * calm, then a wait for his look from a stand, with a soft invitation every 20 s.)
+ * waves.scare: { armed, played, t (seconds since armed), phase (null | 'hint' | 'rise' | 'hold' | 'sink' | 'done'), phaseT,
+ * x, z (the reveal point: where it is drawn and what a thrown iron is tested against), nx, nz (its nose's heading, fixed
+ * when it begins), surfaceT (seconds left on the surface: > 0 through rise, hold and sink, so the monster hit and the gulls
+ * read it as they did), stirred (it has begun: the gulls go quiet), seenAt (seconds into the hold of his first look since
+ * the rise began, 0 when it was in the rise; null until then), holdLen (the hold's seconds as the rule sets them now) }.
  */
 export const REVEAL_PHASES = Object.freeze(['hint', 'rise', 'hold', 'sink']);
 const REVEAL_TURN = (20 * Math.PI) / 180; // its axis turned this far off square to the look, nose toward the warden: broadside, with the bow's depth
@@ -659,7 +1106,7 @@ export function placeReveal(pl, cfg) {
   const S = cfg.scare; const hl = S.length / 2 + 1; const hb = S.beam / 2 + 0.8;
   const step = (5 * Math.PI) / 180; const n = Math.round(((S.spread || 25) * Math.PI) / 180 / step);
   const eyeH = (cfg.player && cfg.player.eyeHeight) || 1.6;
-  let plain = null;
+  let plain = null; let withRef = null; let bowOnly = null;
   for (const d of [S.dist, S.dist + 3, S.dist - 3, S.dist + 6, S.dist + 9]) {
     for (let k = 0; k <= 2 * n; k++) {
       const a = pl.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
@@ -669,12 +1116,42 @@ export function placeReveal(pl, cfg) {
         const nx = side * lz * Math.cos(turn) - lx * Math.sin(turn); const nz = -side * lx * Math.cos(turn) - lz * Math.sin(turn);
         if (!bodyInOpenWater(x, z, nx, nz, hl, hb) || ![-1, -0.5, 0, 0.5, 1].every((u) => [-1, 1].every((v) => scareSeenFrom(pl, x + nx * u * hl - nz * v * hb, z + nz * u * hl + nx * v * hb)))) continue;
         const at = { x, z, nx, nz };
-        if (revealScaleRef(pl, at, S.length / 2, S.beam / 2, eyeH)) return at;
+        const ref = revealScaleRef(pl, at, S.length / 2, S.beam / 2, eyeH); const bow = revealBowSeen(pl, at, S.length / 2);
+        if (ref && bow) return at;
+        if (ref && !withRef) withRef = at;
+        if (bow && !bowOnly) bowOnly = at;
         if (!plain) plain = at;
       }
     }
   }
-  return plain;
+  return withRef || bowOnly || plain;
+}
+
+/**
+ * sea-3 r2-nautilus (the owner, F3a: "make the ram and pointed bow read from every stand"): true when the line from the
+ * warden to her ram's point (and to a point 3 m back along her bow) crosses none of the dock's solid blocks
+ * (REVEAL_KEEP_OUT) but the one he stands in, so the bow lies against open water and fog. From the quay's west end the
+ * inn's wall hid the bow of the place first found; placeReveal now prefers a place with both a scale reference and a
+ * seen bow, then a reference alone (N2a stands), then a seen bow alone, then the first plain place. Pure.
+ */
+export function revealBowSeen(pl, at, hl) {
+  const pts = [hl, hl - 3].map((u) => ({ x: at.x + at.nx * u, z: at.z + at.nz * u }));
+  const inside = (r, x, z) => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ;
+  for (const r of REVEAL_KEEP_OUT) {
+    if (inside(r, pl.x, pl.z)) continue; // the block he stands on hides nothing he looks out over
+    for (const q of pts) if (segHitsRect(pl.x, pl.z, q.x, q.z, r)) return false;
+  }
+  return pts.every((q) => scareSeenFrom(pl, q.x, q.z));
+}
+/** True when the segment (x0, z0) to (x1, z1) passes through the open rectangle r (the slab method). */
+function segHitsRect(x0, z0, x1, z1, r) {
+  let t0 = 0; let t1 = 1; const dx = x1 - x0; const dz = z1 - z0;
+  for (const [p, d, lo, hi] of [[x0, dx, r.minX, r.maxX], [z0, dz, r.minZ, r.maxZ]]) {
+    if (Math.abs(d) < 1e-9) { if (p <= lo || p >= hi) return false; continue; }
+    let a = (lo - p) / d; let b = (hi - p) / d; if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 >= t1) return false;
+  }
+  return true;
 }
 
 /**
@@ -758,51 +1235,81 @@ export function revealStand(pl, cfg) {
 }
 const REVEAL_QUAY_EDGE_Z = -2; // the quay's seaward edge (dockmap.js ZONES quay)
 
-/** The reveal point the warden is looking at now, or null: he stands where revealStand allows, and the point lies within cfg.scare.lookCone of his look, pitch and all (the eye to the water there). */
-export function revealInView(sim) {
-  const { cfg, player: pl } = sim;
-  if (!revealStand(pl, cfg)) return null;
-  const at = placeReveal(pl, cfg);
-  if (!at) return null;
-  const L = lookOf(pl); const ey = (pl.y || 0) + cfg.player.eyeHeight;
-  const dx = at.x - pl.x; const dy = SEA_Y - ey; const dz = at.z - pl.z; const d = Math.hypot(dx, dy, dz);
-  const cos = (dx * L.x + dy * L.y + dz * L.z) / d;
-  return cos >= Math.cos((cfg.scare.lookCone * Math.PI) / 180) ? at : null;
+/** (nautilus-now) True when the warden's look (pitch and all) falls within cfg.scare.lookCone degrees of her middle or a point 0.8 of the way to either end, on the water: he has looked at her. From wherever he stands. */
+export function revealLooked(sim) {
+  const { cfg, player: pl, waves: { scare: sc } } = sim;
+  const L = lookOf(pl); const ey = (pl.y || 0) + cfg.player.eyeHeight; const hl = 0.8 * (cfg.scare.length / 2);
+  const cone = Math.cos((cfg.scare.lookCone * Math.PI) / 180);
+  for (const u of [0, hl, -hl]) {
+    const dx = sc.x + sc.nx * u - pl.x; const dy = SEA_Y - ey; const dz = sc.z + sc.nz * u - pl.z; const d = Math.hypot(dx, dy, dz);
+    if (d > 1e-6 && (dx * L.x + dy * L.y + dz * L.z) / d >= cone) return true;
+  }
+  return false;
 }
 
-/** Seconds each reveal phase lasts (cfg.scare). */
-export function revealLength(cfg, phase) {
+/** (nautilus-now) The fallback stand when no look from where he stands has a place: the pier's outer end, looking south-west toward the log's boat (fix-b's own stand). */
+const REVEAL_FALLBACK = Object.freeze({ x: -1.6, z: -30, y: 0, yaw: 2.2, pitch: -0.1 });
+/**
+ * (nautilus-now) Where the reveal lies, chosen the instant the log is landed: placeReveal for his own look first, then for
+ * looks turned 30 degrees at a time either way (nearest first) from where he stands, so it lies where he is likely to
+ * turn; failing all, placeReveal from REVEAL_FALLBACK. Never null. Pure.
+ */
+export function placeRevealNow(pl, cfg) {
+  const step = Math.PI / 6;
+  for (let k = 0; k <= 12; k++) {
+    const at = placeReveal({ ...pl, yaw: pl.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step }, cfg);
+    if (at) return at;
+  }
+  return placeReveal(REVEAL_FALLBACK, cfg) || { x: -12, z: -22, nx: 0, nz: 1 };
+}
+
+/** (nautilus-now) The hold's seconds now: cfg.scare.hold once he has looked at her early enough; until he looks, cfg.scare.holdMax; after a late look, afterLook seconds more, within hold and holdMax. */
+export function revealHoldLength(S, seenAt) {
+  if (seenAt == null) return S.holdMax;
+  return Math.min(S.holdMax, Math.max(S.hold, seenAt + S.afterLook));
+}
+
+/** Seconds each reveal phase lasts (cfg.scare; the hold as sc's rule sets it, when sc is given). */
+export function revealLength(cfg, phase, sc = null) {
+  if (phase === 'hold' && sc && Number.isFinite(sc.holdLen)) return sc.holdLen;
   return phase === 'hint' || phase === 'rise' || phase === 'hold' || phase === 'sink' ? cfg.scare[phase] : 0;
+}
+
+/** (nautilus-now) The log is in: placed at once, and the boil begins this same step, loud, at the spot. */
+function beginReveal(sim, events) {
+  const { cfg, player: pl, waves: { scare: sc } } = sim;
+  const at = placeRevealNow(pl, cfg);
+  Object.assign(sc, at, { armed: true, played: false, t: 0, phase: 'hint', phaseT: 0, stirred: true, surfaceT: 0, seenAt: null, holdLen: cfg.scare.holdMax });
+  events.push({ type: 'nautilusBoil', x: sc.x, z: sc.z, d: Math.hypot(sc.x - pl.x, sc.z - pl.z) });
+  events.push({ type: 'nautilusStir', x: sc.x, z: sc.z, hint: true }); // the old groan through the piles, kept under the boil as flavour
+}
+
+/** (nautilus-now) The hold rule's bookkeeping: his first look at her from the rise's start on. */
+function noteLook(sim) {
+  const sc = sim.waves.scare;
+  if (sc.seenAt == null && (sc.phase === 'rise' || sc.phase === 'hold') && revealLooked(sim)) sc.seenAt = sc.phase === 'rise' ? 0 : sc.phaseT;
+  sc.holdLen = revealHoldLength(sim.cfg.scare, sc.seenAt);
 }
 
 function stepScare(sim, dt, events) {
   const { cfg, waves: w } = sim;
-  const sc = w.scare; const S = cfg.scare;
-  if (w.proofs.log && !sc.armed) Object.assign(sc, { armed: true, t: 0, phase: 'wait', phaseT: 0, cues: 0, nextCue: S.delayAfterLog + S.cueAfter, stirred: false, surfaceT: 0 });
+  const sc = w.scare;
+  if (w.proofs.log && !sc.armed) { beginReveal(sim, events); return; }
   if (!sc.armed || sc.played) return;
   sc.t += dt;
-  if (sc.phase === 'wait') {
-    if (sc.t < S.delayAfterLog) return;
-    const at = revealInView(sim);
-    if (at) {
-      Object.assign(sc, at, { phase: 'hint', phaseT: 0, stirred: true });
-      events.push({ type: 'nautilusStir', x: sc.x, z: sc.z, hint: true });
-      return;
-    }
-    if (sc.t >= sc.nextCue) { sc.nextCue += S.cueEvery; sc.cues += 1; sc.stirred = true; events.push({ type: 'nautilusStir', cue: sc.cues }); }
-    return;
-  }
   sc.phaseT += dt;
-  for (let i = 0; i < 4 && sc.phase !== 'done' && sc.phaseT >= revealLength(cfg, sc.phase); i++) {
-    sc.phaseT -= revealLength(cfg, sc.phase);
+  noteLook(sim);
+  for (let i = 0; i < 4 && sc.phase !== 'done' && sc.phaseT >= revealLength(cfg, sc.phase, sc); i++) {
+    sc.phaseT -= revealLength(cfg, sc.phase, sc);
     const next = REVEAL_PHASES[REVEAL_PHASES.indexOf(sc.phase) + 1] || 'done';
     sc.phase = next;
     if (next === 'rise') { events.push({ type: 'nautilusRise', x: sc.x, z: sc.z }); addEntry(sim, 'dockScare', events); }
+    noteLook(sim);
   }
   if (sc.phase === 'done') { sc.played = true; sc.surfaceT = 0; sc.phaseT = 0; return; }
   // seconds left on the surface (rise, hold and sink): the monster hit (stepHarpoonFlight) and the gulls read it
   if (sc.phase === 'hint') sc.surfaceT = 0;
-  else { let left = revealLength(cfg, sc.phase) - sc.phaseT; for (let k = REVEAL_PHASES.indexOf(sc.phase) + 1; k < 4; k++) left += revealLength(cfg, REVEAL_PHASES[k]); sc.surfaceT = Math.max(1e-6, left); }
+  else { let left = revealLength(cfg, sc.phase, sc) - sc.phaseT; for (let k = REVEAL_PHASES.indexOf(sc.phase) + 1; k < 4; k++) left += revealLength(cfg, REVEAL_PHASES[k], sc); sc.surfaceT = Math.max(1e-6, left); }
 }
 
 const PROOF_HINTS = ['plainDockKnot', 'plainDockLay'];
@@ -887,14 +1394,16 @@ export function stepDock(sim, dt, events, input) {
   stepSpeaker(sim, 'elijah', dt, events);
   stepTavernHush(sim, dt);
   stepDoor(sim, dt, events);
+  stepNedTurn(sim, dt, events);
   stepStruck(sim, dt);
   stepHarpoonFlight(sim, dt, events);
   stepBoatBeat(sim, dt);
+  stepStanding(sim, dt); // harpoon-collide
   if (w.harpoon.haul) {
     const done = stepHaul(w.harpoon, dt);
     if (done) onHaulDone(sim, events);
   }
-  stepDunk(sim, dt, events);
+  stepSwim(sim, dt, events); // dock-swim (it was stepDunk: set back on the quay)
   stepScare(sim, dt, events);
   stepDawn(sim, dt);
   stepHints(sim, dt, events);
@@ -912,7 +1421,7 @@ export function stepDock(sim, dt, events, input) {
   }
   if (w.mate) {
     const followZones = ['quay', 'pier', 'deck'];
-    const zone = zoneAt(sim.player.x, sim.player.z) || 'quay';
+    const zone = w.swim ? 'sea' : zoneAt(sim.player.x, sim.player.z) || 'quay'; // dock-swim: he does not follow into the water; he waits where he stands
     const missingList = proofsMissing(w.proofs, cfg);
     const lookTarget = w.kit === 'stowed' ? null : (missingList.length ? targetForMissing(missingList[0]) : null);
     const edgePos = zone === 'tavern' ? PLACES.tavernDoor : zone === 'underPier' ? PLACES.whaleboatSteps : null;
@@ -953,6 +1462,7 @@ function onHaulDone(sim, events) {
         noticeKey(sim, 'dockHarpoon', events);
         w.stage = 1;
         w.harpoon.held = 'own';
+        harpoonToBack(sim, events);
         w.mate = createMate(PLACES.queequegWait);
       } else {
         speak(sim, 'ned', 'ned3', events);

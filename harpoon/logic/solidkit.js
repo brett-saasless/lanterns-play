@@ -77,3 +77,41 @@ export function leafRun(pose, length, halfT, slack, y0, y1, extra, out = []) {
   for (let k = 0; k < n; k++) out.push(leafBox(pose, (k * length) / n, ((k + 1) * length) / n, -halfT, halfT, y0, y1, extra));
   return out;
 }
+
+// ---- the swept segment (harpoon-collide; the owner, 2026-11-30: "the harpoon should be effected by collisions. if thrown at
+// a wall it should stick to the wall until pulled pack"). A thrown iron goes 1 m a frame at 30 m/s and 1/30 s, more than a
+// rail post or a door leaf is thick, so it is tested along its whole path a frame, from where it was to where it is, against
+// the same boxes everything else in the kit makes. Boxes are read in world heights (minY to maxY).
+
+/**
+ * Where the segment from a to b first enters `box` (the slab test): { t, nx, ny, nz }, t from 0 (at a) to 1 (at b) and the
+ * outward normal of the face it enters by; null when it misses, and null when it starts inside or on the box (nothing is
+ * struck from within).
+ */
+export function segmentHitsBox(a, b, box) {
+  let t0 = 0; let t1 = 1; let axis = null; let sign = 0;
+  for (const k of ['x', 'y', 'z']) {
+    const K = k.toUpperCase(); const lo = box[`min${K}`]; const hi = box[`max${K}`]; const d = b[k] - a[k];
+    if (Math.abs(d) < 1e-12) { if (a[k] < lo || a[k] > hi) return null; continue; }
+    let ta = (lo - a[k]) / d; let tb = (hi - a[k]) / d; let s = -1;
+    if (ta > tb) { const q = ta; ta = tb; tb = q; s = 1; }
+    if (ta > t0) { t0 = ta; axis = k; sign = s; }
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return null;
+  }
+  if (!axis) return null;
+  return { t: t0, nx: axis === 'x' ? sign : 0, ny: axis === 'y' ? sign : 0, nz: axis === 'z' ? sign : 0 };
+}
+
+/** The first of `boxes` the segment a to b enters, or null: { t, box, at: { x, y, z }, normal: { x, y, z } }. */
+export function firstBoxHit(a, b, boxes) {
+  let best = null;
+  for (const box of boxes) {
+    const h = segmentHitsBox(a, b, box);
+    if (!h || (best && h.t >= best.t)) continue;
+    best = { t: h.t, box, normal: { x: h.nx, y: h.ny, z: h.nz } };
+  }
+  if (!best) return null;
+  best.at = { x: a.x + (b.x - a.x) * best.t, y: a.y + (b.y - a.y) * best.t, z: a.z + (b.z - a.z) * best.t };
+  return best;
+}

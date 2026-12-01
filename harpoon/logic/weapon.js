@@ -8,6 +8,9 @@
 // hand, the rack's head to the holster and the old weapon to the rack's end; the cycle keeps
 // cfg.weaponOrder. The halberd and the cup are fired by sim.js (swing, splash), and the castle's
 // garlic by sentries.js (raiseGarlic), never tryFire.
+// The bare hands (config.js FIST, the owner, 2026-11-30) are a slot in every room: carryFist puts them in
+// the cycle wherever cfg.weapons has one, and sim.js keeps them there (a reset, a restore, a carry or a
+// room's own hand-over that seats a list without them gets them back before the next swap).
 
 /** The numbers for weapon w in this room. */
 export function specOf(cfg, w) {
@@ -83,6 +86,27 @@ export function carryWeapon(sim, w) {
   return true;
 }
 
+/**
+ * The bare hands join the cycle (at their place in cfg.weaponOrder; the one in hand stays in hand) when the
+ * room has them (cfg.weapons.fist) and they are not already carried. Returns true when they joined.
+ */
+export function carryFist(sim) {
+  const spec = sim && sim.cfg && sim.cfg.weapons && sim.cfg.weapons.fist;
+  if (!spec || !sim.weapon) return false;
+  return carryWeapon(sim, createWeapon(sim.cfg, spec));
+}
+
+/**
+ * Seats a list of carried weapons as [in hand, holster, ...rack], dropping any null. The rooms' own
+ * hand-overs (the dock's contest iron, its sign-on) use it; nothing else about a weapon changes.
+ */
+export function seatCarried(sim, list) {
+  const l = list.filter(Boolean);
+  sim.weapon = l[0] || null;
+  sim.holster = l[1] || null;
+  sim.rack = l.slice(2);
+}
+
 /** Stops a halberd's swing before it lands, and lowers a raised garlic (a swap, a pause, a death). */
 export function cancelSwing(w) {
   if (w && w.windup) w.windup = 0;
@@ -130,6 +154,7 @@ export function cancelReload(w) {
 
 /** Advances timers. Returns an array of event types: 'reloadStart', 'reloadDone'. */
 export function stepWeapon(w, dt, cfg) {
+  if (!w) return []; // fix round 2: nothing in hand steps nothing (an empty hand must never crash the step)
   const spec = specOf(cfg, w);
   const out = [];
   if (w.cooldown > 0) w.cooldown = Math.max(0, w.cooldown - dt);

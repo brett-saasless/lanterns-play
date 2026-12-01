@@ -254,6 +254,11 @@ export const CATALOGUE = f({
   // `scare`, a short low thump at the burst; bossCall stays the catalogue's one true scare.
   nautilusStir: e('world', 'centre', 'world', 0.5),
   nautilusRise: e('world', 'centre', 'world', 0.7),
+  // sea-3 nautilus-now (the owner: "make loud splashing sounds to get teh users attention"): the boil, 8 s of heavy splashing
+  // and churning at the spot, placed there (ev.x, ev.z) so he can turn toward it. The loudest thing on the dock: its level
+  // is the ladder's ceiling for anything but the one scare (LADDER.self), and engine/dockcues.js lifts its recipe by the
+  // distance law at the spot (ev.d) so it arrives at the listener at that level, over breach (0.8) and nautilusRise (0.7).
+  nautilusBoil: e('world', 'source', 'world', 1.0),
   castOff: e('world', 'centre', 'world', 0.5),
   contestWon: e('world', 'centre', 'world', 0.45),
   // The contest feedback round (the owner's CF3a, 2026-11-30): a contest iron's landing, the warden's or Ned's. Centred, so

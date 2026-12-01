@@ -154,9 +154,9 @@ function unwall(cfg, m, x0, z0, reach) {
   m.z = z0;
 }
 
-/** Longest ground a mover covers on a ladder in dt (the climb speed, up or down). */
-function ladderLimit(cfg, s, dt) {
-  return (cfg.climb.ladderSpeed * s.run * dt) / s.rise;
+/** Longest ground a mover covers on a ladder in dt (the climb speed, up or down). The dock's ladders pass their own speed (dock.js SWIM.climb). */
+export function ladderLimit(cfg, s, dt, speed = cfg.climb.ladderSpeed) {
+  return (speed * s.run * dt) / s.rise;
 }
 
 /**

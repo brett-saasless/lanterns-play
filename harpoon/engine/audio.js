@@ -17,6 +17,7 @@ import { createCourtCues, isBow, placeOf, STAGES } from './courtcues.js';
 import { createKeepCues, KEEP_STAGES } from './keepcues.js';
 import { createRoadCues } from './roadcues.js'; // issue #29: the road up from the wood
 import { createDockCues } from './dockcues.js'; // sea-1-dock: a fifth room
+import { createFiddle } from './fiddle.js'; // the tavern-fiddler round: the Spouter-Inn's fiddler, one voice in the dock's bed
 import { createWayoutCues } from './wayoutcues.js'; // issue #29: the crater's and the vault's cut scenes
 import { onRoad } from '../logic/road.js';
 import { inTunnel, blendAt, nearest as walkNearest } from '../logic/tunnelwalk.js';
@@ -100,6 +101,7 @@ const court = createCourtCues(kit);
 const keep = createKeepCues(kit);
 const road = createRoadCues(kit); // issue #29
 const dockVoice = createDockCues(kit); // sea-1-dock
+const fiddle = createFiddle(kit); // the tavern-fiddler round
 const wayout = createWayoutCues(kit); // issue #29
 
 // Per-cue routing, set by play() just before a recipe runs.
@@ -260,6 +262,7 @@ function startDockBed() {
     dockBed.gain.value = room === 'dock' ? 1 : 0;
     dockBed.connect(ambient);
     dockVoice.bed.start(dockBed);
+    fiddle.start(dockBed); // the tavern-fiddler round: under the bed's gate, so the room, the volume and mute all apply
   } catch { /* silent */ }
 }
 
@@ -1613,6 +1616,7 @@ export function update(sim, at) {
       dockVoice.bed.setZone(dockZoneAt(at.x, at.z) || 'quay');
       dockVoice.bed.setHush((sim && sim.waves && sim.waves.hush) || 0);
       dockVoice.bed.update(ctx.currentTime); // sea-2 R5: gulls, the bell buoy and the clock are events on the AudioContext clock (Security A7)
+      fiddle.update(ctx.currentTime, at, (sim && sim.waves && sim.waves.hush) || 0); // the tavern-fiddler round: his tunes, by where the warden stands
     }
     spatial.update(sim, at);
     for (let i = hums.length - 1; i >= 0; i--) {
@@ -1652,6 +1656,7 @@ export function stats() {
     muted,
     paused,
     hiss: { level: hissMem.level, walked: hissMem.walked, gain: keep.bed.hissGain() }, // the snakes, as they stand
+    fiddle: fiddle.probe(), // the tavern-fiddler round: his level where the warden stands, and the song's time
   };
 }
 

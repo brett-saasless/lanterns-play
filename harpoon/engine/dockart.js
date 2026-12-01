@@ -290,8 +290,9 @@ export const MOTION = Object.freeze({
   innDoorDwell: Object.freeze({ label: "The inn's door stands open after the last of them is clear", target: 1.5, unit: 's', exact: true }),
   innDoorBounce: Object.freeze({ label: "The inn's door settles off its stop", target: 0.02, unit: 'rad (1.1 deg), over 0.25 s', exact: true }),
   // sea-3 log-nautilus: the Nautilus reveal (the beat sheet; the phases are the logic's cfg.scare, the metres REVEAL's). The scare* rows above are the old jump scare's.
-  revealHint: Object.freeze({ label: 'Nautilus: the hint (shade, bulge, slick rings)', target: 3.5, unit: 's', exact: true }),
-  revealShadow: Object.freeze({ label: 'Nautilus: the shadow slides beneath', target: 2.0, unit: 'm/s (7 m in 3.5 s)', tolerancePct: 15 }),
+  revealHint: Object.freeze({ label: 'Nautilus: the hint, the boil (nautilus-now: at once after the log; boiling patch, spray, shade, slick rings)', target: 8.0, unit: 's', exact: true }),
+  revealBoil: Object.freeze({ label: 'Nautilus: the boil widens (nautilus-now: 1.5 to 11 m over 7 s, 2.0 m/s at its fastest)', target: 1.36, unit: 'm/s average', tolerancePct: 15 }),
+  revealShadow: Object.freeze({ label: 'Nautilus: the shadow slides beneath', target: 0.875, unit: 'm/s (7 m in 8 s; nautilus-now, it was 3.5 s)', tolerancePct: 15 }),
   revealRise: Object.freeze({ label: 'Nautilus: the rise', target: 0.66, unit: 'm/s average (3.3 m in 5.0 s; 0.99 at its fastest; fix-b: the spindle\'s back 2.3 m clear)', tolerancePct: 15 }),
   revealHold: Object.freeze({ label: 'Nautilus: the hold, still on the surface', target: 9.0, unit: 's', exact: true }),
   revealSink: Object.freeze({ label: 'Nautilus: the going', target: 0.73, unit: 'm/s average (3.3 m in 4.5 s; 1.1 at its fastest)', tolerancePct: 15 }),
@@ -594,18 +595,38 @@ export function sprayAt(c, t, base = 1.3) {
 // under through the hint. The bow lifts 10 degrees as it breaks (6 was too little to see from the pier), and it glides
 // less (1.2 m in, 1.0 m on: it neither rolls nor swings). glow.ember: the ports' and the lantern's faint warmth through
 // the rise and the going, a share of the hold's glow (they read as glass before they light).
+//
+// sea-3 r2-nautilus (the owner, F3a: "make the ram and pointed bow read from every stand, lose the saucer moment early in the
+// rise (bow first, tilted)"): the bow comes up first, tilted. pitchDeg is the rise's opening pitch, 26 degrees (it was 10: at
+// 10 the wheelhouse's crown broke the surface before anything else, a saucer in a hard oval); held through the first
+// tilt.hold of the rise, then eased level by its end. The rise starts from deeper so all of her is under at its first
+// instant: the ram's point tilt.under metres under the sea (revealRiseFrom), the middle of her axis 5.1 m down. The ram
+// breaks at 0.64 s and stands 0.7 m clear before the wheelhouse's crown breaks at 1.33 s. The bow is
+// a straighter cone (taper 0.35, was 0.9: the 0.9 ogive read as a rounded cap) and ends at 8.6 m, so the ram runs on
+// 2.4 m clear of it, and more of the spur stands proud of the taper (nautilus.js RAM).
 export const REVEAL = Object.freeze({
-  model: 22, halfH: 1.8, halfW: 1.8, hidden: 1.0, held: 2.3, pitchDeg: 10,
+  model: 22, halfH: 1.8, halfW: 1.8, hidden: 1.0, held: 2.3, pitchDeg: 26,
+  tilt: Object.freeze({ hold: 0.35, under: 0.25 }),
   shadow: Object.freeze({ from: -9, to: -2 }), riseGlide: 1.2, sinkGlide: 1.0,
   bob: Object.freeze({ amp: 0.03, period: 6 }),
   glow: Object.freeze({ ease: 1.5, light: 0.55, reach: 12, lens: 1.4, ember: 0.18 }), // (fix-b: light 0.55, it was 1.1: the critic read the hold's glow as a beacon, and at 1.1 it lit her flank paler than the fog)
   // fix-b: the spindle's shape (nautilus.js builds it, sea.js draws its waterline from it): along its axis, metres, the nose +x
-  spindle: Object.freeze({ stern: -11.0, mid0: -3.5, mid1: 2.5, bow: 9.4, ram: 11.0, taper: 0.9 }), // the ends: r = R (1 - s)(1 + taper s), a long straight point
+  spindle: Object.freeze({ stern: -11.0, mid0: -3.5, mid1: 2.5, bow: 8.6, ram: 11.0, taper: 0.35 }), // (r2: bow 8.6, was 9.4; taper 0.35, was 0.9) // the ends: r = R (1 - s)(1 + taper s), a long straight point
   ring: Object.freeze({ slick: 1.2, gap: 2.2, wake: 1.0, foam: 1.0 }),
 });
 
 /** The model's scale for the creature cfg.scare asks for (fix-b: the spindle is built at its 22 m, so 1). */
 export function revealScale(S) { return ((S && S.length) || REVEAL.model) / REVEAL.model; }
+
+/** (r2) The rise's pitch (radians, nose up) at fraction u of it: REVEAL.pitchDeg held through REVEAL.tilt.hold, then eased level by its end. */
+export function revealRisePitch(u) {
+  const p0 = (REVEAL.pitchDeg * Math.PI) / 180; const h = REVEAL.tilt.hold;
+  return p0 * (1 - _sm((u - h) / (1 - h)));
+}
+/** (r2) Where the rise starts (the axis's middle over the sea, metres): deep enough that at the opening pitch the ram's point lies REVEAL.tilt.under under the sea. */
+export function revealRiseFrom(S) {
+  return -(REVEAL.spindle.ram * revealScale(S)) * Math.sin((REVEAL.pitchDeg * Math.PI) / 180) - REVEAL.tilt.under;
+}
 
 /**
  * The creature's pose at `t` seconds into `phase` (cfg.scare S): { shown, y (the body's middle over SEA_Y, metres), pitch
@@ -615,9 +636,9 @@ export function revealScale(S) { return ((S && S.length) || REVEAL.model) / REVE
 export function revealPose(phase, t, S) {
   const k = revealScale(S); const half = REVEAL.halfH * k;
   const yHidden = -REVEAL.hidden - half; const yHeld = REVEAL.held - half;
-  if (phase === 'rise') {
-    const e = _sm(t / S.rise);
-    return { shown: true, y: yHidden + (yHeld - yHidden) * e, pitch: (REVEAL.pitchDeg * Math.PI / 180) * (1 - e), slide: -REVEAL.riseGlide * (1 - e), glow: 0, ember: REVEAL.glow.ember * e };
+  if (phase === 'rise') { // (r2) bow first, tilted: see revealRisePitch and revealRiseFrom
+    const e = _sm(t / S.rise); const y0 = revealRiseFrom(S);
+    return { shown: true, y: y0 + (yHeld - y0) * e, pitch: revealRisePitch(t / S.rise), slide: -REVEAL.riseGlide * (1 - e), glow: 0, ember: REVEAL.glow.ember * e };
   }
   if (phase === 'hold') {
     const g = Math.min(_sm(t / REVEAL.glow.ease), _sm((S.hold - t) / REVEAL.glow.ease));
@@ -635,6 +656,8 @@ export function revealPose(phase, t, S) {
  * darkened, slick and on the desktop tier bulged over the body's shape) and where along the axis it lies, rings (radius
  * out from the body's outline, metres; strength 0 to 1; spacing, 0 for one ring) and foam (0 to 1, a pale slick).
  */
+// (r2-nautilus, F3a: "no wedge past the stern") the shade fades as she comes up (to 0.2 by the hold, it was 0.5) and follows
+// her own pointed plan (sea.js revHull), so no dark blunt end runs on past her points while she lies on the surface.
 export function revealWater(phase, t, S, tail = 0) {
   const ease = (a, b) => _sm(a / b);
   if (phase === 'hint') {
@@ -643,14 +666,14 @@ export function revealWater(phase, t, S, tail = 0) {
   }
   if (phase === 'rise') {
     const k = ease(t, S.rise); const p = revealPose('rise', t, S);
-    return { shade: 1 - 0.5 * k, bulge: _clamp01(1 - k / 0.3), slide: p.slide, ringR: 0.4 + REVEAL.ring.wake * t, ringA: 0.85 * (1 - 0.4 * k), ringGap: REVEAL.ring.gap * 1.4, foam: 0.35 + 0.4 * k };
+    return { shade: 1 - 0.8 * k, bulge: _clamp01(1 - k / 0.3), slide: p.slide, ringR: 0.4 + REVEAL.ring.wake * t, ringA: 0.85 * (1 - 0.4 * k), ringGap: REVEAL.ring.gap * 1.4, foam: 0.35 + 0.4 * k };
   }
   if (phase === 'hold') {
-    return { shade: 0.5, bulge: 0, slide: 0, ringR: 0.4 + REVEAL.ring.wake * (S.rise + t), ringA: 0.5 * _clamp01(1 - t / 4), ringGap: REVEAL.ring.gap * 1.4, foam: 0.75 - 0.35 * _clamp01(t / 4) };
+    return { shade: 0.2, bulge: 0, slide: 0, ringR: 0.4 + REVEAL.ring.wake * (S.rise + t), ringA: 0.5 * _clamp01(1 - t / 4), ringGap: REVEAL.ring.gap * 1.4, foam: 0.75 - 0.35 * _clamp01(t / 4) };
   }
   if (phase === 'sink') {
     const k = ease(t, S.sink);
-    return { shade: 0.5 + 0.3 * k, bulge: 0, slide: revealPose('sink', t, S).slide, ringR: 0.3 + REVEAL.ring.foam * t * 0.6, ringA: 0.75 * _clamp01(t / 0.8), ringGap: REVEAL.ring.gap, foam: 0.4 + 0.5 * k };
+    return { shade: 0.2 + 0.6 * k, bulge: 0, slide: revealPose('sink', t, S).slide, ringR: 0.3 + REVEAL.ring.foam * t * 0.6, ringA: 0.75 * _clamp01(t / 0.8), ringGap: REVEAL.ring.gap, foam: 0.4 + 0.5 * k };
   }
   if (phase === 'done' && tail >= 0 && tail < (S.foam || 5)) {
     const f = 1 - tail / (S.foam || 5);
@@ -659,6 +682,48 @@ export function revealWater(phase, t, S, tail = 0) {
   return { shade: 0, bulge: 0, slide: 0, ringR: 0, ringA: 0, ringGap: 0, foam: 0 };
 }
 
+// sea-3 nautilus-now (the owner: "the nautilis shoudl start bubbling immediatel after the log is pulled in"): the boil over
+// her through the hint, the instant the log is in. A patch of boiling water widens from r0 to r1 metres along her axis over
+// `grow` seconds (eased: 1.4 m/s on average, 2.0 at its fastest), its cross axis beamK of that plus a metre; it is at full
+// churn within inS seconds. Spray jets leap 0.3 to 2.1 m out of it (higher as it widens) and fall back under gravity (`g`).
+// (Pure numbers here beside revealWater, so the tests can read them; sea.js draws them.)
+// The follow-up (the owner: "there should be no pause between landing the log an dseeing the sub"): the patch is centred
+// where her hull first breaks the surface (revealBreak: the ram's point, 8.7 m forward of her middle), not on the sliding
+// shadow, so her bow comes up through the white water; and it stays at full churn through the rise's first holdS seconds
+// (the ram breaks at 0.64 s, the bow's cone at 1.5 s, 6.5 m of bow out by 2.0 s), falling away by outS. There is no step
+// from the log to the hull with neither the boil nor the hull to see.
+export const BOIL_SEA = Object.freeze({ r0: 1.5, r1: 11, grow: 7, inS: 0.4, holdS: 2.0, outS: 3.5, beamK: 0.55, g: 9.8 });
+/** The boil at `t` seconds into `phase`: { r (the patch's half length, metres), k (its strength, 0 to 1) }. Pure. */
+export function revealBoil(phase, t) {
+  const B = BOIL_SEA; const sm = (x) => { const q = Math.max(0, Math.min(1, x)); return q * q * (3 - 2 * q); };
+  if (phase === 'hint') return { r: B.r0 + (B.r1 - B.r0) * sm(t / B.grow), k: Math.max(0, Math.min(1, t / B.inS)) * 0.6 + 0.4 }; // (follow-up: 0.4 at its first instant, was 0.15)
+  if (phase === 'rise' && t < B.outS) return { r: B.r1 + 0.6 * t, k: 1 - sm((t - B.holdS) / (B.outS - B.holdS)) };
+  return { r: 0, k: 0 };
+}
+/**
+ * (nautilus-now follow-up) The highest point of her hull over the sea at pose P (revealPose) for cfg.scare S: { h (metres
+ * over the sea; > 0: something of her is out), u (where it lies along her axis from the logic's spot, metres, slide and
+ * pitch counted) }. The spindle's top along her (REVEAL.spindle's plan) and the ram's ridge from the bow's point to its own.
+ */
+export function revealHullTop(P, S) {
+  const k = revealScale(S); const sp = REVEAL.spindle; const R = REVEAL.halfH; const sn = Math.sin(P.pitch || 0); const cs = Math.cos(P.pitch || 0);
+  const rAt = (x) => { if (x >= sp.mid0 && x <= sp.mid1) return R; const q = x > sp.mid1 ? (x - sp.mid1) / (sp.bow - sp.mid1) : (sp.mid0 - x) / (sp.mid0 - sp.stern); return q >= 1 ? 0 : R * (1 - q) * (1 + sp.taper * q); };
+  let best = { h: -Infinity, u: 0 };
+  for (let x = sp.stern; x <= sp.ram + 1e-9; x += 0.25) {
+    const y = x <= sp.bow ? rAt(x) : 0; const h = P.y + (x * sn + y * cs) * k;
+    if (h > best.h) best = { h, u: (P.slide || 0) + (x * cs - y * sn) * k };
+  }
+  return best;
+}
+let breakMemo = null;
+/** (nautilus-now follow-up) When and where her hull first breaks the surface in the rise: { t (seconds in), u (metres along her axis from the spot) }. Pure; the boil is centred at u. */
+export function revealBreak(S) {
+  if (breakMemo && breakMemo.rise === S.rise && breakMemo.len === S.length) return breakMemo.at;
+  let at = { t: S.rise, u: 0 };
+  for (let t = 0; t <= S.rise; t += 0.01) { const top = revealHullTop(revealPose('rise', t, S), S); if (top.h > 0) { at = { t, u: top.u }; break; } }
+  breakMemo = { rise: S.rise, len: S.length, at: Object.freeze(at) };
+  return breakMemo.at;
+}
 /** The dim port glow's light (the re-seated pool light, in this table's unit), 0 to REVEAL.glow.light, halved with reduced flash on: never a flash (it eases over 1.5 s). */
 export function revealGlow(glow, reduced = false) {
   return _clamp01(glow) * REVEAL.glow.light * (reduced ? 0.5 : 1);
@@ -821,7 +886,12 @@ export function triCap(zone, tier) {
  * through it), 0.9 m before the board's face and `y` up (its foot 2.28 m over the setts): 1.2 m from the board's middle and
  * 4.2 m from the sign's, both facing it. `top` is the arm's height (the chain hangs from it to the lantern).
  */
-export const CHANDLER_LAMP = Object.freeze({ x: -12.45, y: 2.45, z: 4.35, postX: -13.9, top: 2.85 });
+// Fix round 2 (F2a, the owner: "the lamp visibly lighting the board"; the critic: "drop the lantern to about 0.5 m over the
+// board"): the same lantern, light, strength, range and colour, moved to hang over the board's middle (z 4, it was 4.35)
+// on a shorter arm, 0.55 m before its face (it was 0.9) with its foot 0.25 m over the board's top (2.08 m since the board
+// grew). Its standard now rises behind the board's middle, still inside the stand's footprint. The knot board's own
+// material carries the lamp's baked warm pool round this point (knotboard.js KNOT_BOARD.glow); no light is added.
+export const CHANDLER_LAMP = Object.freeze({ x: -12.79, y: 2.5, z: 4.0, postX: -13.9, top: 2.85 });
 const AMB = 0xe8a040; const ARC = 0xcfe9ff; const DAWN = 0xc9d2d2; // (DAWN: the fog's grey a little lifted, the light through a window)
 /**
  * The pool's seats by zone, moved out of dock.js (sea-2 values): [x, y, z, intensity (times pi), range, colour].

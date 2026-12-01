@@ -22,6 +22,34 @@ function deepFreeze(o) {
 
 const HALF = 22;
 
+/**
+ * Fist (the owner, 2026-11-30: "in the weapons menu there should be just fist ... fist would be for all levels"):
+ * the bare hands, carried as a slot in every room (weapon.js carryFist), so whatever is held can be put away.
+ * Key 7 or Q draws it. In the fighting rooms fire throws a short, weak punch through the halberd's own path
+ * (sim.js heave and swing): a 0.1 s draw-back, then everything within `reach` of the warden's centre (to the
+ * creature's edge) and `arc` degrees of the look takes `damage` and is pushed back `push`; the next punch
+ * waits `fireInterval` from the press. Beside the halberd (90 at 2.4 m every 1.5 s) and the salt gun (34 a
+ * shot five times a second) it is the weakest blow in the game. The dock's own copy is harmless (dockconfig.js):
+ * no harm to people there. No ammunition: explicit zeros, as the halberd's.
+ */
+export const FIST = Object.freeze({
+  name: 'fist',
+  fist: true, // sim.js: the punch event (not the halberd's swing); hud.js: no ammunition, the plate says Fist
+  melee: true, // fired by sim.js heave and swing, never tryFire
+  damage: 10, // a wick (60) takes six; a court guard (300) thirty
+  reach: 1.2, // metres from the warden's centre to a creature's edge (a wick reaches 1.6)
+  arc: 30, // half-arc, degrees either side of the look
+  windup: 0.1, // the draw-back before it lands
+  push: 0.2, // metres a creature it lands on is driven back
+  magazine: 0,
+  startReserve: 0,
+  maxReserve: 0,
+  fireInterval: 0.5, // between punches (counted from the press): two a second at most
+  dryInterval: 0,
+  reloadTime: 0,
+  autoReloadDelay: 0,
+});
+
 const R = (minX, maxX, minZ, maxZ) => ({ minX, maxX, minZ, maxZ });
 
 /**
@@ -110,6 +138,12 @@ export const CONFIG = deepFreeze({
       { shape: 'ellipse', x: 2, z: 11, rx: 1.2, rz: 0.96, material: 'puddle' },
     ],
   },
+
+  // The salt gun is cfg.weapon (unnamed in the yard); weapons holds only the bare hands (FIST, above), so
+  // specOf still finds the gun as cfg.weapon. swapTime: a swap to or from the hands takes this long, the
+  // viewmodel's lower-and-raise (as the court's).
+  weapons: { fist: FIST },
+  swapTime: 0.4,
 
   weapon: {
     damage: 34,

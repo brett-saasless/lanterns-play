@@ -25,7 +25,7 @@
 // The waterline is smooth (the hull is one smooth surface; sea.js draws a soft foam line where the water meets it).
 
 import * as THREE from 'three';
-import { BAR, dockTier, REVEAL, revealScale, revealPose, revealWater, revealGlow } from './dockart.js';
+import { BAR, dockTier, REVEAL, revealScale, revealPose, revealWater, revealGlow, revealBreak } from './dockart.js';
 import { SEA_Y } from '../logic/dockmap.js';
 
 const VERNE_BRASS = 0xb08a3c;
@@ -55,7 +55,7 @@ export function spindleR(x) {
 function concat(list) {
   const pos = []; const nor = []; const uv = []; const idx = []; let base = 0;
   for (const g0 of list) {
-    const g = g0.index ? g0 : g0.toNonIndexed();
+    const g = g0; // (r2: an indexed or a non-indexed geometry, each handled below; toNonIndexed on a non-indexed one only warns)
     const p = g.attributes.position; const n = g.attributes.normal; const u = g.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0);
@@ -117,9 +117,7 @@ function onHull(x, a, out = 0) { const r = spindleR(x) + out; return new THREE.V
 function steelGeometry(T) {
   const phone = T.name === 'phone';
   const list = [spindleGeometry(phone ? 12 : 18, phone ? 4 : 6, phone ? 20 : 32)];
-  // the ram: a four-sided steel spur, the bow's point carried on along the axis
-  const ram = new THREE.CylinderGeometry(0.0, 0.42, X_RAM - (X_BOW - 1.0), 4, 1); ram.rotateZ(-Math.PI / 2); ram.rotateX(Math.PI / 4);
-  ram.translate((X_RAM + X_BOW - 1.0) / 2, 0, 0); list.push(plainUV(ram));
+  list.push(ramGeometry());
   // the wheelhouse: a low elliptic drum standing down into the back, with a flattened dome
   const drum = lozenge(new THREE.CylinderGeometry(WH.rz * 0.92, WH.rz, WH.y1 - WH.y0, phone ? 16 : 24)); drum.translate(WH.x, (WH.y0 + WH.y1) / 2, 0); list.push(plainUV(drum));
   const dome = lozenge(new THREE.SphereGeometry(WH.rz * 0.92, phone ? 16 : 24, 4, 0, Math.PI * 2, 0, Math.PI / 2)); dome.scale(1, WH.dome / (WH.rz * 0.92), 1); dome.translate(WH.x, WH.y1, 0); list.push(plainUV(dome));
@@ -133,6 +131,25 @@ function steelGeometry(T) {
   const rudder = new THREE.BoxGeometry(1.0, 2.0, 0.08); rudder.translate(X_STERN + 0.5, 0.05, 0); list.push(plainUV(rudder));
   for (let b = 0; b < 2; b++) { const blade = new THREE.BoxGeometry(0.1, 1.5, 0.28); blade.rotateX((b * Math.PI) / 2 + Math.PI / 4); blade.translate(X_STERN + 1.25, 0, 0); list.push(plainUV(blade)); }
   return concat(list);
+}
+
+/**
+ * (r2-nautilus, F3a: "make the ram and pointed bow read from every stand") The ram: a four-sided steel spur on the axis,
+ * from RAM.x0 (inside the bow's taper) to her point, standing proud of the taper from about 7.2 m on, so 3.8 m of it reads,
+ * 2.4 m of that clear of the hull's point (it was 0.42 m at its root and stood proud for about 2 m, a stub: the critic read
+ * a cigar). Its faces are flat.
+ * Its top and its two sides take the map's bright-steel swatch (RAM_LIT), so it reads pale against the dark water from the
+ * pier, the landing and the quay (dark iron, it vanished into the water); its underside stays dark iron. Taller than wide
+ * (RAM.tall, RAM.wide), a cutwater blade, not a stub.
+ */
+export const RAM = Object.freeze({ x0: 6.6, r: 0.62, tall: 1.25, wide: 0.95 });
+const RAM_LIT = Object.freeze({ u: 0.02, v: 0.02 }); // the hull map's bright-steel swatch (hullMap), a texel on her keel where no eye reaches
+function ramGeometry() {
+  const g = new THREE.CylinderGeometry(0.0, RAM.r, X_RAM - RAM.x0, 4, 1, true).toNonIndexed(); g.rotateZ(-Math.PI / 2); g.rotateX(Math.PI / 4);
+  g.scale(1, RAM.tall, RAM.wide); g.translate((X_RAM + RAM.x0) / 2, 0, 0); g.computeVertexNormals();
+  const n = g.attributes.normal; const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) { if (n.getY(i) > -0.5) uv.setXY(i, RAM_LIT.u, RAM_LIT.v); else uv.setXY(i, 0.3, 0.47); }
+  return g;
 }
 
 /** A round port on the hull: the brass rim (torus) and the glass (a disc), facing out along the hull's normal at (x, a). */
@@ -162,7 +179,7 @@ function fittings() {
   for (const y of [y0, y1]) { const ring = new THREE.TorusGeometry(0.27, 0.03, 5, 14); ring.rotateX(Math.PI / 2); ring.translate(0, y, 0); brass.push(plainUV(atLantern(ring))); }
   for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; const bar = new THREE.BoxGeometry(0.035, y1 - y0, 0.035); bar.translate(Math.cos(a) * 0.27, (y0 + y1) / 2, Math.sin(a) * 0.27); brass.push(plainUV(atLantern(bar))); }
   // the ram's collar, where the spur leaves the bow
-  const collar = new THREE.TorusGeometry(spindleR(X_BOW - 1.0) + 0.02, 0.05, 5, 12); collar.rotateY(Math.PI / 2); collar.translate(X_BOW - 1.0, 0, 0); brass.push(plainUV(collar));
+  const cx = RAM.x0 + 0.6; const collar = new THREE.TorusGeometry(spindleR(cx) + 0.03, 0.07, 5, 12); collar.rotateY(Math.PI / 2); collar.translate(cx, 0, 0); brass.push(plainUV(collar)); // (r2) at the ram's root, where it leaves the bow
   return { brass: concat(brass), lens: concat(lens) };
 }
 
@@ -197,6 +214,7 @@ function hullMap(w, h) {
     const y = off + i * strakeH; const x = (i & 1) ? w / 2 : 1;
     for (let k = 0; k < 10; k++) { const yy = y + (k + 0.5) * (strakeH / 10); if (yy < vOf(-101) || yy > vOf(101)) continue; g.fillStyle = '#121517'; g.fillRect(x - px, yy - strakeH / 20, 2 * px, strakeH / 10); g.fillStyle = '#5c6367'; g.fillRect(x + px, yy - strakeH / 20, px, strakeH / 10); rivet(x - 4 * px, yy); rivet(x + 5 * px, yy); }
   }
+  g.fillStyle = '#c4cccf'; g.fillRect(0, 0, Math.max(2, Math.round(w * 0.04)), Math.max(2, Math.round(h * 0.04))); // (r2) the ram's bright-steel swatch (RAM_LIT)
   const tex = new THREE.CanvasTexture(c); tex.flipY = false; tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   return tex;
@@ -233,8 +251,11 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
   const _v = new THREE.Vector3(); const _c = new THREE.Color(); const _amber = new THREE.Color(LAMP_AMBER);
   const mark = (o, key, x, y, z) => { hull.updateWorldMatrix(true, false); _v.set(x, y, z); hull.localToWorld(_v); o[`${key}X`] = _v.x; o[`${key}Y`] = _v.y; o[`${key}Z`] = _v.z; };
   const PHASES = ['hint', 'rise', 'hold', 'sink'];
+  let holdMemo = null; const holdS = (S0, h) => (holdMemo && holdMemo.base === S0 && holdMemo.S.hold === h ? holdMemo.S : (holdMemo = { base: S0, S: { ...S0, hold: h } }).S);
   function update(sim, dt) {
-    const sc = sim && sim.waves && sim.waves.scare; const S = sim && sim.cfg && sim.cfg.scare;
+    const sc = sim && sim.waves && sim.waves.scare; const S0 = sim && sim.cfg && sim.cfg.scare;
+    // (nautilus-now) the hold as the logic's rule sets it (dock.js revealHoldLength): the glow eases out at its own end
+    const S = S0 && sc && Number.isFinite(sc.holdLen) && sc.holdLen !== S0.hold ? holdS(S0, sc.holdLen) : S0;
     if (!sc || !sc.armed || !S || !S.length) { live = false; tail = 0; hide(); return state; }
     const phase = sc.phase;
     if (PHASES.includes(phase)) { live = true; tail = 0; }
@@ -245,7 +266,7 @@ export function createNautilus(tier, parent, { mats = {}, light = null } = {}) {
     const pose = revealPose(phase, t, S);
     const nx = Number.isFinite(sc.nx) ? sc.nx : 1; const nz = Number.isFinite(sc.nz) ? sc.nz : 0;
     Object.assign(state, { on: true, active: pose.shown, T: t, phase, tail, x: sc.x, z: sc.z, ax: nx, az: nz, nx, nz, hl: S.length / 2, hb: S.beam / 2, scale: k,
-      backY: SEA_Y + pose.y + REVEAL.halfH * k, axisY: SEA_Y + pose.y, pitch: pose.pitch, water: revealWater(phase, t, S, tail), slide: pose.slide });
+      backY: SEA_Y + pose.y + REVEAL.halfH * k, axisY: SEA_Y + pose.y, pitch: pose.pitch, water: revealWater(phase, t, S, tail), slide: pose.slide, breakU: revealBreak(S).u }); // (nautilus-now follow-up) breakU: where her hull first breaks the surface, the boil's middle
     group.visible = pose.shown;
     if (!pose.shown) { brassMat.emissiveIntensity = 0; lensMat.emissiveIntensity = 0; return state; }
     hull.scale.setScalar(k);

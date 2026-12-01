@@ -285,8 +285,11 @@ export function buildWorld(canvas) {
     yard.add(g);
   };
   gantry(-34, -30, 22, 0.4);
-  gantry(36, -26, 18, -0.7);
-  gantry(30, 36, 20, 2.2);
+  // the dock back-view round (logic/yardframe.js): east of the wall is the basin and the quay now, so the two cranes that
+  // stood at x 36 and 30 (one on the quay's paving, one in the water) are moved back onto the yard's own ground, north and
+  // south of the fences, keeping their heights and turns
+  gantry(14, -34, 18, -0.7);
+  gantry(10, 36, 20, 2.2);
   const wreck = new THREE.Mesh(new THREE.BoxGeometry(30, 9, 8), darkMat);
   wreck.position.set(-36, 3, 24);
   wreck.rotation.set(0.05, 0.6, 0.12);

@@ -3,7 +3,7 @@
 // are loaded on demand and guarded (loadCastle below), so a missing piece never stops the other three.
 // No static import of 'three' here: if the CDN fails, this module still runs and says so.
 
-import { createSim, resetSim, stepSim, pauseSim } from './logic/sim.js';
+import { createSim, resetSim, stepSim, pauseSim, swapHeld } from './logic/sim.js';
 import { CONFIG } from './logic/config.js';
 import { warmRoutes } from './logic/climb.js';
 import { CAVE_CONFIG } from './logic/caveconfig.js';
@@ -1115,7 +1115,7 @@ async function boot() {
       inLogRoom: inLogRoom(),
       sceneSkippable: !!cut && cut.skippable !== false, // the bloom, the crater, the vault, the castle's strike: not the pyre or the triumph
       film: !!cut && cut.kind === 'cutaway', // the werewolf cutaway: SKIP alone over the film
-      weaponCount: carried(sim).length, // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
+      weaponCount: swapHeld(sim) ? 1 : carried(sim).length, // (the dock's contest and a thrown iron hold the hand: no swap button) // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
       useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, spectacles at anything to read, else a hand
       scene: !!cut || theEnd, // any cut scene: the look hint holds (and does not count) under it
       dt, // the look hint counts the seconds of play

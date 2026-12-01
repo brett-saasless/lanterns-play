@@ -36,6 +36,8 @@ import { skin, head, merge, tint, noise, materials } from './sculpt.js';
 import { PLACES, LAY_SPOTS, ZONES, TAVERN_HEARTH, TAVERN_BARKEEP, TAVERN_DOOR, TAVERN_FOOT, TAVERN_FURNITURE } from '../logic/dockmap.js';
 import { ticketPlan, TAVERN, BAR, BARKEEP, barkeepAt, headTurnStep, LAMP_HEADS, EMBER_SEATS } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, tilePlane, chamfer, planking, moulding } from './engraving.js';
+import { createLayLift } from './laylift.js'; // the tavern-fiddler round: a taken ticket lifts off the spike
+import { buildFiddler } from './fiddler.js'; // the tavern-fiddler round: the fiddler on his sea chest
 
 const D2R = Math.PI / 180;
 const LAMP = 0x14110f; const TAR = 0x3b2a1e; const PAPER = 0xd9cfb8; const BONE = 0xe6ddc6; const OIL_AMBER = 0xe8a040;
@@ -68,7 +70,7 @@ function freeTree(root, keep) {
 }
 
 /** The three lay tickets as one shared atlas and one hand-built mesh of three quads (sea-2 R3, moved here from dock.js). */
-function buildTickets(group, spots) {
+function buildTickets(group, spots, hooks = {}) {
   const plans = spots.map((s) => ticketPlan(s.key));
   const AW = 480; const AH = 260;
   let map = null;
@@ -108,6 +110,7 @@ function buildTickets(group, spots) {
     map.colorSpace = THREE.SRGBColorSpace;
   } catch (err) { console.warn('the tickets\' ink is not drawn:', err && err.message); }
   const pos = []; const uv = []; const idx = [];
+  const corners = []; // each slip's four corners in its own plane, skewed: [ox, oy] about its middle (the tavern-fiddler round: they lift)
   spots.forEach((spot, i) => {
     const p = plans[i];
     const hw = p.w / 2; const hh = p.h / 2;
@@ -116,10 +119,13 @@ function buildTickets(group, spots) {
     const base = i * 4;
     // The follow-up (DP4a i): the slips are read from the room, by a warden looking toward +z, for whom +x is on his LEFT. So the
     // slip's left edge (u 0) is at +x and its face is wound toward the room (-z); u ran with +x, and every slip read backwards.
+    const cs = [];
     for (const [lx, ly, u, v] of [[hw, -hh, 0, 0], [-hw, -hh, 1, 0], [-hw, hh, 1, 1], [hw, hh, 0, 1]]) {
       pos.push(spot.x + lx * ca - ly * sa, 1.3 + lx * sa + ly * ca, spot.z - 0.03);
+      cs.push([lx * ca - ly * sa, lx * sa + ly * ca]);
       uv.push((p.cell.x + u * p.cell.w) / AW, (p.cell.y + v * p.cell.h) / AH);
     }
+    corners.push(cs);
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   });
   const geo = new THREE.BufferGeometry();
@@ -131,6 +137,24 @@ function buildTickets(group, spots) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'dock:tickets';
   group.add(mesh);
+  // the tavern-fiddler round: the ticket the warden holds lifts off the spike and is gone (laylift.js; the knot board's
+  // empty peg is the model), read straight from sim.waves.proofs.lay; one swapped back comes down onto its place again
+  const lift = createLayLift(spots.map((s) => s.key));
+  const arr = geo.attributes.position.array; let last = null;
+  const place = (i, st) => {
+    const spot = spots[i]; const { dy, dz, tilt, scale } = st.pose; const ct = Math.cos(tilt); const sn = Math.sin(tilt);
+    for (let j = 0; j < 4; j++) {
+      const [ox, oy] = corners[i][j]; const k = st.shown ? scale : 0;
+      arr[(i * 4 + j) * 3] = spot.x + ox * k; arr[(i * 4 + j) * 3 + 1] = 1.3 + dy + oy * k * ct; arr[(i * 4 + j) * 3 + 2] = spot.z - 0.03 + dz - oy * k * sn;
+    }
+  };
+  function update(held, dt) {
+    const out = lift.update(held || null, dt);
+    const sig = spots.map((s) => out[s.key].k.toFixed(4)).join();
+    if (sig !== last) { last = sig; spots.forEach((s, i) => place(i, out[s.key])); geo.attributes.position.needsUpdate = true; }
+    return out;
+  }
+  hooks.update = update; hooks.lift = lift;
   return { mesh, dispose() { geo.dispose(); mat.dispose(); if (map) map.dispose(); } };
 }
 
@@ -636,7 +660,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   { const col = []; for (const [g, c] of lit) { const q = g.attributes.position; for (let i = 0; i < q.count; i++) col.push(...(typeof c === 'function' ? c(q.getX(i), q.getY(i), q.getZ(i)) : c)); } flameGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); }
   add(flameGeo, flameMat, 'tavern:flames');
 
-  const tickets = buildTickets(group, LAY_SPOTS);
+  const layHooks = {}; const tickets = buildTickets(group, LAY_SPOTS, layHooks); // (layHooks.update: the tavern-fiddler round's lift)
 
   // the four sailors: two instanced draws (bodies, heads), four different men, and one static draw of what they hold
   const body = fourInOne(SAILORS.map((v) => sailorBody(v, phone)));
@@ -711,14 +735,19 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     group.add(m);
     sheets.push({ m, home, speed: TAVERN.smokeSpeed[i], ph: i * 1.7 });
   }
+  // the tavern-fiddler round: the fiddler, in the room's south-east corner on his sea chest (fiddler.js), in the sailors' own material
+  const fiddler = buildFiddler(group, phone, sMat);
   parent.add(group);
 
+  let layK = [0, 0, 0];
   let clock = 0; let hushed = 0; let maxRate = 0; let turning = 0; let wasWant = false; // maxRate: the fastest any head turned since the hush last began, deg/s
   function update(sim, dt) {
     const w = sim && sim.waves; const pl = sim && sim.player;
     dt = Math.max(0, Math.min(0.1, dt || 0));
     if (!w) return;
     clock += dt;
+    const lays = layHooks.update(w.proofs ? w.proofs.lay : null, dt); layK = LAY_SPOTS.map((t) => lays[t.key].k); // the tavern-fiddler round
+    if (fiddler) fiddler.update(dt, w.hush || 0);
     for (const sh of sheets) sh.m.position.x = sh.home.x + TAVERN.smokeSwing * Math.sin((clock * sh.speed) / TAVERN.smokeSwing + sh.ph); // peak speed is exactly sh.speed
     const want = typeof w.hush === 'number' && w.hush >= TAVERN.hushOn && !!pl;
     hushed = want ? 1 : 0;
@@ -760,7 +789,9 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
       hearthX: HEARTH.x, hearthZ: HEARTH.z, hearthFaceX: FP.maxX, lanterns: lampAt.length, restMaxDeg: REST_MAX / D2R,
       // the dock round: the barkeep's own triangles (body, head, arm and rag), his two draws, where his head is, and the fastest his head and his hand have moved
       barkeepTris: Math.round(keeperTris[0] + keeperTris[1] + keeperTris[2]), barkeepDraws: 2, barkeepX: K.x, barkeepZ: K.z, barkeepHead: keeper.head / D2R, barkeepTilt: keeper.tilt / D2R,
-      barkeepMaxRate: keeper.maxRate, barkeepHandSpeed: keeper.handSpeed, barkeepSweep: keeper.sweep * BARKEEP.armLen, barkeepGlancing: keeper.glancing, barkeepWork: keeper.work, barkeepDoorYaw: doorYaw / D2R }),
-    dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); },
+      barkeepMaxRate: keeper.maxRate, barkeepHandSpeed: keeper.handSpeed, barkeepSweep: keeper.sweep * BARKEEP.armLen, barkeepGlancing: keeper.glancing, barkeepWork: keeper.work, barkeepDoorYaw: doorYaw / D2R,
+      // the tavern-fiddler round: each lay ticket's lift (0 on the spike, 1 gone), and the fiddler's own numbers
+      lay90Lift: layK[0], lay300Lift: layK[1], lay777Lift: layK[2], layShown: layK.filter((k) => k < 1).length, ...(fiddler ? fiddler.probe() : {}) }),
+    dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); }, // (the fiddler's meshes are in the group: the walker frees them)
   };
 }

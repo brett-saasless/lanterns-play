@@ -74,6 +74,16 @@ export function land(h, at, target, index = null) {
   h.stands = { x: at.x, y: at.y, z: at.z, target, index };
 }
 
+/**
+ * harpoon-collide (the owner, 2026-11-30: "if thrown at a wall it should stick to the wall until pulled pack"): the iron
+ * stands in a solid. `at` is its point, driven in past the face it struck; `dir` the unit way it was flying, which it keeps
+ * (the engine stands it at that angle); `what` the box's { kind, id, side }. It stands there until it is hauled (startHaul).
+ */
+export function standIn(h, at, dir, what = {}) {
+  h.flight = null;
+  h.stands = { x: at.x, y: at.y, z: at.z, target: 'solid', dx: dir.x, dy: dir.y, dz: dir.z, kind: what.kind || null, id: what.id ?? null, side: what.side ?? null, t: 0 };
+}
+
 /** Starts the line hauling the iron home (cfg.weapons.harpoon.haulTime), or a hold-to-complete haul of `seconds` (the boat, R6). */
 export function startHaul(h, seconds) {
   if (h.haul) return false;

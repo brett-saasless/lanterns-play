@@ -90,6 +90,10 @@ export const LINES = f({
   rabbitWarn3: { who: 'rabbit', text: 'My watch says it is time for you to leave. My watch is never wrong.' },
   rabbitWarn4: { who: 'rabbit', text: 'I am counting. I was always good at counting. I count teeth now.' },
   rabbitWarn5: { who: 'rabbit', text: 'Late. Late. Too late for you.' },
+  // The bowl served with one thing in it (the owner, 2026-11-30; for the owner's OK).
+  rabbitGarlic: { who: 'rabbit', text: 'Garlic? GARLIC? In my bowl, on my best china? Oh, you are late now. You are very, very late.' },
+  rabbitThanks: { who: 'rabbit', text: 'Carrot! Oh, how very kind. Thank you for dinner. Do sit still while I eat.' },
+  rabbitDessert: { who: 'rabbit', text: 'Delicious. And now, I think, dessert. I always save room for the guest.' },
   // The Hatter-at-Arms: two on entering, five taunts, one on his death.
   hatterGreet1: { who: 'hatter', text: 'No room. No room. Do you see a seat? Then there is no room.' },
   hatterGreet2: { who: 'hatter', text: 'You have come at the wrong time. It is always the wrong time here. I saw to that.' },
@@ -156,6 +160,7 @@ export const DOCK_LINES = f({
   ned2: { who: 'ned', text: 'Fair throw.' },
   ned3: { who: 'ned', text: 'Mine. Again, whenever you like.' },
   ned4: { who: 'ned', text: 'Well thrown. He is yours. I will find another ship, and something bigger to stick.' },
+  nedWide: { who: 'ned', text: 'Wide! Blast the swell.' }, // (contest-ned, new copy for the owner's OK) his grunt as his round-3 iron goes into the sea
   peleg1: { who: 'peleg', text: 'Want to ship, dost thou? Then show me a knot, a lay and a log, and thou art a whaleman.' },
   peleg2: { who: 'peleg', text: 'Not yet. I am still wanting:' },
   pelegKnot: { who: 'peleg', text: 'That will slip or it will jam. Bring me the one that does neither.' },
@@ -278,7 +283,9 @@ export const ENTRIES = f({
 
 /** The interact prompt's verbs (the key is shown beside the verb). set: a hat on a peg (R19). */
 export const PROMPTS = f({
-  turn: 'Turn', take: 'Take', read: 'Read', speak: 'Speak', mix: 'Mix',
+  turn: 'Turn', take: 'Take', read: 'Read', speak: 'Speak',
+  // The Rabbit's bowl, one thing at a time, then served (the owner, 2026-11-30; was Mix).
+  addCarrot: 'Add carrot', addGarlic: 'Add garlic', serve: 'Serve',
   fill: 'Fill', douse: 'Douse', pull: 'Pull', climb: 'Climb', set: 'Set',
   // The castle's two (Leap on the board; Hold up the garlic).
   leap: 'Leap', holdUp: 'Hold up',
@@ -346,13 +353,17 @@ export const NOTICES = f({
  */
 export const DOCK_NOTICES = f({
   contestIron: 'A contest iron. Heavier than it looks.',
-  dockHarpoon: 'Queequeg\'s harpoon. Fire throws it. The line brings it home.',
+  // (the bare hands, 2026-11-30, for the owner's OK: won, the harpoon goes on the warden's back and the hands come up; it was
+  // "Queequeg's harpoon. Fire throws it. The line brings it home.")
+  dockHarpoon: 'Queequeg\'s harpoon, on your back. Q draws it (on touch, the pistol button). Fire throws it.',
   boatFar: 'A whaleboat on its painter. Too far to reach by hand.',
   dockLog: 'A whaling log. The last page is still wet.',
   riddleLogged: 'Elijah\'s riddle, added to your log.',
   stowed: 'Kit stowed in the sea chest.',
-  dockDunk: 'Cold. Hands haul you out by the collar.',
+  dockDunk: 'Cold harbour water. Swim for a ladder.', // (dock-swim, for the owner's OK: it was 'Cold. Hands haul you out by the collar.')
   doubloonFound: 'A gold doubloon. Three peaks: a tower, a flame, a crowing cock.',
+  nedThrows: 'Ned Land throws first.', // (contest-ned, new copy for the owner's OK) rounds 2 and 3 open on Ned's turn
+  yourThrow: 'Your throw.', // (contest-ned, new copy for the owner's OK) the warden's turn opens, a beat after Ned's iron lands
 });
 
 /**
@@ -441,7 +452,7 @@ export const DOCK_COPY = f({
 });
 
 /** The knot board's six pegs, their shown names (dockmap.js KNOTS carries the keys, in this order). */
-export const DOCK_KNOT_NAMES = f(['Bowline', 'Reef knot', 'Sheet bend', 'Clove hitch', 'Figure of eight', 'Granny']);
+export const DOCK_KNOT_NAMES = f(['Bowline', 'Sheet bend', 'Reef knot', 'Granny', 'Clove hitch', 'Figure of eight']); // (fix round 2: the reef and the granny side by side, with dockmap.js KNOTS)
 
 /** The three lay tickets' shown names (dockmap.js LAY_TICKETS carries the keys, in this order; Melville ch. 16). */
 export const DOCK_LAY_NAMES = f(['90th', '300th', '777th']);
