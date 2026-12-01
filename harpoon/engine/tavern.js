@@ -245,10 +245,13 @@ function sailorHeadgear(v, c, R, phone) {
     out.push(tuft(R * 0.2, R * 0.16, R * 0.16, 0, c + R * 0.12, R * 1.08, v.cap, 9, phone));
     for (const s of [-1, 1]) out.push(tuft(R * 0.09, R * 0.3, R * 0.07, s * R * 0.14, c - R * 0.22, R * 1.1, v.cap, 10 + s, phone));
   }
-  else if (v.headgear === 'peaked cap') { // the ship chandler (the knot board round, engine/chandlery.js): a dark cloth cap, flat in the crown, a short stiff peak over the brow, grey hair below it at the back
-    out.push(up(turned([[R * 0.1, R * 1.24], [R * 0.86, R * 1.22], [R * 1.17, R * 1.06], [R * 1.14, R * 0.66], [R * 1.07, R * 0.52], [R * 1.0, R * 0.5]], v.cap, v.seed, seg, 0.03), 0, -0.06));
-    const peak = new THREE.CylinderGeometry(R * 1.42, R * 1.42, R * 0.07, seg, 1, false, Math.PI / 2, Math.PI); peak.rotateX(-0.22); peak.translate(0, c + R * 0.58, -R * 0.12);
-    out.push(tint(peak, v.cap2 || v.cap, 0.08, v.seed + 3));
+  else if (v.headgear === 'flat cap') { // the ship chandler (engine/chandlery.js; the knot board fix round, KB4a: "Swap the bowler for a flat cloth cap"): a low cloth crown, flat and sloping forward, its front pulled down over a short stiff peak; no brim at the sides or back; grey hair below it at the back
+    const seg2 = phone ? 10 : 16;
+    out.push(up(turned([[R * 0.1, R * 0.9], [R * 0.9, R * 0.86], [R * 1.08, R * 0.74], [R * 1.07, R * 0.56], [R * 1.02, R * 0.5]], v.cap, v.seed, seg, 0.03), 0, -0.05)); // the band, close round the head
+    const crown = new THREE.SphereGeometry(1, seg2, phone ? 5 : 8); crown.scale(R * 1.2, R * 0.26, R * 1.22); crown.rotateX(-0.2); crown.translate(0, c + R * 0.9, -R * 0.1);
+    out.push(tint(crown, v.cap, 0.1, v.seed + 2)); // the crown: a flat cloth top, longer than wide, run forward and down over the brow
+    const peak = new THREE.CylinderGeometry(R * 0.82, R * 0.82, R * 0.06, seg, 1, false, Math.PI / 2, Math.PI); peak.scale(1.15, 1, 0.62); peak.rotateX(-0.32); peak.translate(0, c + R * 0.62, -R * 0.95);
+    out.push(tint(peak, v.cap2 || v.cap, 0.08, v.seed + 3)); // the short stiff peak, under the crown's front
     out.push(tuft(R * 0.78, R * 0.34, R * 0.3, 0, c + R * 0.1, R * 0.8, v.hair, 5, phone));
   }
   else if (v.headgear === 'combed hair') { // the barkeep: a full head of dark hair combed back off the brow, close over the ears

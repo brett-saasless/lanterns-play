@@ -9,6 +9,8 @@ import { COURT_CONFIG } from '../logic/courtconfig.js';
 import { STAGES } from '../logic/keep.js';
 
 const $ = (id) => document.getElementById(id);
+/** Whether a speech plate is up (pages.js line(): #speech carries 'on' while someone speaks). */
+export function speechUp() { const p = $('speech'); return !!(p && p.classList && p.classList.contains('on')); }
 const HINTS = ['titlehint', 'pausehint', 'wonhint', 'losthint', 'cardhint'];
 
 /**
@@ -121,10 +123,63 @@ export function handShown(sim, weapon) {
 }
 
 /**
+ * The knot board fix round (KB3a, H3a; the owner: "Raise the plate above the health panel, hide the prompt while someone is
+ * speaking, and make sure three lines fit on the smaller phone"; and keep it clear of the held harpoon's head), and N3 (a
+ * lit look for the dock's Knot, Lay and Log tags, clearly different from the unlit one). index.html is held byte-identical
+ * (security A7, tests/dockart.test.js), so these rules are added after its own by createHud, as one <style> (text only,
+ * never markup from data; the page's CSP limits scripts, not styles). They win over index.html's by coming later.
+ *
+ * The speech plate, the one every speaker on every level uses, sits at the left over the health plate and the tray (Knot,
+ * Lay, Log on the dock, the court's items; both end 132 px up), never wider than the left half less its margins, so the
+ * crosshair and the harpoon's head, right of the middle, stay clear. In a short window it is set closer (16 px on 21), so
+ * three lines fit over the health plate at 667 by 320. On touch it sits low between the stick and jump, under the crosshair
+ * (its sides are #touch's own sizes, restated, since the plate is not inside #touch). hud.js holds the prompt line back
+ * while it is up (render below).
+ *
+ * The proof tags, the warden's checklist (pages.js proofClass, through rightness()): won and right is crossed off, a filled
+ * glass plate with a tick before the word and the word struck through, with a soft glow; taken but wrong is amber with a
+ * cross before the word and no strike (wrong never looks done); not yet taken is the word dimmed in a dashed outline. They
+ * stay 24 px tall, so the tray's top stays 132 px up; in a short window they are set closer, so the tray keeps to its old width (the
+ * quay's R27 shade patch lies just right of it at 667 by 320).
+ */
+export const PLATE_CSS = `
+#speech { left: 24px; bottom: 140px; transform: none; max-width: min(44ch, calc(50vw - 48px)); }
+@media (max-height: 480px) {
+  html:not(.touch) #speech { padding: 6px 14px; }
+  html:not(.touch) #speech .said { font-size: 16px; line-height: 21px; }
+  html:not(.touch) #speech .who { font-size: 10px; margin-bottom: 2px; }
+  html.touch #speech { left: calc(24px + var(--sal) + clamp(110px, 38vh, 170px) + 8px); right: calc(20px + var(--sar) + clamp(110px, 40vh, 180px) + 14px + clamp(56px, 18vh, 80px) + 8px); bottom: calc(8px + var(--sab)); max-width: none; transform: none; }
+}
+@media (max-height: 400px) {
+  #tray:has(.proof) { padding: 4px 6px; gap: 3px; }
+  #tray .slot.proof { font-size: 14px; padding: 0 4px; height: 22px; line-height: 20px; }
+}
+@media (max-height: 350px) {
+  html.touch #speech { right: calc(20px + var(--sar) + 110px + 14px + clamp(56px, 18vh, 80px) + 8px); }
+}
+#tray .slot.proof { width: auto; height: 24px; padding: 0 7px; border-radius: 3px; line-height: 22px; box-sizing: border-box; }
+#tray .slot.proof.ghost { background: transparent; color: var(--chalk); opacity: 0.45; border: 1px dashed var(--chalk); }
+#tray .slot.proof.done { background: var(--glass); color: var(--bilge); opacity: 1; border: 1px solid var(--glass); font-weight: 700; box-shadow: 0 0 8px rgba(127, 214, 194, 0.6); text-decoration: line-through; text-decoration-thickness: 2px; }
+#tray .slot.proof.done::before { content: "\\2713\\00a0"; display: inline-block; text-decoration: none; }
+#tray .slot.proof.wrong { background: var(--amber); color: var(--bilge); opacity: 1; border: 1px solid var(--amber); font-weight: 700; box-shadow: 0 0 8px rgba(255, 179, 71, 0.55); text-decoration: none; }
+#tray .slot.proof.wrong::before { content: "\\2717\\00a0"; display: inline-block; }
+`;
+
+/** Adds PLATE_CSS to the page once (a page with no head, as in the tests' stub, is left alone). */
+export function installPlateStyle(doc = typeof document !== 'undefined' ? document : null) {
+  try {
+    if (!doc || !doc.head || doc.getElementById('plate-style')) return false;
+    const st = doc.createElement('style'); st.id = 'plate-style'; st.textContent = PLATE_CSS; doc.head.appendChild(st);
+    return true;
+  } catch { return false; }
+}
+
+/**
  * lookKey (optional): the settings key the Look speed slider drives now ('sensitivity' for the
  * mouse, 'touchSensitivity' in touch mode); the slider writes and shows that one.
  */
 export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivity') {
+  installPlateStyle();
   const el = {
     hud: $('hud'), wavenum: $('wavenum'), hostiles: $('hostiles'), wavelab: $('wavelab'), hostlab: $('hostlab'), ammolab: $('ammolab'), mute: $('mutebox'),
     hbar: $('hbar'), hnum: $('hnum'), mag: $('mag'), reserve: $('reserve'), pips: $('pips'),
@@ -277,7 +332,10 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     else if (w.reloading) prompt = 'reload';
     else if (w.mag === 0 && w.reserve === 0) prompt = court ? (copy.dryBy[w.name] ?? copy.dry) : copy.dry;
     else if (w.mag === 0 && !spec.draw) prompt = 'Press R to reload';
-    if (interactText) {
+    // the knot board fix round (KB3a, H3a; the owner: "hide the prompt while someone is speaking"): the prompt line waits under the plate, and comes back when it goes
+    if (speechUp()) {
+      set('prompt', el.prompt, '');
+    } else if (interactText) {
       set('prompt', el.prompt, interactText);
     } else if (prompt === 'reload') {
       if (last.prompt !== 'reload') {
@@ -311,8 +369,7 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     // The contest feedback round: while a speech plate is up the notice line is not shown (index.html: it would overlap the
     // plate), so its time waits too - Ned's challenge and "Fair throw" stand about 8 s, and the first throw's score, sent
     // under them, had run out unseen before they went. It is shown its whole time once the plate has gone.
-    const plate = $('speech'); const plateUp = !!(plate && plate.classList && plate.classList.contains('on'));
-    if (!plateUp) timers.notice = Math.max(0, timers.notice - dt);
+    if (!speechUp()) timers.notice = Math.max(0, timers.notice - dt);
     if (timers.notice === 0 && noticeOn) { noticeOn = false; el.notice.classList.remove('on'); }
   }
 

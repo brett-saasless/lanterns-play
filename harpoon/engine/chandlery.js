@@ -98,14 +98,14 @@ function turnedX(prof, x0, y, z, hex, seg, seed) {
 
 // ---- the painted words (one canvas) ---------------------------------------------------------------------------------
 
-const ATLAS = Object.freeze({ w: 1024, h: 512, header: [0, 0, 1024, 64], names: [0, 72, 1020, 44], sign: [0, 128, 1024, 280] });
+const ATLAS = Object.freeze({ w: 1024, h: 512, header: [0, 0, 1024, 64], sign: [0, 72, 1024, 300], names: [0, 400, 1020, 82] }); // (KB1a, KB2a: the sign's board larger, the names in a row of their own, 170 by 82 px a name, the quads' own shape, with dark board round it so nothing pale bleeds in)
 
 function paintAtlas() {
   const c = document.createElement('canvas'); c.width = ATLAS.w; c.height = ATLAS.h;
   const g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
   // every word is painted on its own ground, so the quads are opaque (thin strokes kept by a cut-out were lost at a distance)
   { const [x, y, w, h] = ATLAS.header; g.fillStyle = `#${KNOT_BOARD.pale.toString(16).padStart(6, '0')}`; g.fillRect(x, y, w, h); }
-  { const [x, y, w, h] = ATLAS.names; g.fillStyle = `#${KNOT_BOARD.stain.toString(16).padStart(6, '0')}`; g.fillRect(x, y, w, h); }
+  { const [, y, , h] = ATLAS.names; g.fillStyle = `#${KNOT_BOARD.stain.toString(16).padStart(6, '0')}`; g.fillRect(0, y - 20, ATLAS.w, h + 30); }
   { const [x, y, w, h] = ATLAS.sign; g.fillStyle = `#${CHANDLER_SIGN.board.toString(16).padStart(6, '0')}`; g.fillRect(x, y, w, h); }
   const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
   const fit = (text, font, px, room) => { let s = px; g.font = font(s); while (g.measureText(text).width > room && s > 8) { s -= 1; g.font = font(s); } return s; };
@@ -113,8 +113,14 @@ function paintAtlas() {
   { const [x, y, w, h] = ATLAS.header; g.fillStyle = hex(KNOT_BOARD.ink); g.textAlign = 'center'; g.textBaseline = 'middle';
     const t = KNOT_BOARD.title.split('').join(String.fromCharCode(8202)); fit(t, (s) => `bold ${s}px Georgia, 'Times New Roman', serif`, 46, w - 40); g.fillText(t, x + w / 2, y + h / 2 + 2); }
   // each knot's name: pale paint in a clerk's slanting hand, on the dark board
-  { const [x0, y, w, h] = ATLAS.names; const cw = w / 6; g.fillStyle = hex(KNOT_BOARD.pale); g.textAlign = 'center'; g.textBaseline = 'middle';
-    DOCK_KNOT_NAMES.forEach((name, i) => { fit(name, (s) => `italic ${s}px Georgia, 'Times New Roman', serif`, 34, cw - 10); g.fillText(name, x0 + cw * i + cw / 2, y + h / 2); }); }
+  // (KB2a: "make the names bigger"; close up "Bowline" was fainter and smaller than the rest) one size for all six, in
+  // condensed sign-writer's letters (drawn 0.8 wide), a name of two words or more in two lines ("Figure of / eight"),
+  // the largest size the longest line allows in its cell
+  { const [x0, y, w, h] = ATLAS.names; const cw = w / 6; const SQ = 0.8; g.fillStyle = hex(KNOT_BOARD.pale); g.textAlign = 'center'; g.textBaseline = 'middle';
+    const font = (s) => `italic bold ${s}px Georgia, 'Times New Roman', serif`;
+    const lines = DOCK_KNOT_NAMES.map((name) => { const ws = name.split(' '); return ws.length < 2 ? [name] : [ws.slice(0, -1).join(' '), ws[ws.length - 1]]; });
+    const px = Math.min(Math.floor(h / 2 / 0.98), ...lines.flat().map((t) => fit(t, font, 60, (cw - 18) / SQ))); g.font = font(px);
+    lines.forEach((ls, i) => ls.forEach((t, j) => { g.save(); g.translate(x0 + cw * i + cw / 2, y + h / 2 + (j - (ls.length - 1) / 2) * px * 0.98 + 2); g.scale(SQ, 1); g.fillText(t, 0, 0); g.restore(); })); }
   // the sign: a fouled anchor, then the words, in dark paint on the pale board, a rule inside its edge
   { const [x, y, w, h] = ATLAS.sign; const ink = hex(CHANDLER_SIGN.ink); g.strokeStyle = ink; g.fillStyle = ink;
     g.lineWidth = 6; g.strokeRect(x + 10, y + 10, w - 20, h - 20); g.lineWidth = 2; g.strokeRect(x + 22, y + 22, w - 44, h - 44);
@@ -127,8 +133,10 @@ function paintAtlas() {
     g.lineWidth = 5; g.beginPath(); g.moveTo(ax + 14, top + 16); // the fouling line: from the ring, round the shank twice, off past the arm
     g.bezierCurveTo(ax + 60, top + 40, ax - 60, top + 80, ax + 4, top + 110); g.bezierCurveTo(ax + 60, top + 132, ax - 50, top + 150, ax - 30, bot - 40); g.bezierCurveTo(ax - 20, bot - 20, ax + 40, bot - 6, ax + 70, bot - 30); g.stroke();
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    const room = w - 260 - 40; fit(CHANDLER_SIGN.words, (s) => `bold ${s}px Georgia, 'Times New Roman', serif`, 150, room);
-    g.fillText(CHANDLER_SIGN.words, x + 250 + room / 2, y + h / 2 + 6); }
+    // (KB1a: "make the sign bigger ... so it reads from where you arrive") the words in two lines, SHIP over CHANDLER, each as large as the board allows
+    const room = w - 240 - 40; const rows = CHANDLER_SIGN.words.split(' '); const font = (s) => `bold ${s}px Georgia, 'Times New Roman', serif`;
+    const px = Math.min(Math.floor((h - 70) / rows.length / 0.8), ...rows.map((r) => fit(r, font, 160, room))); g.font = font(px);
+    rows.forEach((r, i) => g.fillText(r, x + 240 + room / 2, y + h / 2 + (i - (rows.length - 1) / 2) * px * 0.86 + 4)); }
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
   return map;
 }
@@ -146,10 +154,10 @@ function quadX(x, y, z, w, h, rect) {
 
 // ---- the chandler -------------------------------------------------------------------------------------------------
 
-/** The ship chandler: spare and grey, a faded blue shirt with the sleeves rolled to the elbow, a canvas bib apron to the shin, dark trousers and boots, a dark peaked cap, grey side whiskers. */
+/** The ship chandler: spare and grey, a faded blue shirt with the sleeves rolled to the elbow, a canvas bib apron to the shin, dark trousers and boots, a dark flat cloth cap, grey side whiskers. */
 const CHANDLER_FIG = Object.freeze({
-  headgear: 'peaked cap', beard: 'whiskers', holds: 'coil', seed: 97, R: 0.118, neckY: 1.52,
-  shirt: 0x6e8299, apron: 0xbfae88, apron2: 0xa8976f, strap: 0x8a7a58, neckcloth: 0x2e3238, trousers: 0x34363a, boots: 0x1c1712, skin: 0xb68866, hair: 0xa29a8c, cap: 0x2c2a2a, cap2: 0x1f1d1d, coil: KNOT_BOARD.hemp,
+  headgear: 'flat cap', beard: 'whiskers', holds: 'coil', seed: 97, R: 0.118, neckY: 1.52,
+  shirt: 0x6e8299, roll: 0xaebccb, apron: 0xbfae88, apron2: 0xa8976f, strap: 0x8a7a58, neckcloth: 0x2e3238, trousers: 0x34363a, boots: 0x1c1712, skin: 0xb68866, hair: 0xa29a8c, cap: 0x2c2a2a, cap2: 0x1f1d1d, coil: KNOT_BOARD.hemp,
   face: { skull: { wide: 0.95, cheek: 0.05, chin: 0.065, tall: 1.12, socket: 0.065, temple: 0.05 }, brow: { thick: 0.034, tilt: 0.06 }, eyes: { open: 0.5 } },
 });
 const CH_SH = [0.205, 1.4, -0.01]; // his right shoulder in his own space (he faces -z); the left is its mirror
@@ -160,7 +168,8 @@ function chandlerArm(sx, phone) {
   const e = [sx * 0.035, -0.26, -0.03]; const w = [-sx * 0.04, -0.33, -0.26]; const f = [-sx * 0.07, -0.34, -0.35];
   const mid = (p, q, k) => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k];
   const g = skin([
-    { at: [0, 0, 0], r: 0.06, color: v.shirt }, { at: e, r: 0.054 }, { at: mid(e, w, 0.14), r: 0.058, color: v.shirt }, // the roll, a little thicker than the sleeve
+    // (KB4a: "make the rolled sleeves show") the sleeve to the elbow, then the roll: a fat cuff of the shirt turned inside out, paler than the sleeve, before the bare forearm
+    { at: [0, 0, 0], r: 0.06, color: v.shirt }, { at: mid([0, 0, 0], e, 0.86), r: 0.054, color: v.shirt }, { at: e, r: 0.071, color: v.roll }, { at: mid(e, w, 0.13), r: 0.071, color: v.roll },
     { at: mid(e, w, 0.2), r: 0.042, color: v.skin }, { at: w, r: 0.034, color: v.skin }, { at: mid(w, f, 0.55), r: [0.042, 0.027], color: v.skin }, { at: f, r: [0.028, 0.02], color: v.skin },
   ], { sides: S.sides, detail: S.det, budget: S.ab, seed: v.seed + 8 + sx, noise: 0.05, color: v.shirt, mottle: 0.1, shade: 0.3 });
   return { g, hand: f };
@@ -170,8 +179,8 @@ function chandlerArm(sx, phone) {
 function coilOf(turns, phone) {
   const out = [];
   for (let i = 0; i < turns; i++) {
-    const t = new THREE.TorusGeometry(0.12 - i * 0.006, 0.011, phone ? 4 : 6, phone ? 14 : 22); t.rotateY(Math.PI / 2);
-    t.translate(0.012 * (i - (turns - 1) / 2), -0.12 + i * 0.004, 0);
+    const t = new THREE.TorusGeometry(0.13 - i * 0.007, 0.018, phone ? 5 : 6, phone ? 14 : 22); t.rotateY(Math.PI / 2); // (KB4a: "thicken the line he coils": 22 mm to 36 mm, and a fuller coil)
+    t.translate(0.02 * (i - (turns - 1) / 2), -0.13 + i * 0.005, 0);
     out.push(tint(t, i % 2 ? KNOT_BOARD.hemp2 : KNOT_BOARD.hemp, 0.1, 30 + i));
   }
   return out;
@@ -258,7 +267,7 @@ export function buildChandlery(parent, tier) {
   // the six knots, one draw; each knot's triangles are a run of the index, so a taken knot's run is moved past the draw's end
   const knotGeos = []; const runs = []; let at = 0;
   for (const k of plan.knots) {
-    const lines = k.lines.map((l, j) => rope(l.pts, l.r, { sides, step, hex: l.tone ? B.hemp2 : B.hemp, seed: k.index * 3 + j }));
+    const lines = k.lines.map((l, j) => rope(l.pts, l.r, { sides, step, hex: B.tones[l.tone] ?? B.hemp, seed: k.index * 3 + j }));
     const g = merge(lines); for (const q of lines) q.dispose();
     runs.push({ start: at, count: g.index.count }); at += g.index.count; knotGeos.push(g);
   }

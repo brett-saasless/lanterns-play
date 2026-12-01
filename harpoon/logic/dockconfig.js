@@ -24,6 +24,7 @@ const HARPOON = {
   gravity: 4, // m/s^2 the thrown iron falls under
   reach: 20, // metres the line can haul in
   haulTime: 1.2, // seconds for the line to bring a thrown iron home
+  releaseAt: 0.3, // (sea-3 fix round, H2a) seconds from the press to the iron leaving the hand: a 0.15 s draw-back and a 0.15 s thrust (dock.js holdIron)
   magazine: 0,
   startReserve: 0,
   maxReserve: 0,
@@ -120,7 +121,10 @@ export const DOCK_CONFIG = deepFreeze({
   // fall within. dist, spread: metres out along his look, degrees either side searched. length, beam: the creature's
   // size in metres (engine/nautilus.js draws it at this length). hint, rise, hold, sink: each phase's seconds; foam: the
   // seconds its ring and slick linger after (the engine's). (It was { delayAfterLog: 1.0, surfaceTime: 1.6, burstNear: 6, burstFar: 9 }.)
-  scare: { delayAfterLog: 2.5, cueAfter: 8, cueEvery: 20, lookCone: 30, dist: 16, spread: 25, length: 22, beam: 6.9, hint: 3.5, rise: 5.0, hold: 9.0, sink: 4.5, foam: 5.0 },
+  // sea-3 fix-b (the owner, N1a, N2a): Verne's iron spindle, 22 m from the ram's point to the stern and 3.6 m in the beam
+  // (it was the plated turtle's 6.9), and a little nearer: 13 m out (it was 16), where the log's boat or the pier's piles
+  // share the view (dock.js placeReveal). Its look may start from the quay's edge too (quayEdge: metres in from the edge).
+  scare: { delayAfterLog: 2.5, cueAfter: 8, cueEvery: 20, lookCone: 30, dist: 13, spread: 25, length: 22, beam: 3.6, quayEdge: 2.5, hint: 3.5, rise: 5.0, hold: 9.0, sink: 4.5, foam: 5.0 },
 
   // The tavern's hush (R7, Numbers).
   tavern: { hushWithin: 3, murmurBack: 2 },

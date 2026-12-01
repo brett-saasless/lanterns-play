@@ -43,8 +43,8 @@ export function createDockCues(kit) {
       tone('triangle', 523, 523, t, 0.12, 0.4);
       tone('triangle', 784, 784, t + 0.12, 0.22, 0.4);
     },
-    harpoonThrow(t) {
-      burst('bandpass', 700, 1.6, t, 0.1, 0.4, 300);
+    harpoonThrow(t) { // (sea-3 fix round, H2a) the press starts the draw-back; the iron's rush is at the release, 0.3 s on (dockconfig.js HARPOON.releaseAt)
+      burst('bandpass', 700, 1.6, t + 0.3, 0.1, 0.4, 300);
     },
     harpoonStick(t) {
       tone('triangle', 180, 90, t, 0.1, 0.4);

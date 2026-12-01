@@ -277,7 +277,8 @@ export function focusOf(sim) {
   }
   // Ned: looked at, from the pier's top (he stands beside the mark; it was anywhere within 7 m of the mark, whichever way the warden faced), and not mid-round, when Speak does nothing
   if (w.stage < 1 && !w.contest.active && open && zone === 'pier') consider({ kind: 'ned', verb: 'speak' }, PLACES.nedStand.x, PLACES.nedStand.z, DOCK_SPEAK_REACH);
-  if (best) return best;
+  // (the knot board fix round, KB2a: "fix 'E TAKE' showing at the empty peg") the peg of the knot the warden holds stands empty: nothing there to take
+  if (best) return best.kind === 'knot' && best.name === w.proofs.knot ? null : best;
   if (!w.proofs.log && within(pl, PLACES.logBoat.x, PLACES.logBoat.z, ic.reach + 2)) {
     return { kind: 'boatFar', verb: null, x: PLACES.logBoat.x, z: PLACES.logBoat.z };
   }
@@ -309,15 +310,33 @@ function noticeKey(sim, key, events) {
 function speakPeleg(sim, events) {
   const { cfg, waves: w } = sim;
   const t = talkState(sim, 'peleg');
-  if (t.at === 0) { speak(sim, 'peleg', 'peleg1', events); t.at = 1; return; }
-  const miss = proofsMissing(w.proofs, cfg);
-  if (miss.length) {
-    speak(sim, 'peleg', 'peleg2', events);
-    noticeText(sim, `Still wanting: ${miss.join(', ')}.`, events);
-    return;
-  }
-  speak(sim, 'peleg', 'peleg3', events);
-  signOn(sim, events);
+  // (the knot board fix round) once signed on he has nothing more to take: a line of his own, and signOn never runs again
+  if (w.stage >= 2) { speak(sim, 'peleg', 'pelegAfter', events); w.lineAfter = null; t.at = Math.max(t.at, 1); return; }
+  const p = w.proofs; const holds = p.knot != null || p.lay != null || p.log === true;
+  if (t.at === 0 && !holds) { speak(sim, 'peleg', 'peleg1', events); t.at = 1; return; } // his ask, only to a warden who brings nothing (holding proofs, the first E goes straight to them)
+  t.at = 1;
+  const [first, ...then] = pelegAnswers(p, cfg);
+  speak(sim, 'peleg', first, events);
+  w.lineAfter = then.length ? { who: 'peleg', key: then[0], after: first, then: then.slice(1) } : null;
+  if (allRight(p, cfg)) signOn(sim, events); // (the lines run on after it: his acknowledgements, then peleg3)
+}
+
+/**
+ * The knot board fix round (the owner, 14:40 PST, of the log hauled in: "teh captain never acknowledges that i have it"). What
+ * Peleg says, in order: each proof held, in his order (knot, lay, log), answered on
+ * his plate (a right one owned in a word, a wrong one sent back in his lines as written), then what he still wants, named on
+ * the plate itself, or with all three right, peleg3 (script.js pelegWant*; it was a bare "I am still wanting:" with the list in a notice that waited under the
+ * plate). Line keys, the first said at once and the rest each after the one before has had its time (stepDock's lineAfter).
+ */
+function pelegAnswers(p, cfg) {
+  const r = rightness(p, cfg); const out = [];
+  if (r.knot != null) out.push(r.knot ? 'pelegKnotOk' : 'pelegKnot');
+  if (r.lay != null) out.push(r.lay ? 'pelegLayOk' : LAY_TICKETS.indexOf(p.lay) < LAY_TICKETS.indexOf(cfg.proofs.lay) ? 'pelegLayFat' : 'pelegLayThin');
+  if (r.log) out.push('pelegLogOk');
+  const miss = proofsMissing(p, cfg);
+  if (!miss.length) out.push('peleg3'); // all three right: owned one by one, then "Sign there"
+  else out.push(`pelegWant${miss.length === 3 ? 'All' : miss.map((m) => m[0].toUpperCase() + m.slice(1)).join('')}`);
+  return out;
 }
 
 /** The knot board round: the ship chandler's two lines (script.js chandler1, chandler2), the first once, then the second each time. */
@@ -440,8 +459,34 @@ export function fireHarpoon(sim, events) {
   const cp = Math.cos(pl.pitch || 0);
   const dir = { x: -Math.sin(pl.yaw) * cp, y: Math.sin(pl.pitch || 0), z: -Math.cos(pl.yaw) * cp };
   const from = { x: pl.x, y: pl.y + cfg.player.eyeHeight, z: pl.z };
+  const stands = w.harpoon.stands;
   throwIron(w.harpoon, cfg, from, dir);
+  holdIron(w.harpoon.flight, cfg, stands);
   events.push({ type: 'harpoonThrow' });
+  return true;
+}
+
+/**
+ * (sea-3 fix round, H2a: the owner, "overhand, the whaleman's way") the throw is a draw-back and a thrust before the iron
+ * leaves the hand: a thrown iron is held `releaseAt` seconds (dockconfig.js HARPOON) at the warden's hand, re-aimed each
+ * frame along his look, and is let go at the thrust. Only then does it fly and meet anything. `stands` is where it rested,
+ * so a throw stayed at the release (a figure stepped into its line) puts it back.
+ */
+function holdIron(f, cfg, stands) {
+  const hold = cfg.weapons.harpoon.releaseAt || 0;
+  if (f && hold > 0) { f.hold = hold; f.rested = stands ? { ...stands } : null; }
+}
+
+/** One frame of a held iron: true while it is still in the hand (nothing flies); at the release it is aimed and let go. */
+function stepHeldIron(sim, dt) {
+  const { cfg, player: pl, waves: w } = sim; const f = w.harpoon.flight;
+  if (!f || !(f.hold > 0)) return false;
+  f.hold = Math.max(0, f.hold - dt);
+  const cp = Math.cos(pl.pitch || 0); const sp = cfg.weapons.harpoon.speed;
+  f.x = pl.x; f.y = pl.y + cfg.player.eyeHeight; f.z = pl.z; f.from = { x: f.x, y: f.y, z: f.z };
+  f.vx = -Math.sin(pl.yaw) * cp * sp; f.vy = Math.sin(pl.pitch || 0) * sp; f.vz = -Math.cos(pl.yaw) * cp * sp;
+  if (f.hold > 0) return true;
+  if (!aimHarpoon(pl, pelegEtAl(sim), cfg).can) { w.harpoon.flight = null; w.harpoon.stands = f.rested; } // the arm stayed at the release
   return true;
 }
 
@@ -456,6 +501,7 @@ function pelegEtAl(sim) {
 /** One frame of an in-flight iron: tests against the live contest round's barrel, the log boat, or the scare's monster. */
 function stepHarpoonFlight(sim, dt, events) {
   const { cfg, waves: w } = sim;
+  if (stepHeldIron(sim, dt)) return; // (H2a) still in the hand: the draw-back and the thrust
   const f0 = w.harpoon.flight; const from = f0 ? { x: f0.x, y: f0.y, z: f0.z } : null;
   const p = stepFlight(w.harpoon, cfg, dt);
   if (!p) return;
@@ -480,6 +526,7 @@ function stepHarpoonFlight(sim, dt, events) {
   }
   if (!w.proofs.log && w.harpoon.held === 'own' && inLogBoat(p)) {
     landHarpoon(w.harpoon, p, 'boat');
+    w.harpoon.stands.beat = BOAT_BEAT; // (fix-b) the haul starts by itself after this beat (stepBoatBeat); E may start it sooner
     events.push({ type: 'harpoonStick' });
     return;
   }
@@ -496,6 +543,20 @@ function stepHarpoonFlight(sim, dt, events) {
     landHarpoon(w.harpoon, p, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
   }
+}
+
+/**
+ * sea-3 fix-b (the owner, 2026-11-30, about 14:35 PST: "the log still did not register as being won. after harpooing it the
+ * log was not crossed off in the HUD"): striking the log's boat is the win. The iron stands in her for BOAT_BEAT seconds,
+ * so the strike reads, then the line hauls the log home by itself (cfg.boatHaul.time; onHaulDone takes the log, the
+ * dockLog notice, the proof event). E in the beat starts it sooner (boatHaulFocus, interact); nothing else changes.
+ */
+const BOAT_BEAT = 0.6;
+function stepBoatBeat(sim, dt) {
+  const { cfg, waves: w } = sim; const st = w.harpoon.stands;
+  if (!st || st.target !== 'boat' || w.harpoon.haul || w.proofs.log || !(st.beat > 0)) return;
+  st.beat -= dt;
+  if (st.beat <= 0) startHaul(w.harpoon, cfg.boatHaul.time);
 }
 
 /**
@@ -565,8 +626,8 @@ function stepDunk(sim, dt, events) {
  * jumpscare ... an impressive view while the usere is faced that way and given time to wonder what it is"): the
  * Nautilus is a slow reveal now, not a jump scare (docs/features/sea-3-nautilus-reveal/beat-sheet.md). After the log it
  * arms; after cfg.scare.delayAfterLog seconds of calm it waits for the warden's look: it begins only when he stands on
- * the pier's top or the landing and his look (pitch and all, within cfg.scare.lookCone degrees) takes in a reveal point
- * in open water (placeReveal). Until then, every cueEvery seconds from cueAfter, a soft cue invites him (nautilusStir:
+ * the pier's top, the landing or the quay's edge (revealStand; the quay's edge since sea-3 fix-b) and his look (pitch and
+ * all, within cfg.scare.lookCone degrees) takes in a reveal point in open water (placeReveal). Until then, every cueEvery seconds from cueAfter, a soft cue invites him (nautilusStir:
  * the gulls go quiet and lift away, a groan through the piles); nothing is in the water behind his back. Then the
  * phases run on their own clock, whatever he does: hint, rise, hold, sink (cfg.scare's seconds), and it is played.
  * waves.scare: { armed, played, t (seconds since armed), phase (null | 'wait' | 'hint' | 'rise' | 'hold' | 'sink' |
@@ -586,23 +647,65 @@ function lookOf(pl) {
 
 /**
  * Where the reveal may lie for a warden at pl looking along pl.yaw, or null: { x, z, nx, nz }. Searched at cfg.scare.dist
- * metres, then 3 m nearer, 3 and 6 m farther, each from dead ahead outward to cfg.scare.spread degrees either side, lying
- * broadside either way round (20 degrees off square, nose toward him), else 40 degrees off; the first place where the whole body (cfg.scare.length by cfg.scare.beam, a metre about it) lies in open water (dockmap.js
- * openWaterAt) and the ship's hull hides none of it (scareSeenFrom). Pure and the same every time.
+ * metres, then 3 m farther, 3 m nearer, 6 and 9 m farther, each from dead ahead outward to cfg.scare.spread degrees either
+ * side, lying broadside either way round (20 degrees off square, nose toward him), else 40 degrees off; a place must hold
+ * the whole body (cfg.scare.length by cfg.scare.beam, a metre about it) in open water (bodyInOpenWater) where the ship's
+ * hull hides none of it (scareSeenFrom). sea-3 fix-b (the owner, N2a: "have it rise where the whaleboat or the pier's
+ * piles are in view, a little nearer, so you can judge it against something"): the first such place with a scale
+ * reference in the same view (revealScaleRef) wins; only where none has one does the first plain place stand. Pure and
+ * the same every time.
  */
 export function placeReveal(pl, cfg) {
   const S = cfg.scare; const hl = S.length / 2 + 1; const hb = S.beam / 2 + 0.8;
   const step = (5 * Math.PI) / 180; const n = Math.round(((S.spread || 25) * Math.PI) / 180 / step);
-  for (const d of [S.dist, S.dist - 3, S.dist + 3, S.dist + 6]) {
+  const eyeH = (cfg.player && cfg.player.eyeHeight) || 1.6;
+  let plain = null;
+  for (const d of [S.dist, S.dist + 3, S.dist - 3, S.dist + 6, S.dist + 9]) {
     for (let k = 0; k <= 2 * n; k++) {
       const a = pl.yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
       const lx = -Math.sin(a); const lz = -Math.cos(a); // the line from the warden to it
       const x = pl.x + lx * d; const z = pl.z + lz * d;
       for (const [side, turn] of REVEAL_LIES) { // square to the line (either way round), turned toward him; more end-on only where broadside will not fit
         const nx = side * lz * Math.cos(turn) - lx * Math.sin(turn); const nz = -side * lx * Math.cos(turn) - lz * Math.sin(turn);
-        if (bodyInOpenWater(x, z, nx, nz, hl, hb) && [-1, -0.5, 0, 0.5, 1].every((u) => [-1, 1].every((v) => scareSeenFrom(pl, x + nx * u * hl - nz * v * hb, z + nz * u * hl + nx * v * hb)))) return { x, z, nx, nz };
+        if (!bodyInOpenWater(x, z, nx, nz, hl, hb) || ![-1, -0.5, 0, 0.5, 1].every((u) => [-1, 1].every((v) => scareSeenFrom(pl, x + nx * u * hl - nz * v * hb, z + nz * u * hl + nx * v * hb)))) continue;
+        const at = { x, z, nx, nz };
+        if (revealScaleRef(pl, at, S.length / 2, S.beam / 2, eyeH)) return at;
+        if (!plain) plain = at;
       }
     }
+  }
+  return plain;
+}
+
+/**
+ * The scale references (N2a): the log's boat (her middle and both ends, on the water) and the pier's piles (both rows,
+ * every 2.5 m, as engine/dock.js stands them), each a point the eye can judge the creature against.
+ */
+const REVEAL_PILES = Object.freeze(Array.from({ length: 12 }, (_, i) => UNDER_PIER.rect.minZ + 1.5 + 2.5 * i).flatMap((z) => [UNDER_PIER.rect.minX + 0.3, UNDER_PIER.rect.maxX - 0.3].map((x) => Object.freeze({ x, z, pile: true }))));
+const REVEAL_BOAT = Object.freeze([-1, 0, 1].map((u) => Object.freeze({ x: LOG_BOAT.x, z: LOG_BOAT.z + u * (LOG_BOAT.len / 2 - 0.4), pile: false })));
+export const REVEAL_REF = Object.freeze({ near: 10, cone: 34, clear: 2.5, below: 30 }); // metres from the body's outline at most; degrees from the line to its middle at most; metres from the eye at least; degrees under the level at most
+/**
+ * The scale reference the warden sees beside a reveal at `at` (half length hl, half beam hb), or null: a reference within
+ * REVEAL_REF.near metres of the body's outline, within REVEAL_REF.cone degrees of the line from his eye to the body's
+ * middle and no more than REVEAL_REF.below degrees under his level look (so one frame holds both), not at his feet, and not hidden: the ship's hull hides what lies beyond her
+ * (scareSeenFrom); from the pier's top its own planking hides its piles; from the quay the pier and its landing hide what
+ * lies on their far side.
+ */
+export function revealScaleRef(pl, at, hl, hb, eyeH = 1.6) {
+  const under = floorZoneAt(pl.x, pl.z, pl.y || 0).under; const onTop = !under && zoneAt(pl.x, pl.z) === 'pier';
+  const ey = (pl.y || 0) + eyeH; const mx = at.x - pl.x; const my = SEA_Y + 0.5 - ey; const mz = at.z - pl.z; const md = Math.hypot(mx, my, mz);
+  const cosCone = Math.cos((REVEAL_REF.cone * Math.PI) / 180);
+  for (const r of [...REVEAL_BOAT, ...REVEAL_PILES]) {
+    if (r.pile && onTop) continue;
+    if (!under && !onTop && Math.sign(r.x) !== Math.sign(pl.x)) continue; // from the quay: only the near side of the pier
+    if (!scareSeenFrom(pl, r.x, r.z)) continue;
+    const ry = r.pile ? Math.max(SEA_Y + 0.3, Math.min(-0.4, ey)) : SEA_Y + 0.4; // a pile's nearest visible height to the eye; the boat on the water
+    const dx = r.x - pl.x; const dy = ry - ey; const dz = r.z - pl.z; const d = Math.hypot(dx, dy, dz);
+    if (Math.hypot(dx, dz) < REVEAL_REF.clear) continue;
+    if (Math.atan2(dy, Math.hypot(dx, dz)) < -(REVEAL_REF.below * Math.PI) / 180) continue; // too far under his level look to share the frame
+    if ((dx * mx + dy * my + dz * mz) / (d * md) < cosCone) continue;
+    const cx = r.x - at.x; const cz = r.z - at.z; const u = Math.abs(cx * at.nx + cz * at.nz) - hl; const v = Math.abs(-cx * at.nz + cz * at.nx) - hb;
+    if (Math.hypot(Math.max(u, 0), Math.max(v, 0)) <= REVEAL_REF.near) return r;
   }
   return null;
 }
@@ -612,11 +715,24 @@ export function placeReveal(pl, cfg) {
  * past the pier's end; the water plane runs on far beyond it (sea.js, 800 m), so the 22 m creature may lie out to z -80.
  */
 const REVEAL_SEA = Object.freeze({ minX: SCARE_SEA.minX - 20, maxX: SCARE_SEA.maxX + 20, minZ: -80, maxZ: SCARE_SEA.maxZ });
-/** True when the body's rectangle (middle x, z; nose nx, nz; half length hl, half beam hb) lies wholly in the harbour (REVEAL_SEA) and touches none of SCARE_KEEP_OUT: the separating-axis test, exact for two rectangles. */
+/**
+ * sea-3 fix-b (N2a): what the reveal keeps clear of. dockmap.js SCARE_KEEP_OUT holds the old creature's own room (its
+ * roll and slide, 2.3 m off the log's boat); the spindle neither rolls nor swings, and placeReveal already adds a metre
+ * about it, so it may lie nearer the boat and the piles: the pier, its landing and the boat to x -5.4 (0.7 m off her
+ * side; the hull's side lies 1.5 m off her), the quay's edge and fender piles to z -3.2, the inn's foundations to
+ * x -15.2 and z -7.2. Her bow and head gear as SCARE_KEEP_OUT's.
+ */
+export const REVEAL_KEEP_OUT = Object.freeze([
+  Object.freeze({ minX: -60, maxX: 60, minZ: -3.2, maxZ: 60 }),
+  Object.freeze({ minX: -60, maxX: -15.2, minZ: -7.2, maxZ: 60 }),
+  Object.freeze({ minX: -5.4, maxX: SCARE_KEEP_OUT[2].maxX, minZ: -35.6, maxZ: 1 }),
+  SCARE_KEEP_OUT[3],
+]);
+/** True when the body's rectangle (middle x, z; nose nx, nz; half length hl, half beam hb) lies wholly in the harbour (REVEAL_SEA) and touches none of REVEAL_KEEP_OUT: the separating-axis test, exact for two rectangles. */
 function bodyInOpenWater(x, z, nx, nz, hl, hb) {
   const ex = Math.abs(nx) * hl + Math.abs(nz) * hb; const ez = Math.abs(nz) * hl + Math.abs(nx) * hb; // its bounding box's half sizes
   const A = REVEAL_SEA; if (x - ex < A.minX || x + ex > A.maxX || z - ez < A.minZ || z + ez > A.maxZ) return false;
-  for (const r of SCARE_KEEP_OUT) {
+  for (const r of REVEAL_KEEP_OUT) {
     if (x + ex <= r.minX || x - ex >= r.maxX || z + ez <= r.minZ || z - ez >= r.maxZ) continue; // apart along x or z
     const cx = (r.minX + r.maxX) / 2 - x; const cz = (r.minZ + r.maxZ) / 2 - z; const hx = (r.maxX - r.minX) / 2; const hz = (r.maxZ - r.minZ) / 2;
     if (Math.abs(cx * nx + cz * nz) >= hl + hx * Math.abs(nx) + hz * Math.abs(nz)) continue; // apart along its length
@@ -626,12 +742,26 @@ function bodyInOpenWater(x, z, nx, nz, hl, hb) {
   return true;
 }
 
-/** The reveal point the warden is looking at now, or null: he is on the pier's top or the landing, and the point lies within cfg.scare.lookCone of his look, pitch and all (the eye to the water there). */
+/**
+ * Where the warden stands for the reveal's look, or null: 'landing' (under the pier), 'pier' (its top), or 'quay' (sea-3
+ * fix-b, the owner's N4a: "also let it start from the quay's edge when you look out to sea"): on the quay within
+ * cfg.scare.quayEdge metres of its seaward edge (z -2).
+ */
+export function revealStand(pl, cfg) {
+  const under = floorZoneAt(pl.x, pl.z, pl.y || 0).under;
+  if (under === 'underPier') return 'landing';
+  if (under) return null;
+  const zone = zoneAt(pl.x, pl.z);
+  if (zone === 'pier') return 'pier';
+  if (zone === 'quay' && pl.z <= REVEAL_QUAY_EDGE_Z + ((cfg.scare && cfg.scare.quayEdge) || 0)) return 'quay';
+  return null;
+}
+const REVEAL_QUAY_EDGE_Z = -2; // the quay's seaward edge (dockmap.js ZONES quay)
+
+/** The reveal point the warden is looking at now, or null: he stands where revealStand allows, and the point lies within cfg.scare.lookCone of his look, pitch and all (the eye to the water there). */
 export function revealInView(sim) {
   const { cfg, player: pl } = sim;
-  const under = floorZoneAt(pl.x, pl.z, pl.y || 0).under;
-  const where = under === 'underPier' ? 'landing' : !under && zoneAt(pl.x, pl.z) === 'pier' ? 'pier' : null;
-  if (!where) return null;
+  if (!revealStand(pl, cfg)) return null;
   const at = placeReveal(pl, cfg);
   if (!at) return null;
   const L = lookOf(pl); const ey = (pl.y || 0) + cfg.player.eyeHeight;
@@ -752,13 +882,14 @@ export function stepDock(sim, dt, events, input) {
   // and Elijah's greeting's second line follows its first (talk.js stepSpeaker, as the court's and the castle's speakers)
   if (w.line) { w.line.left -= dt; if (w.line.left <= 0) w.line = null; }
   if (w.lineAfter && !(w.line && w.line.key === w.lineAfter.after)) { // the line it waits on has had its time (it is said now), or another speaker has spoken over it (it is dropped)
-    const q = w.lineAfter; w.lineAfter = null; if (!w.line) speak(sim, q.who, q.key, events);
+    const q = w.lineAfter; w.lineAfter = null; if (!w.line) { speak(sim, q.who, q.key, events); if (q.then && q.then.length) w.lineAfter = { who: q.who, key: q.then[0], after: q.key, then: q.then.slice(1) }; } // (a run of lines, Peleg's answers, each after the last)
   }
   stepSpeaker(sim, 'elijah', dt, events);
   stepTavernHush(sim, dt);
   stepDoor(sim, dt, events);
   stepStruck(sim, dt);
   stepHarpoonFlight(sim, dt, events);
+  stepBoatBeat(sim, dt);
   if (w.harpoon.haul) {
     const done = stepHaul(w.harpoon, dt);
     if (done) onHaulDone(sim, events);

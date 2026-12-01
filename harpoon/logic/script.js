@@ -162,6 +162,19 @@ export const DOCK_LINES = f({
   pelegLayFat: { who: 'peleg', text: 'The ninetieth? That is a harpooneer\'s lay. Put it back.' },
   pelegLayThin: { who: 'peleg', text: 'The seven hundred and seventy-seventh. That is Bildad\'s joke. Put it back.' },
   peleg3: { who: 'peleg', text: 'Bowline, three hundredth lay, and a log with salt in it. Sign there. Thy kit goes in the chest.' },
+  // the knot board fix round (the owner, 14:40 PST: "teh captain never acknowledges that i have it"), for the owner's review: Peleg owns each right proof
+  // in a word, and names on his plate what he still wants (peleg2 left his want to a notice and is no longer said)
+  pelegKnotOk: { who: 'peleg', text: 'A bowline. Good.' },
+  pelegLayOk: { who: 'peleg', text: 'The three hundredth lay. Fair enough.' },
+  pelegLogOk: { who: 'peleg', text: 'A log with salt in it. Good.' },
+  pelegWantKnot: { who: 'peleg', text: 'Not yet. Still wanting the knot.' },
+  pelegWantLay: { who: 'peleg', text: 'Not yet. Still wanting the lay.' },
+  pelegWantLog: { who: 'peleg', text: 'Not yet. Still wanting the log.' },
+  pelegWantKnotLay: { who: 'peleg', text: 'Not yet. Still wanting the knot and the lay.' },
+  pelegWantKnotLog: { who: 'peleg', text: 'Not yet. Still wanting the knot and the log.' },
+  pelegWantLayLog: { who: 'peleg', text: 'Not yet. Still wanting the lay and the log.' },
+  pelegWantAll: { who: 'peleg', text: 'Not yet. Still wanting the knot, the lay and the log.' },
+  pelegAfter: { who: 'peleg', text: 'Thou art signed. Mind thy work till we sail.' }, // said to a warden already signed on (signing on never repeats)
   // the knot board round, for the owner's review: the ship chandler beside his board (dock.js speakChandler: the first once, then the second each time).
   // He points at the board and at the bowline's work without naming it. (No "lad": the dock never names the warden's sex, tests/dock.test.js.)
   chandler1: { who: 'chandler', text: 'Peleg\'ll want a knot that holds a man and never jams. Take your pick off my board, green hand.' },

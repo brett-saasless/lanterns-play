@@ -182,7 +182,7 @@ export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
       els[name].hidden = off;
     }
     // E's picture: whichever logic/touchmap.js useIcon names (a hand; a foot for the Knight's Walk leap; spectacles at
-    // anything to read), drawn from touchicons.js USE_PICTURES, a name it lacks as the hand; swapped only on a change
+    // anything to read; a speech bubble at anyone to speak to), drawn from touchicons.js USE_PICTURES, a name it lacks as the hand; swapped only on a change
     const icon = Object.hasOwn(USE_PICTURES, ctx.useIcon) ? ctx.useIcon : 'hand';
     if (icon !== eIcon) {
       eIcon = icon;

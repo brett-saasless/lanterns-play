@@ -23,11 +23,15 @@ export const KNOT_BOARD = Object.freeze({
   faceX: -13.337, thick: 0.035, y0: 1.0, y1: 1.9, z0: PLACES.knotBoard.z - 0.92, z1: PLACES.knotBoard.z + 0.92,
   pegY: 1.68, pegOut: 0.075, pegR: 0.013, knobR: 0.02,
   header: Object.freeze({ y0: 1.775, y1: 1.885, inset: 0.05, proud: 0.006 }),
-  names: Object.freeze({ y: 1.3, w: 0.27, h: 0.06, proud: 0.004 }),
+  names: Object.freeze({ y: 1.205, w: 0.29, h: 0.14, proud: 0.004 }), // (KB2a: "make the names bigger"; it was 0.27 by 0.06 at 1.3 m) two lines of condensed sign-writer's letters, about 45 mm tall
   border: Object.freeze({ inset: 0.022, r: 0.011 }),
   wash: 0.24,
   title: 'KNOTS FOR THE GREEN HAND', // painted across the header (the brief's own words, for the owner's review)
   stain: 0x2a1f17, pale: 0xd8ccae, ink: 0x1a1410, hemp: 0x9a7448, hemp2: 0xb08a5a, tar: 0x4a3524,
+  // (KB2a: "colour the sheet bend's two lines differently") a knot that joins two lines shows them in two lines of the
+  // chandler's stock: a barked (cutch-tanned, red-brown) line and a white manila one, apart at any distance; one-line knots
+  // stay in the tarred hemp. tones[i] is a line's colour by its `tone`.
+  tones: Object.freeze([0x9a7448, 0xe6d8b4, 0x8c4a26]),
 });
 
 /**
@@ -39,7 +43,8 @@ export const KNOT_BOARD = Object.freeze({
  * with a painted fouled anchor before the words.
  */
 export const CHANDLER_SIGN = Object.freeze({
-  wallX: -16, out: 0.3, thick: 0.04, y0: 2.42, y1: 2.84, z0: 6.2, z1: 7.8, barY: 2.98, arms: Object.freeze([6.3, 7.7]), eyes: Object.freeze([6.45, 7.55]),
+  // (KB1a: "make the sign bigger"; it was 1.6 by 0.42 m, z 6.2 to 7.8, 2.42 to 2.84 m up) 2.1 by 0.62 m, under the inn's string course
+  wallX: -16, out: 0.3, thick: 0.045, y0: 2.3, y1: 2.92, z0: 5.85, z1: 7.95, barY: 3.06, arms: Object.freeze([5.95, 7.85]), eyes: Object.freeze([6.1, 7.7]),
   words: 'SHIP CHANDLER', board: 0xd2c6a6, ink: 0x1a1410, iron: 0x15120f,
 });
 
@@ -56,7 +61,39 @@ function arc(cu, cv, ru, rv, a0, a1, n, w) {
 /** The top of every line: it comes over its peg from behind and hangs down its front (a short end lies on the board behind it). */
 const drape = (u = 0) => [P(u - 0.004, -0.02, 0.012), P(u - 0.006, 0.006, 0.03), P(u, R + 0.013, 0.045), P(u + 0.004, 0.004, 0.058), P(u + 0.004, -0.03, 0.05)];
 const lerpW = (a, b) => (t) => a + (b - a) * t;
+/** A knot's body drawn `k` times larger about its peg, in the board's plane only (its depths stay those of the crossings). */
+const bigger = (k, pts) => pts.map((p) => P(p[0] * k, p[1] * k, p[2]));
 const HI = 0.052; const LO = 0.022; const MID = 0.037; // over, under and between at a crossing
+
+/**
+ * The reef knot and the granny as one drawing (KB2a: "make the reef and granny a clear matching pair"). Two lines, the barked
+ * (tone 2) from the peg's left and the white manila (tone 1) from its right, a sling from the peg, meet at a flat knot under
+ * it: each line's bight lies round the other's neck, the barked bight's curve to the right, the white's to the left (each
+ * curve `rc` round, each neck `g` either side of the middle line, the knot's middle `c` under the peg). The crossings go
+ * over and under in turn, as a reef's do. The two knots differ only in what teaches them apart: in the reef each end comes
+ * out beside its own standing part and lies flat along the line (the barked out left, the white out right); in the granny
+ * the second half is turned the wrong way, so the ends stand across the line, the barked one down and the white one up.
+ */
+function reefPair(granny) {
+  const c = -0.16; const rc = 0.04; const g = 0.016; const a = 0.04; const k = Math.sqrt(rc * rc - g * g); // k: where a neck crosses the other's curve
+  const flip = (w) => (w === HI ? LO : w === LO ? HI : w); // the white line's depth at a crossing is the barked one's turned over
+  // the barked line in the knot's own space, from its standing part on the left; `o` its depth at each crossing (A to F, in its own order)
+  const o = granny ? [HI, LO, HI, HI, LO, LO] : [HI, LO, HI, LO, HI, LO];
+  const core = [
+    P(-0.09, c + 0.03, MID), P(-0.082, c + g + 0.002, MID), P(-a - k, c + g, o[0]), P(-0.035, c + g, MID), // in along the upper neck, over the white curve (A)
+    P(0, c + 0.028, o[1]), P(a, c + rc, MID), // widening to its own curve, across the white line's upper leg (B)
+    P(a + rc * Math.cos(1.0), c + rc * Math.sin(1.0), MID), P(a + k, c + g, o[2]), P(a + rc, c, MID), P(a + k, c - g, o[3]), P(a + rc * Math.cos(1.0), c - rc * Math.sin(1.0), MID), // round its curve, over and under the white legs (C, D)
+    P(a, c - rc, MID), P(0, c - 0.028, o[4]), P(-0.035, c - g, MID), P(-a - k, c - g, o[5]), P(-0.082, c - g - 0.002, MID), // back along the lower neck (E), across the white curve (F)
+  ];
+  const endFlat = [P(-0.1, c - g - 0.003, MID), P(-0.12, c - g - 0.002, MID), P(-0.138, c - g, MID)]; // the reef: out along the line, under its standing part
+  const endAcross = [P(-0.094, c - g - 0.012, MID), P(-0.098, c - 0.055, MID), P(-0.1, c - 0.1, MID)]; // the granny: turned down across the line
+  const barked = [...drape(-0.006), P(-0.03, -0.06, MID), P(-0.075, c + 0.055, MID), ...core, ...(granny ? endAcross : endFlat)];
+  const mirror = (q) => P(-q[0], q[1], flip(q[2]));
+  const white = [P(0.004, -0.03, 0.04), P(0.03, -0.06, MID), P(0.075, c + 0.055, MID), ...core.map(mirror),
+    ...(granny ? [P(0.094, c - g + 0.012, MID), P(0.098, c + 0.045, MID), P(0.1, c + 0.085, MID)] // the granny's white end stands up across the line
+      : endFlat.map(mirror))];
+  return [{ tone: 2, r: R, pts: barked }, { tone: 1, r: R, pts: white }];
+}
 
 /**
  * Each knot as lines: [{ pts, r, tone }] (tone 0 the hemp, 1 the paler second line where a knot joins two). The shapes
@@ -67,40 +104,22 @@ const HI = 0.052; const LO = 0.022; const MID = 0.037; // over, under and betwee
  */
 export function knotLines(name) {
   switch (name) {
-    case 'bowline': return [{ tone: 0, r: R, pts: [
-      ...drape(0), P(0.002, -0.06, MID), // the standing part
-      P(0.022, -0.078, HI), P(0.02, -0.1, HI), P(0.0, -0.108, MID), P(-0.02, -0.097, LO), P(-0.018, -0.076, LO), P(0.0, -0.07, MID), // the small loop (the rabbit's hole), round the standing part
-      P(-0.03, -0.098, HI), P(-0.055, -0.14, MID), ...arc(0, -0.205, 0.068, 0.085, Math.PI * 0.9, Math.PI * 2.1, 14, MID), // down the loop's left side, round its foot, up its right
-      P(0.04, -0.13, MID), P(0.018, -0.104, LO), P(0.006, -0.082, LO), // up through the small loop from behind
-      P(-0.008, -0.062, LO), P(-0.02, -0.052, LO), P(0.0, -0.044, LO * 0.7), P(0.022, -0.054, MID), // round behind the standing part
-      P(0.018, -0.082, HI), P(0.014, -0.106, HI), P(0.012, -0.135, MID), P(0.012, -0.17, MID), // and back down through the small loop: the end lies inside the big loop
-    ] }];
-    case 'reef': { // a sling from the peg, its two ends joined at the foot by a reef knot; each end lies along its own line
-      const c = -0.2;
+    case 'bowline': return [{ tone: 0, r: R, pts: [ // (KB2a: "show the bowline's collar") larger, the collar round the standing part over the small loop shown on its open face
+      ...drape(0), ...bigger(1.12, [P(0.0, -0.048, MID), P(0.001, -0.08, HI), // the standing part, down over the small loop's crossing
+      ...arc(-0.03, -0.11, 0.032, 0.032, 0, -Math.PI * 1.5, 12, MID), // the small loop (the rabbit's hole): round its right, foot, left and top
+      P(0.002, -0.081, LO), P(0.03, -0.1, MID), // under the standing part and out to the right
+      ...arc(0, -0.235, 0.074, 0.095, Math.PI * 0.36, -Math.PI * 1.36, 18, MID), // the big loop: down its right side, round its foot, up its left
+      P(-0.04, -0.158, MID), P(-0.035, -0.142, LO), P(-0.03, -0.11, MID), P(-0.027, -0.076, HI), // the end up through the small loop: behind its foot, before its top
+      P(-0.03, -0.052, HI), P(-0.014, -0.033, HI + 0.006), P(0.0, -0.03, HI + 0.008), P(0.018, -0.034, HI), P(0.034, -0.048, MID), // the collar: across the standing part's face...
+      P(0.02, -0.062, LO), P(0.0, -0.064, LO * 0.6), P(-0.016, -0.068, LO), // ...and round behind it
+      P(-0.016, -0.082, HI), P(-0.014, -0.11, MID), P(-0.012, -0.142, LO), P(-0.01, -0.18, MID), P(-0.008, -0.212, MID), // back down through the small loop: the end lies inside the big loop
+    ])] }];
+    case 'reef': return reefPair(false); // (KB2a: "make the reef and granny a clear matching pair") one drawing, the ends told apart
+    case 'granny': return reefPair(true);
+    case 'sheetbend': { // a thick barked line's bight hangs from the peg; a thin white line comes up through it, round behind its neck and under itself
+      const T = 0.0135; const t = 0.0085;
       return [
-        { tone: 0, r: R, pts: [...drape(-0.006), P(-0.03, -0.08, MID), P(-0.058, c + 0.03, MID), // the left line down to the knot
-          P(-0.045, c + 0.012, HI), P(-0.01, c + 0.014, LO), P(0.03, c + 0.012, HI), ...arc(0.04, c, 0.016, 0.014, Math.PI / 2, -Math.PI / 2, 6, lerpW(HI, LO)), // across the top and round the right
-          P(0.01, c - 0.014, HI), P(-0.03, c - 0.012, LO), P(-0.058, c - 0.02, MID), P(-0.07, c - 0.05, MID), P(-0.072, c - 0.085, MID)] }, // back under and out left: its end hangs beside its own line
-        { tone: 1, r: R, pts: [P(0.004, -0.03, 0.04), P(0.03, -0.08, MID), P(0.058, c + 0.034, MID), // the right line down (it shares the peg's drape)
-          P(0.045, c + 0.02, LO), P(0.01, c + 0.022, HI), P(-0.03, c + 0.02, LO), ...arc(-0.04, c, 0.018, 0.022, Math.PI / 2, Math.PI * 1.5, 6, lerpW(LO, HI)), // across the top, round the left, outside the left line's bight
-          P(-0.01, c - 0.022, LO), P(0.03, c - 0.02, HI), P(0.058, c - 0.026, MID), P(0.07, c - 0.055, MID), P(0.072, c - 0.09, MID)] }, // back and out right: its end beside its own line
-      ];
-    }
-    case 'granny': { // the reef's sling, but its second half turned the wrong way: the ends stand across the lines, one up, one down
-      const c = -0.2;
-      return [
-        { tone: 0, r: R, pts: [...drape(-0.006), P(-0.03, -0.08, MID), P(-0.058, c + 0.03, MID),
-          P(-0.045, c + 0.012, HI), P(-0.01, c + 0.014, LO), P(0.03, c + 0.012, HI), ...arc(0.04, c, 0.016, 0.014, Math.PI / 2, -Math.PI / 2, 6, lerpW(HI, LO)),
-          P(0.01, c - 0.014, HI), P(-0.012, c - 0.02, LO), P(-0.006, c - 0.05, MID), P(0.0, c - 0.09, MID)] }, // its end goes straight down out of the middle, across its own line
-        { tone: 1, r: R, pts: [P(0.004, -0.03, 0.04), P(0.03, -0.08, MID), P(0.058, c + 0.034, MID),
-          P(0.045, c + 0.02, LO), P(0.01, c + 0.022, HI), P(-0.03, c + 0.02, LO), ...arc(-0.04, c, 0.018, 0.022, Math.PI / 2, Math.PI * 1.5, 6, lerpW(LO, HI)),
-          P(-0.01, c - 0.022, LO), P(0.012, c - 0.006, HI), P(0.008, c + 0.03, HI), P(0.004, c + 0.07, MID)] }, // and this one stands straight up the sling's middle
-      ];
-    }
-    case 'sheetbend': { // a thick line's bight hangs from the peg; a thin, paler line comes up through it, round behind its neck and under itself
-      const T = 0.0135; const t = 0.0075;
-      return [
-        { tone: 0, r: T, pts: [...drape(-0.012), P(-0.03, -0.09, MID), P(-0.034, -0.16, MID), ...arc(0, -0.2, 0.034, 0.05, Math.PI, Math.PI * 2, 10, MID), P(0.034, -0.15, MID), P(0.03, -0.115, MID)] }, // its end: the bight's right leg
+        { tone: 2, r: T, pts: [...drape(-0.012), P(-0.03, -0.09, MID), P(-0.034, -0.16, MID), ...arc(0, -0.2, 0.034, 0.05, Math.PI, Math.PI * 2, 10, MID), P(0.034, -0.15, MID), P(0.03, -0.115, MID)] }, // its end: the bight's right leg
         { tone: 1, r: t, pts: [P(0.004, -0.33, MID), P(0.002, -0.27, MID), P(0.0, -0.245, LO), P(0.0, -0.215, HI), P(0.0, -0.175, HI), // up through the bight, front of it
           P(0.035, -0.156, HI), P(0.056, -0.148, MID), P(0.042, -0.136, LO), P(0.0, -0.134, LO * 0.6), P(-0.042, -0.138, LO), P(-0.058, -0.15, MID), // round behind both legs of the bight
           P(-0.04, -0.163, HI + 0.004), P(-0.012, -0.152, HI + 0.008), P(0.012, -0.142, LO + 0.01), P(0.03, -0.122, MID), P(0.04, -0.1, MID)] }, // over the left leg, under itself, its end up beside the bight

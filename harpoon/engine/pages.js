@@ -222,6 +222,15 @@ export function createPages(opts = {}) {
   }
 
   const PROOF_LABEL = { knot: 'Knot', lay: 'Lay', log: 'Log' };
+  /**
+   * The knot board fix round (N3; the owner: a stronger lit look for the Log tag, "clearly different from its unlit look", and
+   * the same for Knot and Lay; and, 14:35 PST: "after harpooing it the log was not crossed off in the HUD"). The tray is the
+   * warden's checklist, read through rightness() (logic/proofs.js): a proof won and right is crossed off ('proof done': a
+   * filled glass plate, a tick before the word, the word struck through); one taken but wrong is 'proof wrong' (amber, a
+   * cross before the word, never struck through, so wrong never looks done); one not yet taken is 'proof ghost' (the word
+   * dimmed in a dashed outline). The looks are hud.js PLATE_CSS's; this only names them.
+   */
+  const proofClass = (s) => (s.done ? 'slot proof done' : s.wrong ? 'slot proof wrong' : 'slot proof ghost');
 
   /**
    * P4: the dock's three proof plates (R6, the design's Layout section) - Knot, Lay and Log,
@@ -234,9 +243,9 @@ export function createPages(opts = {}) {
     if (!p) return [];
     const r = rightness(p, sim.cfg);
     return [
-      { id: 'knot', held: p.knot != null, wrong: r.knot === false },
-      { id: 'lay', held: p.lay != null, wrong: r.lay === false },
-      { id: 'log', held: p.log === true, wrong: false },
+      { id: 'knot', held: p.knot != null, wrong: r.knot === false, done: r.knot === true },
+      { id: 'lay', held: p.lay != null, wrong: r.lay === false, done: r.lay === true },
+      { id: 'log', held: p.log === true, wrong: false, done: r.log === true },
     ];
   }
 
@@ -247,16 +256,16 @@ export function createPages(opts = {}) {
     const onDock = sim.cfg && sim.cfg.room === 'dock';
     const items = sim.waves && sim.waves.items;
     const list = onDock ? proofSlots(sim) : items ? slots(items, t < ghostUntil) : [];
-    const sig = list.map((s) => `${s.id}${s.n || ''}${s.ghost ? 'g' : ''}${s.held ? 'h' : ''}${s.wrong ? 'w' : ''}`).join('|');
+    const sig = list.map((s) => `${s.id}${s.n || ''}${s.ghost ? 'g' : ''}${s.held ? 'h' : ''}${s.wrong ? 'w' : ''}${s.done ? 'd' : ''}`).join('|');
     if (sig !== traySig) {
       traySig = sig;
       el.tray.replaceChildren();
       for (const s of list) {
         const slot = document.createElement('span');
         if (onDock) {
-          slot.className = s.held ? 'slot' : 'slot ghost';
+          slot.className = proofClass(s);
           slot.textContent = PROOF_LABEL[s.id];
-          if (s.wrong) { slot.style.color = 'var(--amber)'; slot.style.textDecoration = 'line-through'; }
+          slot.style.textDecoration = s.done ? 'line-through' : 'none'; // crossed off when won and right (the rest of the look is hud.js PLATE_CSS)
         } else {
           slot.className = s.ghost ? 'slot ghost' : 'slot';
           slot.innerHTML = s.icon; // a static string from ICON above

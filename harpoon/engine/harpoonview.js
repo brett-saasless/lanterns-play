@@ -20,14 +20,31 @@ import { BAR, dockTier } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
 import { NED_IRON } from '../logic/dock.js';
 import { SEA_Y, LOG_BOAT } from '../logic/dockmap.js';
+import { logBookGeometry, logBookMaterial, createRope, LOG_TIE } from './logbook.js'; // (sea-3 fix-b) the leather-bound log and the whale line, drawn there
 
 const LAMP_BLACK = 0x14110f;
 const TAR_BROWN = 0x3b2a1e;
 const WHALEBONE = 0xe6ddc6;
-const STEEL_EDGE = 0x6b6a66; // the ground edge: lighter, never bright
+const STEEL_EDGE = 0x6b6a66; // the pivot pin
+// (sea-3 fix round, H1a: the owner, "a darker tarred band instead of the pale one, a bigger head with visible barbs and a
+// lighter ground edge, a slack loop of line, and rust at the socket") the iron's period colours, all vertex colour, no texture
+const IRON_FACE = 0x1f1813; // the forged face: lamp-black, a little warm
+const GROUND_EDGE = 0xb3ab9a; // the head's ground edge: pale, so the outline and its barbs read against sea and fog
+const TARRED = 0x120d09; // the whipping, tarred hemp: darker than the pole, in two bands with a gap
+const HEMP = 0x86765a; // the line's slack loop, weathered hemp
+const RUST = 0x7a3f1d; // where the socket meets the shank
 
-const THROW_ARM_S = 0.25; // the throw's arm (MOTION.throwArm); the iron is then in flight and the hand shows empty
-const RETURN_S = 0.3; // the iron comes back up into the hand over this long once it is home
+// (sea-3 fix round, H2a: the owner, "overhand, the whaleman's way ... a draw-back, a thrust and a follow-through of about
+// 0.55 s, with a 0.45 s return") the throw's beats. The draw-back and the thrust together are the logic's own hold
+// (dockconfig.js HARPOON.releaseAt, 0.3 s): the iron leaves the hand at the thrust's end. The follow-through is the empty
+// hand while the line pays out after the iron (createIron draws it from the hand in flight).
+const DRAW_S = 0.15; // the draw-back: the iron comes back and up over the shoulder
+const THRUST_S = 0.15; // the thrust: forward along its own line, quickening, to the release
+const FOLLOW_S = 0.25; // the follow-through: the hand empty, the line streaming out after the iron
+const THROW_S = DRAW_S + THRUST_S + FOLLOW_S; // 0.55 s, the whole throw
+const RETURN_S = 0.45; // the iron comes back up into the hand over this long once it is home
+const HANDOFF_S = 0.25; // the flying iron starts ahead of the hand and joins the logic's line (from the eye) over this long
+const HANDOFF_AHEAD = 1.9; // metres: the 1.9 m world iron's butt starts clear of the eye
 
 const smooth = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3 - 2 * t); };
 
@@ -52,40 +69,49 @@ function tierNow() {
   return dockTier({ coarse, minSide, override });
 }
 
-/** A flat forged blade in the x-z plane, point toward -z: a faceted top and bottom meeting at a ground edge. Flat-shaded. */
-function bladeGeometry(len, wide, thick) {
-  // outline (the ground edge), clockwise from the point; ridge points down the middle, proud by `thick`
-  const E = [[0, -len], [wide * 0.2, -len * 0.62], [wide * 0.5, 0], [wide * 0.3, -len * 0.12], [wide * 0.13, -len * 0.3], [wide * 0.1, len * 0.08],
-    [-wide * 0.1, len * 0.08], [-wide * 0.13, -len * 0.3], [-wide * 0.3, -len * 0.12], [-wide * 0.5, 0], [-wide * 0.2, -len * 0.62]];
-  const Rz = [-len * 0.8, -len * 0.5, -len * 0.22, len * 0.06];
-  const near = (z) => { let b = 0; for (let i = 1; i < Rz.length; i++) if (Math.abs(Rz[i] - z) < Math.abs(Rz[b] - z)) b = i; return b; };
+/**
+ * (H1a) The two-flued head, point toward -z, `len` long and `wide` across its barbs, as three convex forged pieces in the
+ * x-z plane: the blade (point and neck) and a barb either side, swept back past the blade's back with an open gap at the
+ * neck, so the barbs read as barbs at phone size. Each piece is faceted to a raised middle `thick` above and below: the
+ * middle dark (IRON_FACE), the outline the pale ground edge (GROUND_EDGE). Flat-shaded, non-indexed.
+ */
+function headGeometry(len, wide, thick) {
+  const w = wide; const l = len;
+  const blade = [[0, -l], [w * 0.2, -l * 0.55], [w * 0.13, -l * 0.08], [w * 0.09, l * 0.14], [-w * 0.09, l * 0.14], [-w * 0.13, -l * 0.08], [-w * 0.2, -l * 0.55]];
+  const barb = (sg) => [[sg * w * 0.15, -l * 0.42], [sg * w * 0.5, l * 0.3], [sg * w * 0.12, -l * 0.1]];
   const pos = []; const col = [];
-  const dark = new THREE.Color(LAMP_BLACK); const edge = new THREE.Color(STEEL_EDGE);
+  const dark = new THREE.Color(IRON_FACE); const edge = new THREE.Color(GROUND_EDGE);
   const put = (p, c) => { pos.push(p[0], p[1], p[2]); col.push(c.r, c.g, c.b); };
-  for (const sgn of [1, -1]) {
-    for (let i = 0; i < E.length; i++) {
-      const a = E[i]; const b = E[(i + 1) % E.length];
-      const ra = near(a[1]); const rb = near(b[1]);
-      const A = [a[0], 0, a[1]]; const B = [b[0], 0, b[1]]; const RA = [0, sgn * thick, Rz[ra]]; const RB = [0, sgn * thick, Rz[rb]];
-      const tri = (p, q, r, cp, cq, cr) => { if (sgn > 0) { put(p, cp); put(q, cq); put(r, cr); } else { put(p, cp); put(r, cr); put(q, cq); } };
-      tri(A, RA, B, edge, dark, edge);
-      if (ra !== rb) tri(B, RA, RB, edge, dark, dark);
+  for (const poly of [blade, barb(1), barb(-1)]) {
+    const cx = poly.reduce((t, q) => t + q[0], 0) / poly.length; const cz = poly.reduce((t, q) => t + q[1], 0) / poly.length;
+    const ccw = poly.reduce((t, q, i) => { const r = poly[(i + 1) % poly.length]; return t + (q[0] * r[1] - r[0] * q[1]); }, 0) > 0;
+    for (const sgn of [1, -1]) {
+      const M = [cx, sgn * thick, cz];
+      for (let i = 0; i < poly.length; i++) {
+        const A = [poly[i][0], 0, poly[i][1]]; const B = [poly[(i + 1) % poly.length][0], 0, poly[(i + 1) % poly.length][1]];
+        if ((sgn > 0) === ccw) { put(A, edge); put(M, dark); put(B, edge); } else { put(A, edge); put(B, edge); put(M, dark); } // each face looks away from the head's middle plane
+      }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.computeVertexNormals();
-  // every face looks away from the blade's middle plane
-  const n = g.attributes.normal; const p = g.attributes.position;
-  for (let i = 0; i < p.count; i += 3) {
-    const up = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) >= 0 ? 1 : -1;
-    if (n.getY(i) * up < 0) {
-      for (const at of [p, g.attributes.color]) { const x = at.getX(i + 1); const y = at.getY(i + 1); const z = at.getZ(i + 1); at.setXYZ(i + 1, at.getX(i + 2), at.getY(i + 2), at.getZ(i + 2)); at.setXYZ(i + 2, x, y, z); }
-    }
-  }
-  g.computeVertexNormals();
   return g;
+}
+
+/**
+ * (H1a) The line made fast at the whipping, hanging in a slack bight below the pole: a part-torus in the plane of the pole,
+ * turned `roll` about it so it hangs down when the hand's iron is rolled to show its face. Hemp-pale, one thin tube.
+ */
+function slackLoopGeometry(z, r, tube, roll, phone) {
+  const A = Math.PI * 0.8; // a bight, its two ends made fast along the pole 1.9 r apart, its belly 0.7 r below
+  const t = new THREE.TorusGeometry(r, tube, 3, phone ? 8 : 12, A);
+  t.rotateZ(Math.PI * 1.5 - A / 2); // the arc's middle at the bottom
+  t.rotateY(Math.PI / 2); // into the pole's plane (y-z)
+  t.translate(0, r * Math.cos(A / 2), z);
+  t.rotateZ(-roll);
+  return tint(t, HEMP, 0.1, 61);
 }
 
 /**
@@ -94,39 +120,44 @@ function bladeGeometry(len, wide, thick) {
  * thickest radius. `phone` halves the pole's rings and paints the whipping instead of winding it.
  * Returns { pole, steel } (the caller owns and frees both).
  */
-export function ironGeometry(L, shaftR, phone = false) {
-  const tip = -0.24 * L; const headLen = 0.1 * L; const wide = Math.max(0.095 * L, shaftR * 5); const shank = 0.27 * L; const socket = 0.07 * L;
+export function ironGeometry(L, shaftR, phone = false, roll = 0) {
+  // (H1a) the head 1.4x what it was (0.14 L long, 0.13 L across the barbs), so its barbs read at phone size
+  const tip = -0.24 * L; const headLen = 0.14 * L; const wide = Math.max(0.13 * L, shaftR * 6.5); const shank = 0.25 * L; const socket = 0.07 * L;
   const zHead = tip + headLen; // the blade's back, where the pivot sits
   const zSocket0 = zHead + shank; const zPole0 = zSocket0 + socket * 0.6; const zButt = 0.9 * L;
   const span = zButt - zPole0;
   const at = (k) => zPole0 + span * k;
-  // the pole: socket end first, so the loft's thick end is the grip
-  const whipA = 0.16; const whipB = 0.23;
+  // the pole: socket end first, so the loft's thick end is the grip. (H1a) The whipping is tarred hemp, darker than the
+  // pole, in two bands with a gap (never one pale ferrule): painted as ring colours on the phone tier, wound on the desktop.
+  const BANDS = [[0.15, 0.18], [0.21, 0.24]];
+  const band = (k0, k1) => [{ at: [0, 0, at(k0 - 0.005)], r: shaftR * 0.86, color: TAR_BROWN }, { at: [0, 0, at(k0)], r: shaftR * 0.96, color: TARRED },
+    { at: [0, 0, at(k1)], r: shaftR * 0.96, color: TARRED }, { at: [0, 0, at(k1 + 0.005)], r: shaftR * 0.87, color: TAR_BROWN }];
   const rings = [
     { at: [0, 0, at(0)], r: shaftR * 0.72, color: TAR_BROWN }, { at: [0, 0, at(0.12)], r: shaftR * 0.8 },
-    ...(phone ? [{ at: [0, 0, at(whipA)], r: shaftR * 0.92, color: WHALEBONE }, { at: [0, 0, at(whipB)], r: shaftR * 0.94, color: WHALEBONE }, { at: [0, 0, at(whipB + 0.015)], r: shaftR * 0.86, color: TAR_BROWN }] : []),
+    ...(phone ? BANDS.flatMap(([k0, k1]) => band(k0, k1)) : []),
     { at: [0, 0, at(0.42)], r: shaftR * 0.92, color: TAR_BROWN }, { at: [0, 0, at(0.62)], r: shaftR }, { at: [0, 0, at(0.85)], r: shaftR * 0.9 }, { at: [0, 0, at(1)], r: shaftR * 0.8 },
   ];
-  const poleParts = [skin(rings, { sides: phone ? 6 : 9, detail: phone ? 1 : 3, budget: phone ? 140 : 420, seed: 31, noise: 0.07, grain: 2.2, color: TAR_BROWN, mottle: 0.16, shade: 0.2, capLen: 0.5 })];
-  if (!phone) { // the whipped line: seven turns of seizing where the line is made fast
-    for (let i = 0; i < 7; i++) {
-      const z = at(whipA + (whipB - whipA) * (i / 6));
+  const poleParts = [skin(rings, { sides: phone ? 6 : 9, detail: phone ? 1 : 3, budget: phone ? 200 : 420, seed: 31, noise: 0.07, grain: 2.2, color: TAR_BROWN, mottle: 0.16, shade: 0.2, capLen: 0.5 })];
+  if (!phone) { // the whipped line: two bands of four turns of tarred seizing where the line is made fast
+    BANDS.forEach(([k0, k1], j) => { for (let i = 0; i < 4; i++) {
       const t = new THREE.TorusGeometry(shaftR * 0.98, shaftR * 0.2, 4, 9);
-      t.translate(0, 0, z);
-      poleParts.push(tint(t, WHALEBONE, 0.12, 40 + i));
-    }
+      t.translate(0, 0, at(k0 + (k1 - k0) * (i / 3)));
+      poleParts.push(tint(t, TARRED, 0.12, 40 + j * 4 + i));
+    } });
   }
+  poleParts.push(slackLoopGeometry(at((BANDS[0][0] + BANDS[1][1]) / 2), 0.06 * L, shaftR * 0.22, roll, phone)); // (H1a) the line's slack loop off the whipping
   const pole = merge(poleParts);
-  // the iron proper: a forged socket, a slim five-sided shank, the head on its pivot
+  // the iron proper: a forged socket rusted where it meets the shank, a slim five-sided shank, the head on its pivot
   const flat = (g) => { const f = g.toNonIndexed(); f.computeVertexNormals(); return f; };
-  const sock = flat(skin([{ at: [0, 0, zPole0 + socket * 0.5], r: shaftR * 0.95 }, { at: [0, 0, zPole0], r: shaftR * 0.9 }, { at: [0, 0, zSocket0], r: shaftR * 0.42 }],
+  const sock = flat(skin([{ at: [0, 0, zPole0 + socket * 0.5], r: shaftR * 0.95, color: LAMP_BLACK }, { at: [0, 0, zPole0], r: shaftR * 0.9, color: LAMP_BLACK }, { at: [0, 0, zSocket0], r: shaftR * 0.42, color: RUST }],
     { sides: 6, detail: 1, budget: 60, seed: 3, noise: 0, color: LAMP_BLACK, mottle: 0.25, shade: 0, caps: 'flat' }));
-  const shk = flat(skin([{ at: [0, 0, zSocket0 + 0.01 * L], r: shaftR * 0.42 }, { at: [0, 0, zSocket0 - shank * 0.5], r: shaftR * 0.3 }, { at: [0, 0, zHead - headLen * 0.1], r: shaftR * 0.36 }],
+  const sk = phone ? 1.3 : 1; // the shank a little stouter on the phone tier, so it is not a hairline at 667x320
+  const shk = flat(skin([{ at: [0, 0, zSocket0 + 0.01 * L], r: shaftR * 0.42 * sk, color: RUST }, { at: [0, 0, zSocket0 - shank * 0.5], r: shaftR * 0.3 * sk, color: LAMP_BLACK }, { at: [0, 0, zHead - headLen * 0.1], r: shaftR * 0.36 * sk, color: LAMP_BLACK }],
     { sides: 5, detail: 1, budget: 40, seed: 5, noise: 0, color: LAMP_BLACK, mottle: 0.3, shade: 0, caps: 'flat' }));
-  const blade = bladeGeometry(headLen, wide, Math.max(0.004, shaftR * 0.3));
-  blade.translate(0, 0, zHead);
+  const head = headGeometry(headLen, wide, Math.max(0.004, shaftR * 0.3));
+  head.translate(0, 0, zHead);
   const pin = flat(skin([{ at: [-shaftR * 0.7, 0, zHead - headLen * 0.08], r: shaftR * 0.2 }, { at: [shaftR * 0.7, 0, zHead - headLen * 0.08], r: shaftR * 0.2 }], { sides: 4, detail: 1, budget: 20, noise: 0, color: STEEL_EDGE, mottle: 0, shade: 0, caps: 'flat' }));
-  const steel = merge([sock, shk, blade, pin]);
+  const steel = merge([sock, shk, head, pin]);
   return { pole, steel };
 }
 
@@ -138,10 +169,10 @@ let HAND = { triangles: 0, meshes: 0 }; // the hand iron's own count, for the wo
  * hand, never a broken view model (viewmodel.js has no guard round it and serves every chapter).
  */
 let ironWarned = false;
-function ironMeshes(L, shaftR, phone = false) {
+function ironMeshes(L, shaftR, phone = false, roll = 0) {
   const g = new THREE.Group();
   try {
-    const geo = ironGeometry(L, shaftR, phone);
+    const geo = ironGeometry(L, shaftR, phone, roll);
     const poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
     const steelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.55, flatShading: true });
     const pole = new THREE.Mesh(geo.pole, poleMat); pole.name = 'iron:pole';
@@ -154,26 +185,46 @@ function ironMeshes(L, shaftR, phone = false) {
 }
 
 /**
- * The hand tool (viewmodel.js's seventh). Held at the lower right like a whaleman's iron poised at the shoulder: the head
- * forward and a little up, right of and just below the crosshair, the pole running back past the hand and out of the
- * frame's right edge above the weapon plate (harpoon-hand, the owner 2026-11-30: "it shoudl show in your hand like other
- * weapons"). Two seats: the short view's (viewmodel.js D9 shrinks and drops the rig under 400 px tall, which this seat
- * answers to, so the pole clears the plate at 667x320 and 844x390) and the tall view's (the same pose 0.1 m lower).
+ * The hand tool (viewmodel.js's seventh). (sea-3 fix round, H2a) Held overhand, the whaleman's way: the hand up beside the
+ * head, the pole trailing back over the right shoulder and out of the frame's right edge a little above the middle, the
+ * head forward and tipped down, right of the crosshair and level with it, clear of the weapon plate and the speech plate
+ * below. Two seats: the short view's (viewmodel.js D9 shrinks and drops the rig under 400 px tall, which this seat
+ * answers to) and the tall view's, both placing the head at the same place on the screen.
  */
 export const HAND_POSE = Object.freeze({
   L: 0.9, // metres, the hand iron's length (the head and the forward pole in frame; the butt is out of it)
   shaftR: 0.012,
-  restShort: Object.freeze([0.22, 0.25, -0.4]), // in the rig, under SHORT_VIEW_PX (the rig's scale under 1)
-  restTall: Object.freeze([0.22, 0.15, -0.4]),
-  pitch: 0.04, // the head up (radians)
-  yaw: 0.4, // the head turned in toward the crosshair
+  restShort: Object.freeze([0.13, 0.36, -0.32]), // in the rig, under SHORT_VIEW_PX (the rig's scale under 1)
+  restTall: Object.freeze([0.11, 0.21, -0.32]),
+  pitch: -0.09, // the head tipped down (radians), so the pole rises back over the shoulder
+  yaw: 0.36, // the head turned in toward the crosshair
   roll: 1.3, // the flat head turned to face the eye, so its two flues read
   swayRate: 1.5, // rad/s standing (a 4.2 s breath, braid.js's clock); 6 rad/s walking
   swayWalkRate: 6,
   swayM: 0.004, // metres of rise and fall
   swayRad: 0.012, // radians of nod
-  throwReach: 0.45, // metres forward along the iron at the arm's end
+  drawBack: 0.16, // metres back along the iron at the draw-back's end
+  drawUp: 0.05, // metres up at the draw-back's end (the arm cocked)
+  drawPitch: 0.1, // radians the head lifts as the arm cocks
+  thrustReach: 0.3, // metres forward along the iron at the release
+  thrustPitch: -0.05, // radians the head drops into the thrust
 });
+
+/** (H2a) Where the throw is, from the logic's held iron: { phase: 'draw' | 'thrust' | null, k } with k 0..1 inside it. Pure. */
+export function throwPhase(h, releaseAt) {
+  const f = h && h.flight;
+  if (!f || !(f.hold > 0)) return { phase: null, k: 0 };
+  const tIn = Math.max(0, (releaseAt || DRAW_S + THRUST_S) - f.hold);
+  const draw = (releaseAt || DRAW_S + THRUST_S) * (DRAW_S / (DRAW_S + THRUST_S));
+  return tIn < draw ? { phase: 'draw', k: tIn / draw } : { phase: 'thrust', k: Math.min(1, (tIn - draw) / Math.max(1e-6, (releaseAt || DRAW_S + THRUST_S) - draw)) };
+}
+
+/** (H2a) The hand's offset in the throw: [back-along-axis metres (negative back), up metres, pitch radians]. Pure. */
+export function throwOffset(phase, k, P = HAND_POSE) {
+  if (phase === 'draw') { const e = smooth(k); return [-P.drawBack * e, P.drawUp * e, P.drawPitch * e]; }
+  if (phase === 'thrust') { const e = k * k; return [-P.drawBack + (P.drawBack + P.thrustReach) * e, P.drawUp * (1 - e), P.drawPitch + (P.thrustPitch - P.drawPitch) * e]; }
+  return [0, 0, 0];
+}
 
 export function createHarpoonTool() {
   const P = HAND_POSE;
@@ -181,50 +232,54 @@ export function createHarpoonTool() {
   const holder = new THREE.Group();
   holder.rotation.order = 'YXZ';
   group.add(holder);
-  const iron = ironMeshes(P.L, P.shaftR, tierNow().name === 'phone');
+  const iron = ironMeshes(P.L, P.shaftR, tierNow().name === 'phone', P.roll);
   holder.add(iron);
   HAND = count(iron);
   const fwd = [-Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), -Math.cos(P.yaw) * Math.cos(P.pitch)]; // the way the head points, in the rig
   const seat = () => (group.parent && group.parent.scale && group.parent.scale.x < 1 ? P.restShort : P.restTall);
   const pose = (dx, dy, dz, nod) => { const r = seat(); holder.position.set(r[0] + dx, r[1] + dy, r[2] + dz); holder.rotation.set(P.pitch + nod, P.yaw, P.roll); };
   pose(0, 0, 0, 0);
-  let throwT = -1; // seconds into the throw's arm, or -1
-  let outT = 0; // how long the iron has been out in the world (flight, haul, stuck)
+  let since = -1; // seconds since the release, while the follow-through plays, or -1
   let back = 1; // 0 empty hand .. 1 iron in hand (it rises over RETURN_S once home)
   let sway = 0;
   let reduced = false;
+  let ph = { phase: null, k: 0 };
 
-  function cancel() { throwT = -1; outT = 0; back = 1; holder.visible = true; }
+  function cancel() { since = -1; back = 1; ph = { phase: null, k: 0 }; holder.visible = true; }
 
   function update(dt, player, weapon, sim) {
     const h = sim && sim.waves && sim.waves.harpoon;
-    const out = !!(h && (h.flight || h.haul || (h.stands && h.stands.target !== 'mark')));
-    if (throwT >= 0) throwT += dt;
-    const arm = throwT >= 0 && throwT < THROW_ARM_S ? Math.sin((throwT / THROW_ARM_S) * Math.PI * 0.5) : 0;
-    // the logic puts the iron in flight the frame it is thrown: the arm still plays out in the hand, not lowered (harpoon-hand)
-    if (out) { outT += dt; if (!(arm > 0)) back = 0; } else { outT = 0; back = Math.min(1, back + dt / RETURN_S); }
-    if (throwT >= THROW_ARM_S && !out) throwT = -1;
-    holder.visible = !out || arm > 0;
+    const releaseAt = sim && sim.cfg && sim.cfg.weapons && sim.cfg.weapons.harpoon ? sim.cfg.weapons.harpoon.releaseAt : 0;
+    ph = throwPhase(h, releaseAt);
+    const flying = !!(h && h.flight && !(h.flight.hold > 0));
+    const out = !!(h && (flying || h.haul || (h.stands && h.stands.target !== 'mark')));
+    if (flying && since < 0) since = 0; else if (since >= 0) since += dt;
+    if (since > FOLLOW_S && !flying) since = -1;
+    if (out) back = 0; else back = Math.min(1, back + dt / RETURN_S);
+    holder.visible = !out;
     sway += dt * (player && player.moving ? P.swayWalkRate : P.swayRate);
-    const s = reduced ? 0 : Math.sin(sway);
+    const s = reduced || ph.phase ? 0 : Math.sin(sway);
     const rise = (1 - smooth(back)) * -0.35; // an empty hand lowers it out of view, then it comes back up
-    const k = arm * P.throwReach; // the arm drives the iron out along its own line
-    pose(fwd[0] * k, fwd[1] * k + rise + P.swayM * s + arm * 0.03, fwd[2] * k, P.swayRad * s + arm * 0.06);
-    return { arm, back, out };
+    const [along, up, nod] = throwOffset(ph.phase, ph.k, P); // the draw-back and the thrust, along the iron's own line
+    pose(fwd[0] * along, fwd[1] * along + up + rise + P.swayM * s, fwd[2] * along, P.swayRad * s + nod);
+    return { phase: ph.phase, back, out };
   }
 
   return {
     group, update, cancel,
-    onEvent(ev) { if (ev && ev.type === 'harpoonThrow') throwT = 0; },
+    onEvent() { /* (H2a) the throw is read from the logic's held iron (waves.harpoon.flight.hold), not from its event */ },
     setReducedFlash(v) { reduced = !!v; }, // nothing flashes; the reduced-motion setting stills the sway
     setConfig() { /* the logic owns every number */ },
     setActive(on) { group.visible = !!on; if (!on) cancel(); },
     probe: () => { const c = count(iron); return { handTris: c.triangles, handMeshes: c.meshes }; },
-    /** (harpoon-hand) what the hand shows now, plain values: the iron drawn, how far up it is (0 lowered .. 1 seated), the throw's arm. */
-    hand: () => ({ visible: group.visible && holder.visible, back: smooth(back), arm: throwT >= 0 && throwT < THROW_ARM_S ? throwT / THROW_ARM_S : 0 }),
+    /** what the hand shows now, plain values: the iron drawn, how far up it is (0 lowered .. 1 seated), the throw's phase and k, the follow-through. */
+    hand: () => ({ visible: group.visible && holder.visible, back: smooth(back), phase: ph.phase, k: ph.k, follow: since >= 0 && since <= FOLLOW_S }),
     dispose() { freeTree(group, kitKeep()); },
   };
 }
+
+/** (H2a) The throw's beats, for tests and the report (seconds). */
+export const THROW_BEATS = Object.freeze({ draw: DRAW_S, thrust: THRUST_S, follow: FOLLOW_S, whole: THROW_S, ret: RETURN_S, handoff: HANDOFF_S });
 
 /**
  * sea-3 log-nautilus (the owner, 2026-11-30: "i got the log, but it did not register with the game that i had pulled it off the
@@ -235,27 +290,12 @@ export function createHarpoonTool() {
  * thwart onto the line and rides it up under the iron into the warden's hand, where it is held a moment (IN_HAND_S) before
  * it is stowed, and it is never in the boat again. One draw, 6 boxes (72 triangles). No light.
  */
-const LOG_BOOK = Object.freeze({ w: 0.26, h: 0.06, d: 0.19 });
 const LOG_REST = Object.freeze({ x: LOG_BOAT.x, y: SEA_Y - 0.18 + 0.4, z: LOG_BOAT.z + 0.52 * (LOG_BOAT.len / 2), yaw: 0.25 });
-const TAUT_S = 0.3; // the boat's line draws taut before the iron moves (the haul's own clock is the logic's 2.0 s; this is its start)
+const TAUT_S = 0.5; // the boat's line draws taut before the iron moves (the haul's own clock is the logic's 2.0 s; this is its start). fix-b: 0.5 s (was 0.3), so the draw reads
 const IN_HAND_S = 2.2; // the log held before the eye once it is in, then stowed
-const SLACK = 0.45; // metres the standing line sags at its middle, before E
-
-/** The log book: covers, page block and spine, two tarred lashings; vertex colours, one geometry. */
-function logBookGeometry() {
-  const B = LOG_BOOK; const parts = [];
-  const add = (w, h, d, x, y, z, hex) => { const g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); g.translate(x, y, z); const c = new THREE.Color(hex); const n = g.attributes.position.count; const col = new Float32Array(n * 3); for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.deleteAttribute('uv'); parts.push(g); };
-  const t = 0.011; // a cover's thickness
-  add(B.w, t, B.d, 0, B.h / 2 - t / 2, 0, 0x2b2117); // the upper cover, tarred oilskin
-  add(B.w, t, B.d, 0, -B.h / 2 + t / 2, 0, 0x2b2117); // the lower cover
-  add(B.w - 0.014, B.h - 2 * t, B.d - 0.012, 0.004, 0, 0, 0xcdbf98); // the page block, pale at three edges
-  add(0.014, B.h, B.d, -B.w / 2 + 0.007, 0, 0, 0x3a2416); // the spine, leather
-  for (const z of [-0.05, 0.05]) add(B.w + 0.008, B.h + 0.008, 0.016, 0, 0, z, 0x1d1712); // two turns of tarred marline round it
-  const out = new THREE.BufferGeometry(); const pos = []; const nor = []; const col = [];
-  for (const g of parts) { pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); col.push(...g.attributes.color.array); g.dispose(); }
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return out;
-}
+const SLACK = 0.8; // metres the standing line sags at its middle before the haul (fix-b: 0.8, was 0.45: slack and taut looked alike)
+const TIE_N = 7; // (fix-b) points on the line's end from the iron to the hitch on the log
+const TIE_SLACK = 0.25; // metres that end sags while it lies slack in the boat
 
 /**
  * The iron in the world: group to add to the dock. update(sim, eye) poses it from sim.waves.harpoon:
@@ -271,18 +311,17 @@ export function createIron({ tier = null } = {}) {
   const mine = count(iron);
   group.add(iron);
   const LINE_N = 17; // (sea-3 log-nautilus) the line has points along it, so a standing line can sag and then draw taut
-  const lineGeo = new THREE.BufferGeometry();
-  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(LINE_N * 3).fill(0), 3));
-  const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: WHALEBONE }));
-  line.frustumCulled = false;
-  line.visible = false;
+  // (sea-3 fix-b) the line is whale line with a body now (logbook.js createRope, one instanced draw; it was a one-pixel line), and in the
+  // boat it runs on past the iron to the hitch on the log (TIE_N points), so the log is seen tied to it
+  const pts = Array.from({ length: LINE_N + TIE_N }, () => ({ x: 0, y: 0, z: 0 }));
+  const rope = createRope(LINE_N + TIE_N); const line = rope.mesh;
   group.add(line);
   const fwd = new THREE.Vector3(0, 0, -1);
   const dir = new THREE.Vector3();
   let nums = { state: 0, x: 0, y: 0, z: 0 };
   // sea-3 log-nautilus: the log, in the world (on the after thwart, then on the line) and briefly in hand. Its own group, beside the iron's.
   const bookGeo = logBookGeometry();
-  const bookMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.02 }); // wet
+  const bookMat = logBookMaterial(); // (fix-b) dull calf and paper, with a constant wash of its own colour
   const book = new THREE.Mesh(bookGeo, bookMat); book.name = 'dock:log'; book.frustumCulled = false; book.castShadow = false;
   const logGroup = new THREE.Group(); logGroup.name = 'dock:log-book'; logGroup.add(book);
   let haulSeen = null; let hadLog = null; let inHand = -1; let logNums = { logState: 0, logX: 0, logY: 0, logZ: 0, sag: 0 };
@@ -294,11 +333,34 @@ export function createIron({ tier = null } = {}) {
     dir.normalize();
     iron.quaternion.setFromUnitVectors(fwd, dir);
   }
+  /**
+   * (H2a) The flying iron's drawn offset from the logic's line (which starts at the eye): it starts out ahead of the hand,
+   * its butt clear of the eye (HANDOFF_AHEAD) and right of the look, and joins the logic's line over HANDOFF_S, so it is
+   * seen to leave the warden's right hand rather than his face. Drawn only; the logic's iron is the one that strikes.
+   */
+  function handoff(sim, f) {
+    const pl = sim && sim.player; const k = Math.max(0, 1 - (f.t || 0) / HANDOFF_S);
+    if (!pl || k <= 0) return { x: 0, y: 0, z: 0 };
+    const sp = Math.hypot(f.vx, f.vy, f.vz) || 1;
+    return { x: (f.vx / sp) * HANDOFF_AHEAD * k + Math.cos(pl.yaw) * 0.22 * k, y: (f.vy / sp) * HANDOFF_AHEAD * k, z: (f.vz / sp) * HANDOFF_AHEAD * k - Math.sin(pl.yaw) * 0.22 * k };
+  }
+  /** (H2a) The warden's right hand, where the line pays out from in flight: `eye` (the hand's height, 0.3 m under the camera) raised and set right. */
+  function handAt(sim, eye) {
+    const pl = sim && sim.player; if (!pl) return eye;
+    return { x: eye.x + Math.cos(pl.yaw) * 0.25, y: eye.y + 0.22, z: eye.z - Math.sin(pl.yaw) * 0.25 };
+  }
   function lineTo(eye, x, y, z, sag = 0) {
-    const a = lineGeo.attributes.position;
-    for (let i = 0; i < LINE_N; i++) { const k = i / (LINE_N - 1); a.setXYZ(i, eye.x + (x - eye.x) * k, eye.y + (y - eye.y) * k - sag * 4 * k * (1 - k), eye.z + (z - eye.z) * k); }
-    a.needsUpdate = true;
+    for (let i = 0; i < LINE_N; i++) { const k = i / (LINE_N - 1); Object.assign(pts[i], { x: eye.x + (x - eye.x) * k, y: eye.y + (y - eye.y) * k - sag * 4 * k * (1 - k), z: eye.z + (z - eye.z) * k }); }
+    rope.set(pts, LINE_N);
     line.visible = true;
+  }
+  const _tie = new THREE.Vector3();
+  /** (fix-b) The line's end, from the iron (the last point of the line) on to the hitch on the log, sagging `sag` metres at its middle. */
+  function tieToLog(sag) {
+    book.updateWorldMatrix(true, false); _tie.set(LOG_TIE.x, LOG_TIE.y, LOG_TIE.z); book.localToWorld(_tie);
+    const a = pts[LINE_N - 1];
+    for (let i = 1; i <= TIE_N; i++) { const k = i / TIE_N; Object.assign(pts[LINE_N - 1 + i], { x: a.x + (_tie.x - a.x) * k, y: a.y + (_tie.y - a.y) * k - sag * 4 * k * (1 - k), z: a.z + (_tie.z - a.z) * k }); }
+    rope.set(pts, LINE_N + TIE_N);
   }
   /** The log: on the after thwart until the boat's haul, then on the line under the iron, then before the eye for IN_HAND_S, then stowed. */
   function poseLog(sim, eye, ironAt, k, dt) {
@@ -330,9 +392,13 @@ export function createIron({ tier = null } = {}) {
     line.visible = false;
     if (!h) { group.visible = false; logGroup.visible = false; nums.state = 0; return; }
     let ironAt = null; let kLog = 0;
-    if (h.flight) {
+    if (h.flight && h.flight.hold > 0) { // (H2a) still in the hand: the draw-back and the thrust; the hand tool draws it
+      group.visible = false; nums = { state: 0, x: 0, y: 0, z: 0 };
+    } else if (h.flight) {
       const f = h.flight;
-      pose(f.x, f.y, f.z, f.vx, f.vy, f.vz);
+      const o = handoff(sim, f); // (H2a) it leaves from the hand, not the eye, and joins the logic's line
+      pose(f.x + o.x, f.y + o.y, f.z + o.z, f.vx, f.vy, f.vz);
+      lineTo(handAt(sim, eye), f.x + o.x, f.y + o.y, f.z + o.z, 0); // (H2a) the follow-through: the line pays out after it from the hand
       group.visible = true; nums = { state: 1, x: f.x, y: f.y, z: f.z };
     } else if (h.haul && h.stands) {
       const boat = h.stands.target === 'boat';
@@ -354,6 +420,8 @@ export function createIron({ tier = null } = {}) {
       group.visible = true; nums = { state: 2, x: h.stands.x, y: h.stands.y, z: h.stands.z };
     } else { group.visible = false; nums = { state: 0, x: 0, y: 0, z: 0 }; }
     if (sim.cfg && sim.cfg.room === 'dock' && sim.waves.proofs) poseLog(sim, eye, ironAt, kLog, dt); else logGroup.visible = false;
+    // (fix-b) the line runs on from the iron to the log while the log is in the boat or on the line: slack, then taut as the haul draws it
+    if (line.visible && h.stands && h.stands.target === 'boat' && logGroup.visible && (logNums.logState === 1 || logNums.logState === 2)) tieToLog(TIE_SLACK * (logNums.sag / SLACK));
   }
 
   return {

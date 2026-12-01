@@ -292,9 +292,9 @@ export const MOTION = Object.freeze({
   // sea-3 log-nautilus: the Nautilus reveal (the beat sheet; the phases are the logic's cfg.scare, the metres REVEAL's). The scare* rows above are the old jump scare's.
   revealHint: Object.freeze({ label: 'Nautilus: the hint (shade, bulge, slick rings)', target: 3.5, unit: 's', exact: true }),
   revealShadow: Object.freeze({ label: 'Nautilus: the shadow slides beneath', target: 2.0, unit: 'm/s (7 m in 3.5 s)', tolerancePct: 15 }),
-  revealRise: Object.freeze({ label: 'Nautilus: the rise', target: 0.6, unit: 'm/s average (3.0 m in 5.0 s; 0.9 at its fastest)', tolerancePct: 15 }),
+  revealRise: Object.freeze({ label: 'Nautilus: the rise', target: 0.66, unit: 'm/s average (3.3 m in 5.0 s; 0.99 at its fastest; fix-b: the spindle\'s back 2.3 m clear)', tolerancePct: 15 }),
   revealHold: Object.freeze({ label: 'Nautilus: the hold, still on the surface', target: 9.0, unit: 's', exact: true }),
-  revealSink: Object.freeze({ label: 'Nautilus: the going', target: 0.67, unit: 'm/s average (3.0 m in 4.5 s; 1.0 at its fastest)', tolerancePct: 15 }),
+  revealSink: Object.freeze({ label: 'Nautilus: the going', target: 0.73, unit: 'm/s average (3.3 m in 4.5 s; 1.1 at its fastest)', tolerancePct: 15 }),
   revealFoam: Object.freeze({ label: 'Nautilus: the foam lingers', target: 5.0, unit: 's', exact: true }),
 });
 
@@ -587,15 +587,24 @@ export function sprayAt(c, t, base = 1.3) {
  * cycle, on the hold. glow: the dim port glow's ease in and out (s), and its light's strength (the re-seated pool light,
  * in this table's unit: intensity / pi) and reach. ring: the slick rings' and the foam ring's speed (m/s) and spacing (m).
  */
+//
+// sea-3 fix-b (the owner, N1a: "reshape it as Verne's Nautilus"): the model is Verne's iron spindle, built in metres at
+// its full 22 m (model 22, so the scale is 1 at cfg.scare.length), 1.8 m in the radius (halfH, halfW). Its back stands
+// 2.3 m clear in the hold (the axis 0.5 m over the sea, so the pointed ends and the ram lie just above the water), 1.0 m
+// under through the hint. The bow lifts 10 degrees as it breaks (6 was too little to see from the pier), and it glides
+// less (1.2 m in, 1.0 m on: it neither rolls nor swings). glow.ember: the ports' and the lantern's faint warmth through
+// the rise and the going, a share of the hold's glow (they read as glass before they light).
 export const REVEAL = Object.freeze({
-  model: 5.4, halfH: 0.62, halfW: 0.85, hidden: 1.0, held: 2.0, pitchDeg: 6,
-  shadow: Object.freeze({ from: -9, to: -2 }), riseGlide: 2, sinkGlide: 1.5,
+  model: 22, halfH: 1.8, halfW: 1.8, hidden: 1.0, held: 2.3, pitchDeg: 10,
+  shadow: Object.freeze({ from: -9, to: -2 }), riseGlide: 1.2, sinkGlide: 1.0,
   bob: Object.freeze({ amp: 0.03, period: 6 }),
-  glow: Object.freeze({ ease: 1.5, light: 1.1, reach: 12, lens: 1.4 }),
+  glow: Object.freeze({ ease: 1.5, light: 0.55, reach: 12, lens: 1.4, ember: 0.18 }), // (fix-b: light 0.55, it was 1.1: the critic read the hold's glow as a beacon, and at 1.1 it lit her flank paler than the fog)
+  // fix-b: the spindle's shape (nautilus.js builds it, sea.js draws its waterline from it): along its axis, metres, the nose +x
+  spindle: Object.freeze({ stern: -11.0, mid0: -3.5, mid1: 2.5, bow: 9.4, ram: 11.0, taper: 0.9 }), // the ends: r = R (1 - s)(1 + taper s), a long straight point
   ring: Object.freeze({ slick: 1.2, gap: 2.2, wake: 1.0, foam: 1.0 }),
 });
 
-/** The model's scale for the creature cfg.scare asks for (22 m: 4.07 times the 5.4 m model). */
+/** The model's scale for the creature cfg.scare asks for (fix-b: the spindle is built at its 22 m, so 1). */
 export function revealScale(S) { return ((S && S.length) || REVEAL.model) / REVEAL.model; }
 
 /**
@@ -608,17 +617,17 @@ export function revealPose(phase, t, S) {
   const yHidden = -REVEAL.hidden - half; const yHeld = REVEAL.held - half;
   if (phase === 'rise') {
     const e = _sm(t / S.rise);
-    return { shown: true, y: yHidden + (yHeld - yHidden) * e, pitch: (REVEAL.pitchDeg * Math.PI / 180) * (1 - e), slide: -REVEAL.riseGlide * (1 - e), glow: 0 };
+    return { shown: true, y: yHidden + (yHeld - yHidden) * e, pitch: (REVEAL.pitchDeg * Math.PI / 180) * (1 - e), slide: -REVEAL.riseGlide * (1 - e), glow: 0, ember: REVEAL.glow.ember * e };
   }
   if (phase === 'hold') {
     const g = Math.min(_sm(t / REVEAL.glow.ease), _sm((S.hold - t) / REVEAL.glow.ease));
-    return { shown: true, y: yHeld + REVEAL.bob.amp * Math.sin((2 * Math.PI * t) / REVEAL.bob.period), pitch: 0, slide: 0, glow: g };
+    return { shown: true, y: yHeld + REVEAL.bob.amp * Math.sin((2 * Math.PI * t) / REVEAL.bob.period), pitch: 0, slide: 0, glow: g, ember: REVEAL.glow.ember };
   }
   if (phase === 'sink') {
     const e = _sm(t / S.sink);
-    return { shown: true, y: yHeld + (yHidden - yHeld) * e, pitch: 0, slide: REVEAL.sinkGlide * e, glow: 0 };
+    return { shown: true, y: yHeld + (yHidden - yHeld) * e, pitch: 0, slide: REVEAL.sinkGlide * e, glow: 0, ember: REVEAL.glow.ember * (1 - e) };
   }
-  return { shown: false, y: yHidden, pitch: 0, slide: phase === 'hint' ? REVEAL.shadow.from + (REVEAL.shadow.to - REVEAL.shadow.from) * _sm(t / S.hint) : 0, glow: 0 };
+  return { shown: false, y: yHidden, pitch: 0, slide: phase === 'hint' ? REVEAL.shadow.from + (REVEAL.shadow.to - REVEAL.shadow.from) * _sm(t / S.hint) : 0, glow: 0, ember: 0 };
 }
 
 /**
@@ -634,7 +643,7 @@ export function revealWater(phase, t, S, tail = 0) {
   }
   if (phase === 'rise') {
     const k = ease(t, S.rise); const p = revealPose('rise', t, S);
-    return { shade: 1 - 0.5 * k, bulge: 1 - k, slide: p.slide, ringR: 0.4 + REVEAL.ring.wake * t, ringA: 0.85 * (1 - 0.4 * k), ringGap: REVEAL.ring.gap * 1.4, foam: 0.35 + 0.4 * k };
+    return { shade: 1 - 0.5 * k, bulge: _clamp01(1 - k / 0.3), slide: p.slide, ringR: 0.4 + REVEAL.ring.wake * t, ringA: 0.85 * (1 - 0.4 * k), ringGap: REVEAL.ring.gap * 1.4, foam: 0.35 + 0.4 * k };
   }
   if (phase === 'hold') {
     return { shade: 0.5, bulge: 0, slide: 0, ringR: 0.4 + REVEAL.ring.wake * (S.rise + t), ringA: 0.5 * _clamp01(1 - t / 4), ringGap: REVEAL.ring.gap * 1.4, foam: 0.75 - 0.35 * _clamp01(t / 4) };
@@ -803,6 +812,16 @@ export function triCap(zone, tier) {
   return (z && z[tier]) || BAR.tris[tier];
 }
 
+/**
+ * The knot board fix round (KB1a; the owner: "Move the existing quay lantern so its light falls on the board and sign, and
+ * make the sign bigger, so both read from where you arrive (no new light)"). The quay's third seat, the chandler's lantern,
+ * stood on a post by his sill at (-14, 8), behind the knot board's plane (x -13.34), so none of it fell on the board's face.
+ * The same lantern, light and strength (1.2, range 6, amber) now hangs on an iron arm off a timber standard that rises
+ * behind the board at its right-hand end (`postX`, in the stand's own footprint, so it needs no collider and no warden walks
+ * through it), 0.9 m before the board's face and `y` up (its foot 2.28 m over the setts): 1.2 m from the board's middle and
+ * 4.2 m from the sign's, both facing it. `top` is the arm's height (the chain hangs from it to the lantern).
+ */
+export const CHANDLER_LAMP = Object.freeze({ x: -12.45, y: 2.45, z: 4.35, postX: -13.9, top: 2.85 });
 const AMB = 0xe8a040; const ARC = 0xcfe9ff; const DAWN = 0xc9d2d2; // (DAWN: the fog's grey a little lifted, the light through a window)
 /**
  * The pool's seats by zone, moved out of dock.js (sea-2 values): [x, y, z, intensity (times pi), range, colour].
@@ -813,7 +832,7 @@ const AMB = 0xe8a040; const ARC = 0xcfe9ff; const DAWN = 0xc9d2d2; // (DAWN: the
  * west wall (dockmap.js TAVERN_HEARTH). The same light at the same strength, range and colour; no light is added.
  */
 export const LIGHT_SEATS = Object.freeze({
-  quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [PLACES.chandlerWindow.x, 2.6, PLACES.chandlerWindow.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
+  quay: Object.freeze([[PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.4, 7, AMB], [0, 3.2, -18, 1.5, 9, AMB], [CHANDLER_LAMP.x, CHANDLER_LAMP.y, CHANDLER_LAMP.z, 1.2, 6, AMB], [0, 2.7, 10, 1.3, 8, AMB], [6, 3.0, -2, 0.9, 7, AMB]].map(Object.freeze)), // sea-3 W3a: the quay's post lantern hangs 0.3 m lower (3.0 to 2.7 m), so its pool reaches the setts; no intensity changes
   tavern: Object.freeze([[-27.25, 0.9, 0.8, 1.3, 6, AMB], [PLACES.layTicketSpike.x, 2.0, PLACES.layTicketSpike.z, 1.1, 6, AMB], [-18, 2.0, 5, 0.9, 5, AMB], [PLACES.tavernDoor.x, 2.8, PLACES.tavernDoor.z - 0.3, 1.0, 6, AMB], [-22, 2.4, -3, 0.8, 5, AMB]].map(Object.freeze)),
   underPier: Object.freeze([[-1, -0.8, -18, 0.6, 6, AMB], [0, -1.4, -8, 0.5, 6, AMB], [0, -1.4, -28, 0.5, 6, AMB], [-2, -1.0, -14, 0.4, 5, AMB], [2, -1.0, -22, 0.4, 5, AMB]].map(Object.freeze)),
   // The captain's cabin (the dock round; the owner, 2026-11-30: "make it light by allowing light thru the windows, enough to
@@ -879,7 +898,7 @@ export const FLAME_SEATS = Object.freeze({ quay: [0, 1, 2, 3, 4], tavern: [0, 1,
 export const LAMP_HEADS = Object.freeze([
   { zone: 'quay', seat: 0, kind: 'bracket', by: 'dock', at: [-15.9, 2.8, 1.7], arm: [-16.0, 3.1, 1.7] },
   { zone: 'quay', seat: 1, kind: 'hung', by: 'dock', at: [0, 3.2, -18], post: [2.2, -18, 3.75], arm: [2.2, 3.7, -18], chain: 3.7 },
-  { zone: 'quay', seat: 2, kind: 'post', by: 'dock', at: [-14, 2.6, 8], post: [-14, 8.95, 3.05], arm: [-14, 3.0, 8.95], chain: 3.0 },
+  { zone: 'quay', seat: 2, kind: 'post', by: 'dock', at: [CHANDLER_LAMP.x, CHANDLER_LAMP.y, CHANDLER_LAMP.z], post: [CHANDLER_LAMP.postX, CHANDLER_LAMP.z, CHANDLER_LAMP.top + 0.05], arm: [CHANDLER_LAMP.postX, CHANDLER_LAMP.top, CHANDLER_LAMP.z], chain: CHANDLER_LAMP.top }, // KB1a: the chandler's lantern, moved from his sill (-14, 8) to the knot board's standard (CHANDLER_LAMP)
   { zone: 'quay', seat: 3, kind: 'post', by: 'dock', at: [0, 2.7, 10], post: [1.2, 10, 3.45], arm: [1.2, 3.4, 10], chain: 3.4 },
   { zone: 'quay', seat: 4, kind: 'bracket', by: 'dock', at: [5.8, 3.0, -2], arm: [6.0, 3.3, -2] },
   { zone: 'quay', seat: 'spot', kind: 'post', by: 'dock', at: [5, 3.4, 1], post: [6.2, 1.6, 3.85], arm: [6.2, 3.8, 1.6], chain: 3.8 },

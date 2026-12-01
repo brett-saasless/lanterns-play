@@ -12,7 +12,7 @@
 // itself), and the foam lies at the feet of the pier's piles, the quay's faces and the hull's deeper waterline.
 
 import * as THREE from 'three';
-import { SWELL, SCARE, sprayCard, sprayAt } from './dockart.js';
+import { SWELL, SCARE, REVEAL, sprayCard, sprayAt } from './dockart.js';
 import { barrelAt } from '../logic/contest.js';
 import { NED_IRON } from '../logic/dock.js';
 import { PLACES, DECK, UNDER_PIER, SEA_Y } from '../logic/dockmap.js';
@@ -70,7 +70,10 @@ export function createSea(tier, parent) {
     uTime: { value: 0 }, uHarbourZ: { value: 0 }, uFoam: { value: null }, uVertex: { value: desktop ? 1 : 0 }, uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
     // sea-3 log-nautilus: the reveal on the water (revealWater): A the body's middle and nose, B its half length's straight run, half beam, shade, bulge; C rings (radius out from its outline, strength, spacing) and foam
     uRevA: { value: new THREE.Vector4(0, 0, 1, 0) }, uRevB: { value: new THREE.Vector4(0, 0, 0, 0) }, uRevC: { value: new THREE.Vector4(0, 0, 0, 0) },
+    // sea-3 fix-b: the spindle's waterline (wlLine): A its middle (with its slide), its axis's height over the sea, the tangent of its pitch; B the line's strength, its scale
+    uWlA: { value: new THREE.Vector4(0, 0, -9, 0) }, uWlB: { value: new THREE.Vector4(0, 1, 0, 0) },
   };
+  const SP = REVEAL.spindle; const SR = REVEAL.halfH;
   let mask = null;
   try {
     const tex = new THREE.CanvasTexture(foamMask(desktop ? 2048 : 1024)); // sea-3: cut at twice sea-2's resolution, so the line holds its edge
@@ -84,7 +87,17 @@ export function createSea(tier, parent) {
   const wave = (w, k) => `vec2(${Math.sin(rad(w.dirDeg)).toFixed(4)}, ${Math.cos(rad(w.dirDeg)).toFixed(4)}) * ${((2 * Math.PI) / w.len).toFixed(5)} * ${k}`;
   const swellFn = `
     uniform float uTime; uniform float uHarbourZ; uniform float uVertex; uniform sampler2D uFoam; uniform vec4 uRing;
-    uniform vec4 uRevA; uniform vec4 uRevB; uniform vec4 uRevC;
+    uniform vec4 uRevA; uniform vec4 uRevB; uniform vec4 uRevC; uniform vec4 uWlA; uniform vec4 uWlB;
+    // sea-3 fix-b: metres from the spindle's waterline (where its hull meets this plane), or 99 where it does not reach it:
+    // its radius at u along it (dockart.js REVEAL.spindle, nautilus.js spindleR), its axis's height there (pitch and all)
+    float wlLine(vec2 p) {
+      vec2 d = p - uWlA.xy; float u = dot(d, uRevA.zw) / uWlB.y; float v = abs(dot(d, vec2(-uRevA.w, uRevA.z))) / uWlB.y;
+      float s = u > ${SP.mid1.toFixed(2)} ? (u - (${SP.mid1.toFixed(2)})) / ${(SP.bow - SP.mid1).toFixed(2)} : u < ${SP.mid0.toFixed(2)} ? (${SP.mid0.toFixed(2)} - u) / ${(SP.mid0 - SP.stern).toFixed(2)} : 0.0;
+      if (s >= 1.0) return 99.0;
+      float r = ${SR.toFixed(2)} * (1.0 - s) * (1.0 + ${SP.taper.toFixed(2)} * s);
+      float h = uWlA.z / uWlB.y + u * uWlA.w; float w2 = r * r - h * h;
+      return w2 > 0.0 ? (v - sqrt(w2)) * uWlB.y : 99.0;
+    }
     // sea-3 log-nautilus: metres outside the creature's outline on the water (a long stadium: its straight run, its beam's round ends); negative within
     float revCap(vec2 p) {
       vec2 d = p - uRevA.xy; float u = dot(d, uRevA.zw); float v = dot(d, vec2(-uRevA.w, uRevA.z));
@@ -126,7 +139,13 @@ export function createSea(tier, parent) {
         // sea-3 log-nautilus: the reveal's slick rings and wake (up to three, out from its outline) and its pale foam slick
         float revD = revCap(vWP);
         if (uRevC.y > 0.0) for (int i = 0; i < 3; i++) { float rr = uRevC.x - float(i) * uRevC.z; if (rr > 0.0 && (i == 0 || uRevC.z > 0.0)) foam = max(foam, uRevC.y * (1.0 - 0.3 * float(i)) * (1.0 - smoothstep(0.12, 0.5, abs(revD - rr)))); }
-        foam = max(foam, uRevC.w * (1.0 - smoothstep(-1.5, 3.0, revD)) * (0.55 + 0.45 * sin(vWP.x * 2.3 + uTime * 0.7) * sin(vWP.y * 1.9 - uTime * 0.5)));
+        // (fix-b: the slick's breakup was sin(x) * sin(z), a checkerboard seen from the landing; now two warped waves summed, so it streaks and has no grid)
+        float wa = dot(vWP, vec2(0.83, 0.31)) * 1.9 + 1.4 * sin(dot(vWP, vec2(-0.27, 0.71)) * 1.3 + uTime * 0.35) + uTime * 0.6;
+        float wb = dot(vWP, vec2(-0.41, 0.77)) * 1.3 + 1.1 * sin(dot(vWP, vec2(0.66, 0.18)) * 1.7 - uTime * 0.25) - uTime * 0.4;
+        foam = max(foam, uRevC.w * (1.0 - smoothstep(-1.5, 3.0, revD)) * (0.6 + 0.24 * sin(wa) + 0.16 * sin(wb)));
+        // (fix-b) a soft foam line where the water meets the hull: the waterline reads smooth however the plane cuts her facets
+        float wl = wlLine(vWP);
+        foam = max(foam, uWlB.x * (1.0 - smoothstep(0.05, 0.55, abs(wl + 0.1))) * (0.75 + 0.25 * sin(wa)));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.008, 0.022, 0.024), 0.8 * uRevB.z * (1.0 - smoothstep(-3.0, 3.0, revD))); // the long shadow beneath: the water darkens over the body
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${new THREE.Color(PLATE_PAPER).toArray().map((v) => v.toFixed(3)).join(',')}), 0.5 * foam);
         // the last ${SWELL.fadeLast} m of the plane lighten toward fog grey so no edge shows (plane: x +-400, z -600 to 200)
@@ -311,7 +330,10 @@ export function createSea(tier, parent) {
       uniforms.uRevA.value.set(cx, cz, scare.nx, scare.nz);
       uniforms.uRevB.value.set(Math.max(0, scare.hl - scare.hb), scare.hb, W.shade, W.bulge);
       uniforms.uRevC.value.set(W.ringR, W.ringA, W.ringGap, W.foam);
-    } else { uniforms.uRevB.value.set(0, 0, 0, 0); uniforms.uRevC.value.set(0, 0, 0, 0); }
+      const shown = scare.active && Number.isFinite(scare.axisY); const sl = scare.slide || 0;
+      uniforms.uWlA.value.set(scare.x + scare.nx * sl, scare.z + scare.nz * sl, shown ? scare.axisY - SEA_Y : -99, Math.tan(scare.pitch || 0));
+      uniforms.uWlB.value.set(shown ? 0.85 : 0, scare.scale || 1, 0, 0);
+    } else { uniforms.uRevB.value.set(0, 0, 0, 0); uniforms.uRevC.value.set(0, 0, 0, 0); uniforms.uWlB.value.set(0, 1, 0, 0); }
     wakeMesh.visible = false;
     const sx = -(on ? scare.nz : 0); const sz = on ? scare.nx : 0; // across the body
     const baseY = SEA_Y; const big = on ? 0.5 + 0.5 * (scare.scale || 1) : 1; // the cards are drawn to the creature's scale
