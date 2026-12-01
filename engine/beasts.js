@@ -55,6 +55,7 @@ function rabbitView(e, sim, cfg) {
     eating: e.eating > 0 || e.eating === true || /eat/.test(st),
     tut: e.tut > 0,
     warned: num(e.warned), // how many of his five warnings he has given (hybrids.js)
+    meal: e.meal || null, // served one thing alone (hybrids.js stepSupper): he eats a carrot and lives
     speaking: speaking(sim, 'rabbit'),
   };
 }
@@ -624,6 +625,7 @@ export function registerBeasts(actors, scene, opts = {}) {
       // Eating, the watch, a tut.
       if (s.eating && v.eatT < 0) v.eatT = 0;
       if (v.eatT >= 0) v.eatT += dt;
+      if (s.meal && !s.eating && v.eatT > 0) v.eatT = -1; // the carrot alone: he finishes, and does not stiffen
       const eating = v.eatT >= 0 && v.eatT < (c.eatTime || 3);
       const stiff = v.eatT >= (c.eatTime || 3) ? 1 : 0;
       v.tut = Math.max(0, v.tut - dt / 0.5);

@@ -310,6 +310,15 @@ export function createViewmodel(aspect, worldCamera) {
     if (tools[weaponName]) {
       // The rig carries the walk; the tool poses itself (kick, pump, draw, reload) inside it.
       const { bx, by } = walkBob(dt, player);
+      if (weaponName === 'fist') {
+        // fist-sway: the bare hands carry their own walk (fistswing.js: tied to ground covered, not the clock), and the
+        // guns' sprint pose (turned 29 degrees away, 8 cm down) would carry them out of the view; on a short view the
+        // seat drops 3 cm, not the guns' 10, so the cuffs stay in frame
+        rig.position.set(base.x, base.y + (player.grounded ? 0 : -0.02) - swapDip - climbDip(dt, player) - seatDrop * 0.3, base.z);
+        rig.rotation.set(0, 0, 0);
+        if (!swapping) tools[weaponName].update(dt, player, weapon, sim);
+        return;
+      }
       rig.position.set(base.x + bx + sprintBlend * 0.04, base.y + by - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - swapDip - climbDip(dt, player) - seatDrop, base.z);
       rig.rotation.set(-sprintBlend * 0.25, sprintBlend * 0.5, sprintBlend * 0.15);
       if (!swapping) tools[weaponName].update(dt, player, weapon, sim);

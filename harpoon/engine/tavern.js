@@ -37,6 +37,7 @@ import { PLACES, LAY_SPOTS, ZONES, TAVERN_HEARTH, TAVERN_BARKEEP, TAVERN_DOOR, T
 import { ticketPlan, TAVERN, BAR, BARKEEP, barkeepAt, headTurnStep, LAMP_HEADS, EMBER_SEATS } from './dockart.js';
 import { TILE, mergeGeo, slab, strand, tilePlane, chamfer, planking, moulding } from './engraving.js';
 import { createLayLift } from './laylift.js'; // the tavern-fiddler round: a taken ticket lifts off the spike
+import { buildTavernClock } from './tavernclock.js'; // the tavern-sound round: the wall clock the tick comes from
 import { buildFiddler } from './fiddler.js'; // the tavern-fiddler round: the fiddler on his sea chest
 
 const D2R = Math.PI / 180;
@@ -737,6 +738,8 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
   }
   // the tavern-fiddler round: the fiddler, in the room's south-east corner on his sea chest (fiddler.js), in the sailors' own material
   const fiddler = buildFiddler(group, phone, sMat);
+  // the tavern-sound round: the wall regulator on the south wall behind the bar (tavernclock.js), in the same material
+  const wallClock = buildTavernClock(group, sMat);
   parent.add(group);
 
   let layK = [0, 0, 0];
@@ -748,6 +751,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
     clock += dt;
     const lays = layHooks.update(w.proofs ? w.proofs.lay : null, dt); layK = LAY_SPOTS.map((t) => lays[t.key].k); // the tavern-fiddler round
     if (fiddler) fiddler.update(dt, w.hush || 0);
+    wallClock.update(dt); // the pendulum, with the tick
     for (const sh of sheets) sh.m.position.x = sh.home.x + TAVERN.smokeSwing * Math.sin((clock * sh.speed) / TAVERN.smokeSwing + sh.ph); // peak speed is exactly sh.speed
     const want = typeof w.hush === 'number' && w.hush >= TAVERN.hushOn && !!pl;
     hushed = want ? 1 : 0;
@@ -791,7 +795,7 @@ export function buildTavern(parent, cfg, tier, { mats = {} } = {}) {
       barkeepTris: Math.round(keeperTris[0] + keeperTris[1] + keeperTris[2]), barkeepDraws: 2, barkeepX: K.x, barkeepZ: K.z, barkeepHead: keeper.head / D2R, barkeepTilt: keeper.tilt / D2R,
       barkeepMaxRate: keeper.maxRate, barkeepHandSpeed: keeper.handSpeed, barkeepSweep: keeper.sweep * BARKEEP.armLen, barkeepGlancing: keeper.glancing, barkeepWork: keeper.work, barkeepDoorYaw: doorYaw / D2R,
       // the tavern-fiddler round: each lay ticket's lift (0 on the spike, 1 gone), and the fiddler's own numbers
-      lay90Lift: layK[0], lay300Lift: layK[1], lay777Lift: layK[2], layShown: layK.filter((k) => k < 1).length, ...(fiddler ? fiddler.probe() : {}) }),
+      lay90Lift: layK[0], lay300Lift: layK[1], lay777Lift: layK[2], layShown: layK.filter((k) => k < 1).length, ...(fiddler ? fiddler.probe() : {}), ...wallClock.probe() }),
     dispose() { tickets.dispose(); if (smokeTex) smokeTex.dispose(); freeTree(group, keep); }, // (the fiddler's meshes are in the group: the walker frees them)
   };
 }

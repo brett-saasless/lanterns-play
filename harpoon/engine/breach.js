@@ -6,7 +6,7 @@
 // setReducedFlash below and world.js's own.
 
 import * as THREE from 'three';
-import { WAYOUT } from '../logic/wayout.js';
+import { WAYOUT, wayOf, SPLIT_B } from '../logic/wayout.js';
 import { glowAt, tumblePlan, dustOpacityAt, DUST_COLOR, dockTier } from './dockart.js';
 import { buildYardVista } from './yardvista.js'; // the yard round: the harbour seen from the yard
 
@@ -141,10 +141,12 @@ export function buildBreach(yard, CONFIG, { boxUV, tier = dockTier({ override: '
     vista.update(dt);
     if (!stackMesh) return;
     const w = sim && sim.waves;
-    const open = !!(w && w.wayout && w.wayout.kind === 'breach' && w.wayout.open);
+    const wb = wayOf(w, 'breach'); // the breach alone (sim.waves.wayout) or the split's second way (wayoutB)
+    const open = !!(wb && wb.open);
     stackMesh.visible = !open;
-    const inBreachScene = !!(w && w.scene && w.scene.kind === 'breach');
-    const bt = inBreachScene ? (w.scene.t || 0) - STRIKE : open ? Infinity : -Infinity;
+    const inBreachScene = !!(w && w.scene && (w.scene.kind === 'breach' || w.scene.kind === 'split'));
+    const strikeT = inBreachScene && w.scene.kind === 'split' ? SPLIT_B : STRIKE; // yard-split: half B strikes at SPLIT_B
+    const bt = inBreachScene ? (w.scene.t || 0) - strikeT : open ? Infinity : -Infinity;
 
     if (bt >= 0 && bt < TUMBLE_S) {
       poseField(boxPieces, boxInstanced, bt);

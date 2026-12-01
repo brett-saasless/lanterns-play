@@ -486,6 +486,7 @@ export function buildWorld(canvas) {
     const o = sim && sim.waves && sim.waves.wayout;
     if (sc && o && sc.kind === 'crater' && room === 'yard') return crater.camera(sim, sc);
     if (sc && o && sc.kind === 'breach' && room === 'yard') return crater.breachCamera(sim, sc);
+    if (sc && o && sc.kind === 'split' && room === 'yard') return crater.splitCamera(sim, sc); // yard-split: both ways in frame
     if (sc && o && sc.kind === 'vault' && room === 'cave') return shaft.camera(sim, sc);
     // the rubble ways' follow: down the ramp into the dark, up the heap toward the light
     if (sc && o && sc.kind === 'descent' && room === 'yard') return crater.follow(sim, sc);

@@ -13,6 +13,8 @@ import { warmBusts } from './busts.js';
 import { buildForest } from './forest.js';
 import { createCrater, createShaft } from './passages.js'; // issue #29: the ways on between the levels
 import { createRockfall } from './rockfall.js'; // the Cantor's song: the stalactites it brings down
+import { dockTier } from './dockart.js'; // sea-2 R4: the one tier rule the dock and the yard's breach share
+import { buildBreach } from './breach.js'; // sea-1-dock-art R6: the yard's east stack, lifted out of this file
 
 export const PALETTE = {
   teal: 0x16343a, bilge: 0x0b1a1d, concrete: 0x27302f, rust: 0x8a4b2a, oxide: 0x3f5a56,
@@ -134,6 +136,15 @@ function boxUV(geo, w, h, d, unit) {
   return geo;
 }
 
+/** sea-2: this device's art tier (dockart.js dockTier): a coarse pointer or a short side under 600 px is the phone tier; the smoke's override wins. */
+function dockTierNow() {
+  let coarse = false; let minSide = Infinity; let override = null;
+  try { coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches; } catch { coarse = false; }
+  try { minSide = Math.min(screen.width, screen.height); } catch { minSide = Infinity; }
+  try { override = globalThis.__smokeTunnelTier || null; } catch { override = null; }
+  return dockTier({ coarse, minSide, override });
+}
+
 export function buildWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -163,10 +174,13 @@ export function buildWorld(canvas) {
   const half = CONFIG.arena.half;
 
   // Ground
+  // The yard round: east of the stack the concrete ends at the quay's edge, 1.4 m past the wall (yardvista.js), and the sea
+  // lies 10 ft under it; the other three sides run out to 2 x half as they did. The texel size is the same as before.
+  const quayEdge = half + 2.6;
   const concrete = concreteTexture();
-  concrete.repeat.set(16, 16);
+  concrete.repeat.set(16 * (quayEdge + 2 * half) / (4 * half), 16);
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(4 * half, 4 * half),
+    new THREE.PlaneGeometry(quayEdge + 2 * half, 4 * half).translate((quayEdge - 2 * half) / 2, 0, 0),
     new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.82, metalness: 0.05 }),
   );
   ground.rotation.x = -Math.PI / 2;
@@ -209,11 +223,13 @@ export function buildWorld(canvas) {
     yard.add(m);
   }
 
-  // Walls and cover from CONFIG.boxes.
+  // Walls and cover from CONFIG.boxes. The 'stack' kind is built by breach.js instead (R6: "lifted
+  // out of world.js so the big file shrinks"), skipped here.
   const crateMats = ['B7', 'C2', 'A4', 'D9'].map((l) => new THREE.MeshStandardMaterial({ map: crateTexture(l), roughness: 0.7, metalness: 0.3 }));
   const winchMat = new THREE.MeshStandardMaterial({ color: 0x2f3d3b, roughness: 0.6, metalness: 0.5 });
   let crateIdx = 0;
   for (const b of CONFIG.boxes) {
+    if (b.kind === 'stack') continue;
     const geo = b.kind === 'crate'
       ? new THREE.BoxGeometry(b.w, b.h, b.d) // one stencilled label per face
       : boxUV(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, b.kind === 'wall' ? 3 : 2.5);
@@ -240,6 +256,10 @@ export function buildWorld(canvas) {
 
   buildClimbs(yard); // the ramp and ladders up the tall crates (#21)
 
+  // sea-1-dock-art R6 (backlog A7, "A1 polish", Security A1): the stack, its dressing, the
+  // tumble, the dust and the blast glow, lifted into their own module.
+  const breach = buildBreach(yard, CONFIG, { boxUV, tier: dockTierNow() });
+
   // Wall caps: rust trim along the top edge.
   const capMat = new THREE.MeshStandardMaterial({ color: PALETTE.rust, roughness: 0.6, metalness: 0.4 });
   for (const b of CONFIG.boxes.filter((x) => x.kind === 'wall')) {
@@ -265,8 +285,11 @@ export function buildWorld(canvas) {
     yard.add(g);
   };
   gantry(-34, -30, 22, 0.4);
-  gantry(36, -26, 18, -0.7);
-  gantry(30, 36, 20, 2.2);
+  // the dock back-view round (logic/yardframe.js): east of the wall is the basin and the quay now, so the two cranes that
+  // stood at x 36 and 30 (one on the quay's paving, one in the water) are moved back onto the yard's own ground, north and
+  // south of the fences, keeping their heights and turns
+  gantry(14, -34, 18, -0.7);
+  gantry(10, 36, 20, 2.2);
   const wreck = new THREE.Mesh(new THREE.BoxGeometry(30, 9, 8), darkMat);
   wreck.position.set(-36, 3, 24);
   wreck.rotation.set(0.05, 0.6, 0.12);
@@ -306,6 +329,7 @@ export function buildWorld(canvas) {
   // missing or broken castle never stops the yard, the cave and the Rose Court from starting.
   let castle = null;
   let mirror = null;
+  let dock = null; // sea-1-dock: the fifth room, loaded on demand the same way
   let reducedFlash = false; // the setting, kept so a castle loaded later starts with it
 
   /**
@@ -358,14 +382,35 @@ export function buildWorld(canvas) {
     return true;
   }
 
-  /** Shows 'yard', 'cave', 'court' or 'castle': group, fog, background, lights and the renderer's shadow flag. */
+  /**
+   * sea-1-dock: the fifth room, loaded on demand (dock.js, REDUCED FIDELITY - see its own header).
+   * Unlike the castle it needs no second optional module and no probe beyond its own build, since
+   * DOCK_CONFIG and dock.js's logic are already plain static modules (sim.js's own encounter table).
+   */
+  async function loadDock(cfg) {
+    if (dock) return true;
+    try {
+      const mod = await import('./dock.js');
+      dock = mod.buildDock(scene, cfg, { tier: dockTierNow() });
+      dock.hide();
+      if (dock.setReducedFlash) dock.setReducedFlash(reducedFlash);
+    } catch (err) {
+      console.error(err);
+      dock = null;
+      return false;
+    }
+    return true;
+  }
+
+  /** Shows 'yard', 'cave', 'court', 'castle' or 'dock': group, fog, background, lights and the renderer's shadow flag. */
   function setRoom(name) {
-    room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' && castle ? 'castle' : 'yard';
+    room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' && castle ? 'castle' : name === 'dock' && dock ? 'dock' : 'yard';
     if (room !== 'court') {
       court.hide();
       forest.hide();
     }
     if (room !== 'castle' && castle) castle.hide();
+    if (room !== 'dock' && dock) dock.hide();
     // Leaving the castle frees the glass's render target (mirror.free).
     if (room !== 'castle' && mirror && typeof mirror.free === 'function') mirror.free();
     if (room === 'castle') {
@@ -380,6 +425,10 @@ export function buildWorld(canvas) {
       cave.hide();
       court.apply(renderer);
       forest.apply(renderer);
+    } else if (room === 'dock') {
+      yard.visible = false;
+      cave.hide();
+      dock.apply(renderer);
     } else {
       cave.hide();
       yard.visible = true;
@@ -392,7 +441,7 @@ export function buildWorld(canvas) {
 
   /** Per-frame room animation (the yard has none). dt: frame dt on the title, sim dt in play. */
   function update(sim, dt, time) {
-    if (room === 'yard') crater.update(sim, dt, time);
+    if (room === 'yard') { crater.update(sim, dt, time); breach.update(sim, dt); } // sea-1-dock R1, R2, R6
     if (room === 'cave') shaft.update(sim, dt, time);
     if (room === 'cave') {
       cave.update(sim, dt, time);
@@ -401,6 +450,7 @@ export function buildWorld(canvas) {
       court.update(sim, dt, time);
       forest.update(sim, dt, time);
     } else if (room === 'castle') castle.update(sim, dt, time);
+    else if (room === 'dock' && dock) dock.update(sim, dt, time, camera); // the atmosphere round: the dock sorts its far versions and its sky from the camera the frame is drawn with
   }
 
   /**
@@ -416,20 +466,27 @@ export function buildWorld(canvas) {
   function setReducedFlash(on) {
     reducedFlash = !!on;
     crater.setReducedFlash(reducedFlash); // #29: the blast's flash and the strike's are dimmed
+    breach.setReducedFlash(reducedFlash); // Security A1: the breach's own blast glow dims too - built
+    // synchronously with the yard (like crater/shaft/rockfall above), so it carries no on-demand
+    // re-seat race the way loadCastle/loadDock below do for a room built later than this call.
     shaft.setReducedFlash(reducedFlash);
     rockfall.setReducedFlash(reducedFlash);
     court.setReducedFlash(reducedFlash); // the easel's head turns at a quarter rate
     if (castle && castle.setReducedFlash) castle.setReducedFlash(reducedFlash);
+    if (dock && dock.setReducedFlash) dock.setReducedFlash(reducedFlash);
   }
 
   /**
    * A scene's camera, or null: { position, target, fov? }. The castle's two (strike, pyre:
    * castle.sceneCamera), and #29's two ways out (passages.js): the yard's crater, the cave's vault,
-   * and the follow along each one's rubble (descent, ascent).
+   * the follow along each one's rubble (descent, ascent), and sea-1-dock R6: the breach's own
+   * fixed seat (crater.breachCamera), clear of whatever stands between the warden and the gap.
    */
   function sceneCamera(sim, sc) {
     const o = sim && sim.waves && sim.waves.wayout;
     if (sc && o && sc.kind === 'crater' && room === 'yard') return crater.camera(sim, sc);
+    if (sc && o && sc.kind === 'breach' && room === 'yard') return crater.breachCamera(sim, sc);
+    if (sc && o && sc.kind === 'split' && room === 'yard') return crater.splitCamera(sim, sc); // yard-split: both ways in frame
     if (sc && o && sc.kind === 'vault' && room === 'cave') return shaft.camera(sim, sc);
     // the rubble ways' follow: down the ramp into the dark, up the heap toward the light
     if (sc && o && sc.kind === 'descent' && room === 'yard') return crater.follow(sim, sc);
@@ -499,7 +556,7 @@ export function buildWorld(canvas) {
    * button) uploads it again. Returns how many resources were freed.
    */
   function free(name) {
-    const roots = { yard: [yard], cave: [cave.group], court: [court.group], castle: castle ? [castle.group] : [] }[name] || [];
+    const roots = { yard: [yard], cave: [cave.group], court: [court.group], castle: castle ? [castle.group] : [], dock: dock ? [dock.group] : [] }[name] || [];
     if (!roots.length || name === room) return 0;
     const mine = new Set();
     for (const r of roots) r.traverse((o) => mine.add(o));
@@ -525,7 +582,22 @@ export function buildWorld(canvas) {
   }
 
   return {
-    renderer, scene, camera, resize, setRoom, setReducedFlash, update, titleCamera, cave, loadCastle, prerender, sceneCamera, free, drawables, warmExtras, warmHeads,
+    dockAtmoPin: (o) => (dock && dock.atmoPin ? dock.atmoPin(o) : false), // sea-3 atmosphere round: the pass holds the light envelope, the fog's clock or a flight of gulls for a still
+    dockProbe: () => { // sea-2 R1: plain numbers only; the far barrel's head and the water above it as CSS-pixel rectangles
+      const p = dock && dock.probe ? dock.probe() : null;
+      if (p && Number.isFinite(p.b0_farZ)) {
+        try {
+          const cv = renderer.domElement; const W = cv.clientWidth || window.innerWidth; const H = cv.clientHeight || window.innerHeight;
+          const v = new THREE.Vector3();
+          const at = (x, y, z) => { v.set(x, y, z).project(camera); return [(v.x * 0.5 + 0.5) * W, (1 - (v.y * 0.5 + 0.5)) * H, v.z]; };
+          const c = at(p.b0_farX, p.b0_farY, p.b0_farZ); const e = at(p.b0_farX + p.b0_headR, p.b0_farY, p.b0_farZ);
+          const r = Math.max(1, Math.abs(e[0] - c[0]));
+          if (c[2] < 1) { p.headX = c[0] - r * 0.6; p.headY = c[1] - r * 0.3; p.headW = r * 1.2; p.headH = r * 0.6; p.waterX = c[0] - r * 0.6; p.waterY = c[1] - r * 1.6; p.waterW = r * 1.2; p.waterH = r * 0.5; }
+        } catch { /* the rectangles are best effort */ }
+      }
+      return p;
+    },
+    renderer, scene, camera, resize, setRoom, setReducedFlash, update, titleCamera, cave, loadCastle, loadDock, prerender, sceneCamera, free, drawables, warmExtras, warmHeads,
     get room() { return room; },
     get castleReady() { return !!castle; },
     get mirrorReady() { return !!mirror; },

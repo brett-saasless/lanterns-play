@@ -163,7 +163,7 @@ export function ladderLimit(cfg, s, dt, speed = cfg.climb.ladderSpeed) {
  * Moves the warden (or any mover) by delta in the yard: slowed to the climb speed on a ladder,
  * collision by blockersAt, and kept out of crate and ramp sides. Returns true on a collision.
  */
-export function climbMove(sim, m, delta, radius, grounded, dt) {
+export function climbMove(sim, m, delta, radius, grounded, dt, bodies = null) {
   const { cfg } = sim;
   const x0 = m.x;
   const z0 = m.z;
@@ -176,7 +176,9 @@ export function climbMove(sim, m, delta, radius, grounded, dt) {
     const max = ladderLimit(cfg, lad, dt);
     if (len > max) { dx *= max / len; dz *= max / len; }
   }
-  const hit = moveCircle(m, { x: dx, z: dz }, radius, blockersAt(cfg, sim.boxes, m.x, m.z, m.y, grounded), cfg.arena.half);
+  const walls = blockersAt(cfg, sim.boxes, m.x, m.z, m.y, grounded);
+  // solid-cast: the warden's move also meets the characters' bodies (castsolid.js), put before the walls so stone is met last
+  const hit = moveCircle(m, { x: dx, z: dz }, radius, bodies && bodies.length ? bodies.concat(walls) : walls, cfg.arena.half);
   const bx = m.x;
   const bz = m.z;
   unwall(cfg, m, x0, z0, reach);

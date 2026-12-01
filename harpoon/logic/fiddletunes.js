@@ -132,8 +132,12 @@ export function fiddleAt(t, score = fiddleScore(), plan = bowPlan(score)) {
  * Outside, only what comes through the doorway: `leak` of full at the doorway's mouth, falling to nothing `outReach` m
  * from it (the quay before the door; the pier's root is 16 m off). The hush (the warden at the bar's spike, the room
  * quieting) brings it down to `hushShare` of itself: he plays on, softer, as the men turn to look.
+ * The tavern-sound round (the owner, 2026-11-30: "raise the volume of the fiddle"): his peak is raised from 0.04 to 0.1
+ * (+8 dB) and the far room keeps more of him (farShare 0.35 to 0.6), so he is heard over the murmur from every seat. The
+ * door stays quiet: inside the inn, within `doorReach` m of the doorway's inner mouth, he falls to `doorShare` at the
+ * mouth itself (new), and the leak outside is cut (0.3 to 0.12), so at the door and on the quay he is where he was.
  */
-export const FIDDLE_GAIN = f({ level: 0.04, near: 1.5, far: 11, farShare: 0.35, leak: 0.3, outReach: 6, hushShare: 0.5 });
+export const FIDDLE_GAIN = f({ level: 0.1, near: 1.5, far: 11, farShare: 0.6, leak: 0.12, outReach: 6, hushShare: 0.5, doorShare: 0.36, doorReach: 3 });
 
 export function fiddleGain(x, z, hush = 0) {
   const G = FIDDLE_GAIN;
@@ -143,7 +147,10 @@ export function fiddleGain(x, z, hush = 0) {
   if (zoneAt(x, z) === 'tavern') {
     const d = Math.hypot(x - TAVERN_FIDDLER.x, z - TAVERN_FIDDLER.z);
     const k = Math.max(0, Math.min(1, (d - G.near) / (G.far - G.near)));
-    return G.level * (1 - (1 - G.farShare) * k) * duck;
+    const r0 = TAVERN_DOOR.rect; const dz0 = Math.max(0, Math.abs(z - (r0.minZ + r0.maxZ) / 2) - (r0.maxZ - r0.minZ) / 2);
+    const inDoor = Math.min(1, Math.hypot(Math.max(0, r0.minX - x), dz0) / G.doorReach); // 0 at the doorway's inner mouth, 1 doorReach m in
+    const door = G.doorShare + (1 - G.doorShare) * inDoor * inDoor * (3 - 2 * inDoor);
+    return G.level * (1 - (1 - G.farShare) * k) * door * duck;
   }
   const r = TAVERN_DOOR.rect; const mx = r.maxX; const mz = (r.minZ + r.maxZ) / 2;
   const dz = Math.max(0, Math.abs(z - mz) - (r.maxZ - r.minZ) / 2); const dd = Math.hypot(Math.max(0, x - mx), dz);

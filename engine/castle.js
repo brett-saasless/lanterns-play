@@ -26,6 +26,7 @@ import { glowTexture } from './cave.js';
 import * as ST from './stone.js';
 import * as KM from '../logic/keepmap.js';
 import * as KEEP from '../logic/keep.js';
+import { leafParts } from './doorleaf.js'; // the planked leaf itself, shared with the Spouter-Inn's door (the dock round)
 import { LEAF, SWING, doorHeight, leafFrameOf, leafPose, swingToward, IRON_GATE } from '../logic/doorleaves.js'; // the leaves' make and swing, shared with the collision (keep.js)
 import { createRoadView } from './roadview.js'; // issue #29: the road up from the wood, and its evening
 import { cutawayAt, CUTAWAY } from '../logic/cutaway.js'; // the werewolf cutaway: its run beat plays on the real front
@@ -813,15 +814,9 @@ export function buildCastle(scene, cfg) {
     const dz = F.hz; // flush with the face of the room they open into
     const lw = F.half;
     const h = F.leafH; // the leaves stop under the arch; a fixed board fills its head
-    const parts = [];
-    const n = Math.round(lw / 0.22);
-    for (let i = 0; i < n; i++) parts.push(box((i + 0.5) * (lw / n), h / 2, 0, lw / n - 2 * LEAF.seam, h, LEAF.board, 0x2d1f15, 0, 0.3));
-    // the iron straps stop 3 mm short of the meeting edge, as the boards do: the shut pair meet on a
-    // 6 mm seam, with no strap ends lying face to face (shimmer), and a leaf swinging to clears the
-    // other's corner (logic/cutaway.js LEAF)
-    for (const yy of [0.35, h * 0.5, h - 0.35]) parts.push(box(F.length / 2, yy, 0, F.length, 0.09, LEAF.strap, 0x121010, 0, 0.1));
-    const R = LEAF.ring;
-    parts.push(box(lw - (R.from + R.to) / 2, h * R.y, 0, R.w, R.h, R.d, 0x8a6d36, 0, 0.1));
+    // the leaf's boards, straps and ring: doorleaf.js leafParts, the builder this was (the dock round lifted it out so the
+    // Spouter-Inn's door is hung with the same leaf). The same box calls in the same order, through this file's own box.
+    const parts = leafParts(F, LEAF, box);
     const geo = S.merge(parts);
     const made = [0, 1].map((i) => {
       const hinge = new THREE.Group();

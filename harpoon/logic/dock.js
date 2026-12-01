@@ -36,6 +36,7 @@ import { LADDERS, ladderAt, ladderHeight, ladderStair, seaAt, wetAt, SEA_SOLIDS,
 import { ladderLimit } from './climb.js';
 import { stairHeight, STEP_UP } from './levels.js'; // dock-swim: the yard's ladder pace, reused for the dock's ladders
 import { moveCircle } from './collide.js';
+import { castBoxes, wardenBox, aboard, createCrewman, stepCrewman, CREW_STATIONS, MOVER_R } from './crew.js'; // post-merge: the people as solids, and the crew aboard
 import { surfaceAt } from './surfaces.js';
 
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
@@ -109,6 +110,8 @@ export function createDock(cfg, rng = () => 0.5) {
     line: null,
     lineAfter: null, // a line waiting for the one on the plate to have its time: { who, key, after } (Ned's "Fair throw" after his challenge)
     boatFarSeen: false,
+    crew: null, // (post-merge, the owner: "ned and qeequeg shoudl ocom on board the ship when the user does - but never get off the ship") once the warden first stands aboard after the contest is won: { ned, queequeg } (crew.js createCrewman), aboard for good
+    doubloonSeen: false, // (post-merge) the doubloon's notice has been shown: the first time the glass comes up and the coin is first seen
     dunkCool: 0,
     hush: 0, // the tavern's murmur (R7, Numbers): 0 full, 1 hushed; see stepTavernHush
     door: { p: 0, settle: 0, hold: 0, angle: 0 }, // the Spouter-Inn's leaves (stepDoor): p 0 shut to 1 open, the rebound's seconds left, the dwell's, and the angle they stand at
@@ -156,6 +159,9 @@ export function dockBoxes(cfg, w) {
   const landing = !!w && w.tier === 'landing'; // dock-swim (dockmap.js LANDING_PILES)
   const out = cfg.boxes.filter((b) => (poop ? !(typeof b.kind === 'string' && b.kind.startsWith('cabin')) : !POOP_ONLY.includes(b.kind)) && !(landing && pierTopOnly(b)));
   if (landing) out.push(...LANDING_PILES);
+  // post-merge (the owner: "all characters are solid and should follow collision rules"): the dock's people where they stand
+  // this step (crew.js castBoxes: Elijah, Ned, Queequeg; Peleg on the poop's level only); the chandler, the barkeep and the fiddler are cfg.boxes' own
+  for (const b of castBoxes(w)) if (!!b.poopOnly === poop) out.push(b);
   tavernLeafBoxes(w && w.door ? w.door.angle || 0 : 0, out);
   if (!poop) cabinLeafBoxes(w && w.cabinDoor ? w.cabinDoor.angle || 0 : 0, out); // the cabin's doors stand under the poop's deck: nothing of them is in the way up there
   return out;
@@ -443,7 +449,8 @@ function stepNedTurn(sim, dt, events) {
   const turn = w.nedTurn; let left = Math.max(0, dt || 0);
   for (let guard = 0; guard < 6 && w.nedTurn === turn; guard++) {
     const span = nedTurnSpan(cfg, turn); const use = Math.min(left, span - turn.t);
-    turn.t += use; left -= use;
+    const t0 = turn.t; turn.t += use; left -= use;
+    if (turn.phase === 'flight' && use > 0 && nedIronStrikes(sim, events, t0)) return; // (post-merge) his iron meets the solids too
     if (turn.t < span - 1e-9) return;
     turn.t = 0;
     if (turn.phase === 'turn') turn.phase = 'wind';
@@ -466,7 +473,8 @@ function releaseNedIron(sim, events, late) {
   const T = N.flight[turn.round] || N.flight[N.flight.length - 1];
   const to = nedAim(cfg, turn.round, turn.hit, sim.time + T - late);
   const nx = to.x - PLACES.nedStand.x; const nz = to.z - PLACES.nedStand.z; const n = Math.hypot(nx, nz) || 1;
-  const from = { x: PLACES.nedStand.x + (nx / n) * 0.3, y: N.handY, z: PLACES.nedStand.z + (nz / n) * 0.3 };
+  const fx = nx / n; const fz = nz / n; // facing the cask; his own +x (handSide) is (-fz, fx) (post-merge: from his drawn hand at the javelin's release)
+  const from = { x: PLACES.nedStand.x + fx * N.handFwd - fz * N.handSide, y: N.handY, z: PLACES.nedStand.z + fz * N.handFwd + fx * N.handSide };
   turn.flight = { from, to, T, g: N.gravity };
   turn.phase = 'flight';
   events.push({ type: 'contestRound', round: turn.round, who: 'ned', x: from.x, y: from.y, z: from.z }); // his throw's rush (dockcues.js)
@@ -483,6 +491,30 @@ function landNedIron(sim, events) {
   // each its own cue (sounds.js, dockcues.js; the owner's CF3a): barrelHit a wooden thunk, barrelMiss a splash, Ned's and the warden's alike
   events.push(hit ? { type: 'barrelHit', who: 'ned', round: i, x: at.x, y: at.y, z: at.z } : { type: 'barrelMiss', who: 'ned', round: i, on: 'sea', x: at.x, y: at.y, z: at.z });
   if (!hit) speak(sim, 'ned', 'nedWide', events); // (contest-ned, for the owner's review) his grunt at the miss
+}
+
+/**
+ * (post-merge, the brief's item 1) Ned's iron on its arc meets the same solids as the warden's (ironSolids, solidkit's
+ * firstBoxHit), swept from where it was at `t0` to where it is now. When one stands in its way, the iron stands in it at
+ * its flight's angle (waves.nedIron.solid: STAND.embed past the face), his throw is the round's miss whatever his table
+ * says (no iron in the cask, so nothing for the warden to split), and his turn goes on to its beat as after any landing.
+ * True when it struck. His real arcs from his stand to the three casks clear every solid (tests/contestsolids.test.js).
+ */
+function nedIronStrikes(sim, events, t0) {
+  const { cfg, waves: w } = sim; const turn = w.nedTurn; const f = turn.flight;
+  const a = nedFlightAt(f, t0); const b = nedFlightAt(f, turn.t);
+  const hit = firstBoxHit(a, b, ironSolids(cfg, w));
+  if (!hit) return false;
+  const dx = b.x - a.x; const dy = b.y - a.y; const dz = b.z - a.z; const L = Math.hypot(dx, dy, dz) || 1;
+  const dir = { x: dx / L, y: dy / L, z: dz / L };
+  const at = { x: hit.at.x + dir.x * STAND.embed, y: hit.at.y + dir.y * STAND.embed, z: hit.at.z + dir.z * STAND.embed };
+  const i = turn.round;
+  nedThrow(w.contest, cfg, false);
+  w.nedIron = { round: i, hit: false, solid: { ...at, dx: dir.x, dy: dir.y, dz: dir.z, kind: hit.box.kind } };
+  turn.phase = 'landed'; turn.t = 0;
+  events.push({ type: 'harpoonStick', who: 'ned', x: at.x, y: at.y, z: at.z, kind: hit.box.kind });
+  speak(sim, 'ned', 'nedWide', events);
+  return true;
 }
 
 /** (contest-ned) A beat after Ned's iron lands, the warden's turn opens: fire may throw now. */
@@ -554,7 +586,13 @@ export function interact(sim, focus, events) {
   }
   if (focus.kind === 'iron') { haulStanding(sim); return; } // harpoon-collide
   if (focus.kind === 'glass') {
-    if (focus.verb === 'raiseGlass') { raiseGlass(w.glass); events.push({ type: 'glassUp' }); return; }
+    if (focus.verb === 'raiseGlass') {
+      raiseGlass(w.glass); events.push({ type: 'glassUp' });
+      // (post-merge, the brief's item 3) the approved doubloon notice was in the table but never emitted: it is said the
+      // first time the glass comes up, when the coin's three peaks first show against the field (02-design.md, R9)
+      if (!w.doubloonSeen) { w.doubloonSeen = true; noticeKey(sim, 'doubloonFound', events); }
+      return;
+    }
     if (focus.verb === 'lowerGlass') { lowerGlass(w.glass); return; }
     if (focus.verb === 'nailIt') {
       w.stage = 3;
@@ -639,6 +677,17 @@ function stepHarpoonFlight(sim, dt, events) {
     // between two frames (the far cask at 30 fps, the middle one at 20). The same sphere, the same radius.
     const q = from ? closestOnSegment(from, p, b) : p;
     const d = Math.hypot(q.x - b.x, q.y - b.y, q.z - b.z);
+    // (post-merge, the brief's item 1) a contest iron meets the same solids as any other throw (harpoon-collide's ironSolids,
+    // through solidkit's firstBoxHit): a wall, a post or a hull nearer along this frame's path than the cask takes it. It is the
+    // round's miss, and the iron stands in the solid until E hauls it (or the auto-recall does); a deck is the planks' miss.
+    const solid = from ? firstBoxHit(from, p, ironSolids(cfg, w)) : null;
+    const caskT = d <= cfg.contest.hitRadius && from ? Math.hypot(q.x - from.x, q.y - from.y, q.z - from.z) / (Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) || 1) : Infinity;
+    if (solid && solid.t < caskT) {
+      if (solid.box.kind === 'deckBody') { landHarpoon(w.harpoon, solid.at, 'ground'); finishWardenThrow(sim, false, events, solid.at); return; }
+      const at = standInSolid(sim, from, p, solid, events);
+      finishWardenThrow(sim, false, events, at, 'solid');
+      return;
+    }
     if (d <= cfg.contest.hitRadius) {
       landHarpoon(w.harpoon, q, 'barrel', w.contest.round);
       finishWardenThrow(sim, true, events, q);
@@ -795,18 +844,25 @@ function strikeSolid(sim, from, p, events) {
   if (!from) return false;
   const hit = firstBoxHit(from, p, ironSolids(cfg, w));
   if (!hit) return false;
-  const dx = p.x - from.x; const dy = p.y - from.y; const dz = p.z - from.z; const L = Math.hypot(dx, dy, dz) || 1;
-  const dir = { x: dx / L, y: dy / L, z: dz / L };
   if (hit.box.kind === 'deckBody') { // the ship's ground: as the quay's (ironDown), hauled home at once
     landHarpoon(w.harpoon, hit.at, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
     return true;
   }
+  standInSolid(sim, from, p, hit, events);
+  return true;
+}
+
+/** The iron stands in the solid `hit` (firstBoxHit's) on its path from `from` to `p`: STAND.embed past the face, at its flight's angle; its cue. Returns where. */
+function standInSolid(sim, from, p, hit, events) {
+  const w = sim.waves;
+  const dx = p.x - from.x; const dy = p.y - from.y; const dz = p.z - from.z; const L = Math.hypot(dx, dy, dz) || 1;
+  const dir = { x: dx / L, y: dy / L, z: dz / L };
   const at = { x: hit.at.x + dir.x * STAND.embed, y: hit.at.y + dir.y * STAND.embed, z: hit.at.z + dir.z * STAND.embed };
   standIn(w.harpoon, at, dir, hit.box);
   if (hit.box.kind === 'leaf') w.harpoon.stands.rotY = leafRotY(w, hit.box);
   events.push({ type: 'harpoonStick', x: at.x, y: at.y, z: at.z, kind: hit.box.kind });
-  return true;
+  return at;
 }
 
 /** True while the iron stands in a solid, not being hauled. */
@@ -856,13 +912,13 @@ function stepStanding(sim, dt) {
 }
 
 /** The warden's iron has struck (a cask, or the sea): the result, its cue and the score now; the haul after STRUCK_STAND (stepStruck). */
-function finishWardenThrow(sim, hit, events, at) {
+function finishWardenThrow(sim, hit, events, at, on = null) {
   const { waves: w } = sim;
   const round = w.contest.round;
   const split = splits(w.contest, hit); // (contest-ned) Ned's iron already stands in this cask: the warden's hit splits it
   // the cue's own event (CF3a): a thunk for a hit (a split's heavier crack, `split: true`); for a miss a splash, or on the planks (`on: 'ground'`) the iron's old stick
   events.push(hit ? { type: 'barrelHit', who: 'warden', round, x: at.x, y: at.y, z: at.z, split }
-    : { type: 'barrelMiss', who: 'warden', round, x: at.x, y: at.y, z: at.z, on: zoneAt(at.x, at.z) ? 'ground' : 'sea' });
+    : { type: 'barrelMiss', who: 'warden', round, x: at.x, y: at.y, z: at.z, on: on || (zoneAt(at.x, at.z) ? 'ground' : 'sea') });
   const t = tally(w.contest);
   noticeText(sim, DOCK_NOTICE_TEMPLATES.score(t.ned, hit ? t.warden + 1 : t.warden), events);
   wardenThrow(w.contest, hit, sim.time);
@@ -875,6 +931,13 @@ function stepStruck(sim, dt) {
   const { cfg, waves: w } = sim;
   if (w.contestPhase !== 'struck' || !w.struck) return;
   const s = w.struck; const st = w.harpoon.stands;
+  // (post-merge) a contest iron standing in a solid stands as any other does: until E hauls it, or the auto-recall
+  // (stepStanding); the round moves on when that haul has begun, and onHaulDone opens the next as for any struck iron.
+  if (st && st.target === 'solid') {
+    if (!w.harpoon.haul) return;
+    w.struck = null; w.contestPhase = 'hauling';
+    return;
+  }
   if (s.hit && st) {
     const a = barrelAt(s.round, s.at, cfg); const b = barrelAt(s.round, sim.time, cfg);
     st.x += b.x - a.x; st.y += b.y - a.y; st.z += b.z - a.z;
@@ -1419,14 +1482,45 @@ export function stepDock(sim, dt, events, input) {
     stepCollar(w.glass, input ? input.moveX : 0, cfg, dt);
     if (stepHold(w.glass, cfg, dt)) { /* nailed goes true; the prompt changes, the player still presses E to drive it home */ }
   }
-  if (w.mate) {
+  if (w.mate && !w.crew && w.stage >= 1 && !w.swim && aboard(sim.player.x, sim.player.z, sim.player.y || 0)) boardCrew(sim); // post-merge: the warden is aboard after the win: Ned and Queequeg follow him up
+  if (w.crew) stepCrew(sim, dt);
+  else if (w.mate) {
     const followZones = ['quay', 'pier', 'deck'];
     const zone = w.swim ? 'sea' : zoneAt(sim.player.x, sim.player.z) || 'quay'; // dock-swim: he does not follow into the water; he waits where he stands
     const missingList = proofsMissing(w.proofs, cfg);
     const lookTarget = w.kit === 'stowed' ? null : (missingList.length ? targetForMissing(missingList[0]) : null);
     const edgePos = zone === 'tavern' ? PLACES.tavernDoor : zone === 'underPier' ? PLACES.whaleboatSteps : null;
+    // post-merge (item 8): he walks against the dock's solids as the warden does (the kit's moveCircle): mate.js gives the way, this the slide
+    const x0 = w.mate.x; const z0 = w.mate.z;
     stepMate(w.mate, sim.player, zone, followZones, lookTarget, edgePos, dt);
+    const dx = w.mate.x - x0; const dz = w.mate.z - z0; w.mate.x = x0; w.mate.z = z0;
+    if (dx || dz) { moveCircle(w.mate, { x: dx, z: dz }, MOVER_R, moverBoxes(sim, 'queequeg'), cfg.arena.half); w.mate.speed = dt > 0 ? Math.hypot(w.mate.x - x0, w.mate.z - z0) / dt : 0; }
   }
+  if (w.mate || w.crew) sim.boxes = dockBoxes(cfg, w); // the people moved: the warden's collision follows them each step
+}
+
+/** post-merge (item 7): what a walking man keeps off: the dock's solids at the main deck's level and the quay's, the other people, the warden. */
+function moverBoxes(sim, id) {
+  const w = sim.waves;
+  const base = sim.cfg.boxes.filter((b) => !POOP_ONLY.includes(b.kind));
+  tavernLeafBoxes(w.door ? w.door.angle || 0 : 0, base); cabinLeafBoxes(w.cabinDoor ? w.cabinDoor.angle || 0 : 0, base);
+  for (const b of castBoxes(w, id)) if (!b.poopOnly) base.push(b);
+  if (sim.player && !sim.player.dead) base.push(wardenBox(sim.player, sim.cfg.player.radius));
+  return base;
+}
+
+/** post-merge (item 7): Ned leaves his stand and Queequeg the warden's side; both walk up the gangway to their stations. */
+function boardCrew(sim) {
+  const w = sim.waves;
+  w.crew = { ned: createCrewman(PLACES.nedStand, CREW_STATIONS.ned), queequeg: createCrewman(w.mate, CREW_STATIONS.queequeg) };
+  w.mate.state = 'aboard'; w.mate.lookAt = null;
+}
+
+/** post-merge (item 7): one frame of the crew: each walks his way (crew.js stepCrewman) and then keeps his station, aboard for good; the mate is where Queequeg is. */
+function stepCrew(sim, dt) {
+  const w = sim.waves;
+  for (const id of ['ned', 'queequeg']) stepCrewman(w.crew[id], sim.player, moverBoxes(sim, id), dt, sim.cfg.arena.half);
+  const q = w.crew.queequeg; w.mate.x = q.x; w.mate.z = q.z; w.mate.speed = q.speed; w.mate.state = 'aboard'; w.mate.lookAt = null;
 }
 
 function targetForMissing(which) {

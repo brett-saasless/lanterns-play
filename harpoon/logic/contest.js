@@ -57,9 +57,12 @@ export function barrelAt(round, t, cfg) {
   return { x: MARK.x + (CASK_SIDE[round] || 0) + drift, y: CASK_FLOAT + bob, z: MARK.z - dist };
 }
 
-/** Ned's throw for the current round (cfg.contest.nedHits[round]): records the hit and whether his iron stands in the barrel. */
-export function nedThrow(c, cfg) {
-  const hit = !!cfg.contest.nedHits[c.round];
+/**
+ * Ned's throw for the current round (cfg.contest.nedHits[round]): records the hit and whether his iron stands in the barrel.
+ * `hit` overrides the table (post-merge: false when his iron struck a solid on its way, dock.js nedIronStrikes).
+ */
+export function nedThrow(c, cfg, hit = !!cfg.contest.nedHits[c.round]) {
+  hit = !!hit;
   c.nedHits.push(hit);
   c.nedStuck[c.round] = hit;
   return hit;

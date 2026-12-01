@@ -18,7 +18,7 @@ import { createPlayer } from './player.js';
 import { createWeapon, cancelReload, carryWeapon, swapWeapon } from './weapon.js';
 import { restockPads } from './pickups.js';
 import { turnValve, refreshBlockers, noteWater, stepFlows, finishFlow } from './roses.js';
-import { addEntry, stepHints, createHints } from './journal.js';
+import { addEntry, stepHints, createHints, speak } from './journal.js';
 import { pullStake, pullable, stakesToBody, stakesDrop, addFreshStakes, crossbowOf } from './stakes.js';
 import { stepRenfield, seatFriendlies } from './courtiers.js';
 import { hybridKilled } from './hybrids.js';
@@ -494,10 +494,12 @@ export function focusOf(sim) {
   }
 
   const rabbit = gateCreature(sim, 1);
-  if (rabbit && !rabbit.fed) consider({ kind: 'rabbit', verb: 'speak', who: 'rabbit' }, rabbit.x, rabbit.z, cfg.interact.speakReach);
+  const supper = rabbit && !rabbit.fed && !rabbit.meal; // not yet served
+  if (supper) consider({ kind: 'rabbit', verb: 'speak', who: 'rabbit' }, rabbit.x, rabbit.z, cfg.interact.speakReach);
   if (rabbit && !w.log.includes('menu')) consider({ kind: 'menu', verb: 'read', key: 'menu' }, MAZE.rabbit.card.x, MAZE.rabbit.card.z);
-  if (rabbit && !rabbit.fed) {
-    consider({ kind: 'bowl', verb: 'mix', ready: w.items.garlic > 0 && w.items.carrot > 0 }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
+  if (supper) {
+    const verb = bowlVerb(w, rabbit);
+    consider({ kind: 'bowl', verb: verb || 'serve', ready: !!verb }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
   }
   if (w.items.cup === 'empty') {
     const ax = pl.x + fx * 0.8;
@@ -618,6 +620,43 @@ export function stepScene(sim, input, dt, events) {
   return true;
 }
 
+// ---- the Rabbit's bowl (the owner, 2026-11-30) -----------------------------------------------
+// One E puts one thing in: a carrot first when the warden holds both (the menu asks for the
+// garden), then the garlic; at most one of each. With nothing left to add, E serves a bowl that
+// has anything in it; an empty bowl with nothing to add is refused, as before. Served, the bowl
+// slides to him and stays on the table (props.js). The contents live on the Rabbit
+// (hybrids.js e.bowl), so a checkpoint restore, which seats him afresh, empties the bowl.
+
+/** What E at the bowl does now: 'addCarrot', 'addGarlic', 'serve', or null (refused). */
+export function bowlVerb(w, rabbit) {
+  const b = rabbit.bowl || { garlic: 0, carrot: 0 };
+  if (w.items.carrot > 0 && !b.carrot) return 'addCarrot';
+  if (w.items.garlic > 0 && !b.garlic) return 'addGarlic';
+  if (b.garlic || b.carrot) return 'serve';
+  return null;
+}
+
+/**
+ * Serves the bowl. Garlic and carrot: the salad, exactly as before (rabbit.fed and the same
+ * itemUse salad event; hybrids.js eats and dies). One alone: rabbit.meal, his first line now,
+ * and hybrids.js stepSupper plays the rest to the warden's death.
+ */
+function serveBowl(sim, rabbit, f, events) {
+  const b = rabbit.bowl;
+  if (b.garlic && b.carrot) {
+    rabbit.fed = true;
+    events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z });
+    return;
+  }
+  const meal = b.garlic ? 'garlic' : 'carrot';
+  rabbit.meal = meal;
+  rabbit.state = 'serve';
+  rabbit.tell = 0;
+  events.push({ type: 'itemUse', item: meal, at: 'bowl', x: f.x, z: f.z, served: true });
+  hush(sim);
+  speak(sim, 'rabbit', meal === 'garlic' ? 'rabbitGarlic' : 'rabbitThanks', events);
+}
+
 /** Acts on what E is looking at. Returns true when the warden spoke to Renfield. */
 function interact(sim, f, events, input) {
   const w = sim.waves;
@@ -653,12 +692,15 @@ function interact(sim, f, events, input) {
     }
     case 'bowl': {
       const rabbit = gateCreature(sim, 1);
-      if (!rabbit) return false;
-      if (w.items.garlic > 0 && w.items.carrot > 0) {
-        w.items.garlic -= 1;
-        w.items.carrot -= 1;
-        rabbit.fed = true;
-        events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z });
+      if (!rabbit || rabbit.fed || rabbit.meal) return false;
+      const verb = bowlVerb(w, rabbit);
+      if (verb === 'addCarrot' || verb === 'addGarlic') {
+        const item = verb === 'addCarrot' ? 'carrot' : 'garlic';
+        w.items[item] -= 1;
+        rabbit.bowl[item] = 1;
+        events.push({ type: 'itemUse', item, at: 'bowl', x: f.x, z: f.z, added: true });
+      } else if (verb === 'serve') {
+        serveBowl(sim, rabbit, f, events);
       } else {
         events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z, refused: true });
       }

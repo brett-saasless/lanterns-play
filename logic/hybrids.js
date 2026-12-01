@@ -14,8 +14,8 @@ import { hurtPlayer, steer, blockersFor } from './enemy.js';
 import { moveCircle, circleBlocked } from './collide.js';
 import { lineOfSight } from './hitscan.js';
 import { MAZE, stageAt } from './courtmap.js';
-import { addEntry } from './journal.js';
-import { greet, greeting, stepSpeaker, warn, warnings, taunt, deathLine } from './talk.js';
+import { addEntry, speak } from './journal.js';
+import { greet, greeting, stepSpeaker, warn, warnings, taunt, deathLine, hush } from './talk.js';
 
 // Timings and distances the design leaves unnamed. Read from the creature's config block when
 // it carries them (cfg.rabbit.lungeSpeed and so on), else these starting values.
@@ -72,7 +72,9 @@ export function initHybrid(e, cfg, rng) {
   e.speedNow = 0;
   if (e.type === 'rabbit') {
     e.intangible = true; // shots and stakes pass where he was
-    e.fed = false;
+    e.fed = false; // served the salad (garlic and carrot): he eats it and dies
+    e.bowl = { garlic: 0, carrot: 0 }; // what the warden has put in his bowl, one of each at most (trail.js)
+    e.meal = null; // served with one thing in it: 'garlic' or 'carrot' (stepSupper); null otherwise
     e.eating = 0; // seconds of eating left
     e.tut = 0;
     e.warned = 0; // warnings given, 0 to 5; a lunge only after the fifth
@@ -193,6 +195,10 @@ function stepRabbit(e, sim, dt, events, c) {
   e.tut = Math.max(0, e.tut - dt);
   e.intangible = true;
 
+  if (e.meal) {
+    stepSupper(e, sim, dt, events, c);
+    return;
+  }
   if (e.fed) {
     if (e.state !== 'eat') {
       e.state = 'eat';
@@ -278,6 +284,87 @@ function stepRabbit(e, sim, dt, events, c) {
   }
   if (near && e.cooldown <= 0) tell(e, events, c.lungeTell, 'lunge');
 }
+
+/** He says `key` now, over anything queued (journal.speak; the line stays up for its length). */
+function exclaim(sim, key, events) {
+  hush(sim);
+  speak(sim, 'rabbit', key, events);
+}
+
+/**
+ * The bowl served with one thing in it (the owner, 2026-11-30); trail.js serveBowl sets e.meal
+ * and says the first line. garlic: rage (rageTell, glaring, his warnings all spent) -> tell ->
+ * pounce. carrot: dine (eatTime, the carrot goes from the bowl as it ends) -> replete
+ * (dessertBeat) -> the dessert line -> rage (dessertTell) -> tell -> pounce. The pounce goes
+ * past his leash at pounceSpeed until he reaches the warden, and that strike kills (the warden
+ * dies by the usual lose path: hurtPlayer -> dead -> sim.js dying -> lost -> the checkpoint).
+ */
+function stepSupper(e, sim, dt, events, c) {
+  const pl = sim.player;
+  const chair = MAZE.rabbit.chair;
+  e.warned = Math.max(e.warned, warnings('rabbit')); // no more warnings: the eyes burn their hottest
+  if (e.state === 'serve') {
+    if (e.meal === 'carrot') {
+      e.state = 'dine';
+      e.eating = c.eatTime;
+      events.push({ type: 'eats', id: e.id, meal: 'carrot' });
+    } else {
+      e.state = 'rage';
+      e.timer = Math.max(0, num(c.rageTell, 1.8) - c.lungeTell);
+    }
+  }
+  if (e.state === 'dine') {
+    glide(e, chair.x, chair.z, tune(c, 'rabbit', 'returnSpeed'), dt);
+    e.speedNow = 0;
+    e.eating -= dt;
+    if (e.eating <= 0) {
+      e.eating = 0;
+      e.bowl.carrot = 0; // eaten: the bowl stays, empty
+      e.state = 'replete';
+      e.timer = num(c.dessertBeat, 1.2);
+    }
+    return;
+  }
+  if (e.state === 'replete') {
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      exclaim(sim, 'rabbitDessert', events);
+      e.state = 'rage';
+      e.timer = Math.max(0, num(c.dessertTell, 2.4) - c.lungeTell);
+    }
+    return;
+  }
+  if (e.state === 'rage') {
+    e.speedNow = 0;
+    e.heading = facing(e, pl.x, pl.z);
+    e.timer -= dt;
+    if (e.timer <= 0) tell(e, events, c.lungeTell, 'lunge');
+    return;
+  }
+  if (e.state === 'tell') {
+    e.heading = facing(e, pl.x, pl.z);
+    if (tellDone(e, dt)) {
+      e.state = 'lunge'; // the view draws his lunge (beasts.js reads /lunge/)
+      e.timer = 0;
+    }
+    return;
+  }
+  if (e.state === 'lunge') {
+    if (pl.dead) { e.speedNow = 0; return; }
+    glide(e, pl.x, pl.z, num(c.pounceSpeed, 8), dt);
+    e.timer += dt;
+    if (Math.hypot(pl.x - e.x, pl.z - e.z) <= tune(c, 'rabbit', 'lungeHit')) {
+      pl.grace = 0; // nothing saves the warden now
+      strike(e, sim, events, 'lunge', pl.health, true);
+      e.state = 'supped';
+      e.speedNow = 0;
+    }
+    return;
+  }
+  e.speedNow = 0; // supped: he stays where he struck
+}
+
+const num = (v, d) => (Number.isFinite(v) ? v : d);
 
 // ---- the Hatter-at-Arms -----------------------------------------------------------------
 // still -> cover (at point e.cover) -> aim -> throw (a volley of pins) -> move (to another

@@ -84,7 +84,7 @@ export function castWalker(F, { x, z, heading = 0, ground = dockGround } = {}) {
     inner.rotation.set(-P.lean, P.thoraxYaw, P.roll, 'YXZ');
     q.setFromEuler(inner.rotation);
     s.copy(H).applyQuaternion(q);
-    inner.position.set(P.sway + H.x - s.x, P.rise + H.y - s.y, H.z - s.z);
+    inner.position.set(P.sway + H.x - s.x, P.rise + H.y - s.y, H.z - s.z + (F.sway || 0)); // (post-merge: + Ned's javelin weight shift, F.sway, metres back)
     inner.updateMatrix();
     // the head holds steady: the neck undoes the trunk's turn, roll and lean and half its bob
     f.headPivot.rotation.y += gait.head.yaw; f.headPivot.rotation.z = gait.head.roll; f.headPivot.rotation.x = gait.head.lean;
@@ -123,7 +123,7 @@ export function castWalker(F, { x, z, heading = 0, ground = dockGround } = {}) {
     // the working arm (his left, at -x) carries the iron: it swings less, and the iron rides a hand's breadth off the ground
     st.swingWork = gait.arms[0].swing * 0.35;
     f.armPivot.rotation.x += st.swingWork;
-    if (f.prop) f.prop.position.y = propY + 0.12 * st.walk;
+    if (f.prop && !f.gripLocal) f.prop.position.y = propY + 0.12 * st.walk; // (post-merge: Ned's iron is set at his grip by dockcast.js)
     poseWorkArm();
     // the coat's skirts trail a little as he walks, and stand off the striding legs
     f.coat.mesh.rotation.x = coatRot - 0.1 * vk * st.walk;
@@ -134,7 +134,8 @@ export function castWalker(F, { x, z, heading = 0, ground = dockGround } = {}) {
   /** dockcast.js poseArm's working arm, laid in the root's space through the trunk. */
   function poseWorkArm() {
     q.setFromEuler(f.armPivot.rotation);
-    const at = (p, out) => inRoot(out.copy(p).applyQuaternion(q).add(f.work));
+    const bend = F.bend || 0; if (bend) qe.setFromAxisAngle(X, bend); // (post-merge: Ned's javelin elbow, as dockcast.js poseArm)
+    const at = (p, out) => { out.copy(p); if (bend && p !== f.armPts.elbow) out.sub(f.armPts.elbow).applyQuaternion(qe).add(f.armPts.elbow); return inRoot(out.applyQuaternion(q).add(f.work)); };
     at(f.armPts.elbow, a); at(f.armPts.wrist, c); at(f.armPts.tip, d);
     const sh = inRoot(s.copy(f.work));
     L.place(4, sh, a, f.rA); L.place(5, a, c, f.rF); L.place(6, c, d, 0.043);

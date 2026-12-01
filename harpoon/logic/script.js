@@ -429,6 +429,18 @@ export const CASTLE_PLACE_SUBS = f({
 /** The place plate on the walk from the Caterpillar's gate to the road (the owner's review, 2026-11-19). */
 export const WALK_PLACE = 'The Wood Path';
 
+/**
+ * The controls cards' every-level words (fist-sway, 2026-11-30): key 7 draws the bare hands in every room, and the
+ * notes on E and Tab name the rooms that have them (the warden's log and the E verbs: the court, the castle and the
+ * dock). Q swaps in every room since the hands, so it carries no note. main.js sets these by textContent only; they
+ * replace the castle's own note (CASTLE_COPY.controls, kept as approved), which was true before the dock and the hands.
+ */
+export const CONTROLS_COPY = f({
+  fistKey: '7',
+  fist: 'Fists',
+  scope: '(Rose Court, Castle, Dock)',
+});
+
 /** The title's Castle button and subline (the two sentences of the forest-to-castle entry), and the controls notes. */
 export const CASTLE_COPY = f({
   button: 'Castle',

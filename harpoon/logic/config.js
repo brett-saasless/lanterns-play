@@ -30,13 +30,13 @@ const HALF = 22;
  * creature's edge) and `arc` degrees of the look takes `damage` and is pushed back `push`; the next punch
  * waits `fireInterval` from the press. Beside the halberd (90 at 2.4 m every 1.5 s) and the salt gun (34 a
  * shot five times a second) it is the weakest blow in the game. The dock's own copy is harmless (dockconfig.js):
- * no harm to people there. No ammunition: explicit zeros, as the halberd's.
+ * the punch is thrown and seen, but no one there is struck. No ammunition: explicit zeros, as the halberd's.
  */
 export const FIST = Object.freeze({
   name: 'fist',
   fist: true, // sim.js: the punch event (not the halberd's swing); hud.js: no ammunition, the plate says Fist
   melee: true, // fired by sim.js heave and swing, never tryFire
-  damage: 10, // a wick (60) takes six; a court guard (300) thirty
+  damage: 5, // minimal (the owner, 2026-11-30: "doing minimal damage"): 15% of the carbine's 34 a shot; a wick (60) takes twelve, a court guard (300) sixty
   reach: 1.2, // metres from the warden's centre to a creature's edge (a wick reaches 1.6)
   arc: 30, // half-arc, degrees either side of the look
   windup: 0.1, // the draw-back before it lands
@@ -92,10 +92,13 @@ export const CONFIG = deepFreeze({
   room: 'yard',
   encounter: 'waves', // sim.js picks the encounter stepper from this: waves.js
 
-  // sea-1-dock (R1, R2): the yard's way out is the east wall's stack, not the crater. The
-  // crater's own rules and tests stay in the code, switched off here; a test that still wants
-  // the crater names it through this field (withConfig({ wayout: 'crater' })). See wayout.js.
-  wayout: 'breach',
+  // The yard's way out (wayout.js wayoutKind). yard-split (the owner, 2026-11-30): 'split', the
+  // last foe breaks in two - one half blows the crater (down to the cave), the other the east
+  // wall's stack (through to the quay) - and both ways stay open. Kept selectable, never deleted
+  // (the owner: "save the foe only blowing open a hole to the quay, we will resuse that later"):
+  // 'breach' alone (ec2c255, sea-1-dock R1, R2) and 'crater' alone (7ab9a76, pre-sea), each held to
+  // exactly what it did by tests/yardending.test.js. Config only: no menu chooses it.
+  wayout: 'split',
 
   arena: { half: HALF, wallHeight: WALL_H, wallThickness: WALL_T },
 

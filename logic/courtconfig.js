@@ -3,7 +3,7 @@
 // the four gate creatures, stakes, pins, the pit, the hint ladder and the far end's light.
 // Positions come from courtmap.js.
 
-import { CONFIG } from './config.js';
+import { CONFIG, FIST } from './config.js';
 import { CAVE_CONFIG } from './caveconfig.js';
 import { courtSolids, mazeSolids } from './solids.js';
 import { COURT, MAZE, LOOT, PADS, TRAIL_SPACING, mazeBoxes } from './courtmap.js';
@@ -118,15 +118,17 @@ export const COURT_CONFIG = deepFreeze({
   // it is carried: weapon.js gunOf). weapons is the allow-list a checkpoint is checked against
   // (security A1). weaponOrder is the Q cycle and keys 1 to 4 (R8, R22, R23).
   weapon: BORE,
-  weapons: { bore: BORE, crossbow: CROSSBOW, halberd: HALBERD, cup: CUP },
-  weaponOrder: ['bore', 'crossbow', 'halberd', 'cup'],
+  // The bare hands (config.js FIST, every room's) head the cycle, so on Q they come after the last weapon
+  // carried and before the salt gun; key 7.
+  weapons: { bore: BORE, crossbow: CROSSBOW, halberd: HALBERD, cup: CUP, fist: FIST },
+  weaponOrder: ['fist', 'bore', 'crossbow', 'halberd', 'cup'],
   swapTime: 0.4, // a swap takes this long and cancels a reload (and a halberd's wind-up)
 
   interact: { reach: 2.3, cone: 0.8, renfieldReach: 3.2, speakReach: 7 }, // cone: cosine of the half-angle
   // A spoken line stays up lineTime, or linePerChar a character if longer, at most lineMax.
   lineTime: 4,
   linePerChar: 0.06,
-  lineMax: 10,
+  lineMax: 16, // fix round 2 (F1a): long lines stand longer (journal.js READING: 1.5 s plus 0.3 s a word); it was 10
   noticeTime: 4, // the notice line (an item's name, a narration line); the newest wins. The single source: overrides trail.js's TUNE
   loggedTime: 2, // "added to your log" after a clue card closes
 
@@ -206,7 +208,15 @@ export const COURT_CONFIG = deepFreeze({
     warnings: 5, // warnings before any lunge (R15)
     warnGap: 3, // seconds at least between them, and from the fifth to a lunge
     setback: 9, // his chair is at least this far from the glade's way in (courtmap.js)
-    eatTime: 3, // eats, then dies
+    eatTime: 3, // eats, then dies (the salad); the carrot alone takes as long to eat
+    // The bowl served with one thing in it (the owner, 2026-11-30): garlic alone, he rages and
+    // kills; carrot alone, he thanks the warden, eats, waits a beat, says his second line and
+    // kills. Both end the same way: he glares (the last lungeTell of it his usual wind-up), then
+    // pounces at pounceSpeed, past his leash, and the pounce always kills.
+    rageTell: 1.8, // the angry line to the pounce
+    dessertBeat: 1.2, // the last of the carrot to the dessert line
+    dessertTell: 2.4, // the dessert line to the pounce
+    pounceSpeed: 8, // m per s across the table: a running warden (5.5) cannot outrun it
     radius: 0.45,
     hitRadius: 0.6,
     hitY: 1.0,

@@ -10,7 +10,7 @@ import { registerCast } from './cast.js';
 import { registerBeasts } from './beasts.js';
 import { createProps } from './props.js';
 import { COURT_CONFIG } from '../logic/courtconfig.js';
-import { WAYOUT, foeFlightAt, flightApex } from '../logic/wayout.js'; // #29: the yard's last foe spins off
+import { WAYOUT, foeFlightAt, flightApex, halfScene } from '../logic/wayout.js'; // #29: the yard's last foe spins off
 
 const AMBER = new THREE.Color(PALETTE.amber);
 const FLARE = new THREE.Color(PALETTE.flare);
@@ -143,6 +143,9 @@ export function createActors(scene) {
   // #29: the yard's last foe, taken out of `dying` as the crater's scene starts: it spins off
   // through the air (logic/wayout.js foeFlightAt) and is gone as it hits. { v, heading, apex, out, trail, popped }
   let flung = null;
+  // yard-split: the split's two halves, each flown on its own flight until its own strike (halfScene).
+  // [{ v, which: 'A' | 'B', heading, apex, out, trail, popped, broke }]
+  const halves = [];
 
   // Per-type mesh lookup. A factory takes (enemy, cfg) and returns a view:
   // { g, sync(e, dt, time, eye, cfg, reduced), onEvent(ev), die(ev, cfg), updateDeath(dt, time) -> done, dispose() }.
@@ -364,6 +367,7 @@ export function createActors(scene) {
         break;
       case 'sceneStart':
         if (ev.kind === 'crater' || ev.kind === 'breach') fling(ev); // the yard round: the breach's foe careens off as the crater's does
+        else if (ev.kind === 'split') flingSplit(ev); // yard-split: the foe breaks in two, one half to the crater, one to the stack
         else if (ev.kind === 'vault' && ev.foe) {
           // the Cantor's last blast: its dying view rears and fires before it folds (fauna.js)
           const d = dying.find((x) => x.id === ev.foe.id);
@@ -393,6 +397,8 @@ export function createActors(scene) {
     for (const d of dying) removeView(d.v);
     dying.length = 0;
     if (flung) { removeView(flung.v); flung = null; }
+    for (const h of halves) removeView(h.v);
+    halves.length = 0;
     for (const v of leaving) removeView(v);
     leaving.length = 0;
     for (const v of pickupViews.values()) scene.remove(v.g);
@@ -460,6 +466,90 @@ export function createActors(scene) {
     v.coreMat.opacity = 1;
     v.shadow.visible = false;
     flung = { v, heading: v.g.rotation.y, apex: flightApex(foe, ev, lastCfg.boxes || [], ev.kind), out: {}, trail: 0, popped: false };
+  }
+
+  /**
+   * yard-split: the split's scene starts. The foe that fell is taken over as half A (as fling does)
+   * and a second view of its kind is made for half B, hidden until the break: through the beat they
+   * are one foe shuddering up, then each is half of it (a narrow shell, one arm or one or two legs)
+   * flown on its own flight. The break: a white pop of both halos and a burst of sparks (no light).
+   */
+  function flingSplit(ev) {
+    for (const h of halves) removeView(h.v);
+    halves.length = 0;
+    const foe = ev.foe;
+    if (!foe || !Number.isFinite(foe.x)) return;
+    const i = dying.findIndex((d) => d.id === foe.id && !d.v.custom);
+    const make = () => (foe.enemy === 'bellows' ? buildBellows() : buildWick());
+    const a = i >= 0 ? dying.splice(i, 1)[0].v : make();
+    const b = make();
+    const boxes = lastCfg.boxes || [];
+    for (const [v, which, site, kind] of [[a, 'A', { x: ev.x, z: ev.z }, 'crater'], [b, 'B', { x: ev.bx, z: ev.bz }, 'breach']]) {
+      v.body.position.set(0, 0, 0);
+      v.body.scale.set(1, 1, 1);
+      v.shell.opacity = 1;
+      v.coreMat.opacity = 1;
+      v.shadow.visible = false;
+      v.g.position.set(foe.x, foe.y || 0, foe.z);
+      if (which === 'B') { v.g.visible = false; v.g.rotation.y = a.g.rotation.y; }
+      halves.push({ v, which, heading: a.g.rotation.y, apex: flightApex(foe, site, boxes, kind), out: {}, trail: 0, popped: false, broke: false });
+    }
+  }
+
+  /** One half's shape once broken: a narrow shell on its own side, the other side's arm (or legs) gone. */
+  function breakHalf(h) {
+    const v = h.v;
+    const side = h.which === 'A' ? -1 : 1;
+    v.g.visible = true;
+    v.body.scale.set(0.55, 1, 1);
+    v.body.position.x = side * 0.2;
+    if (v.arms) v.arms[h.which === 'A' ? 1 : 0].visible = false;
+    const legs = v.g.children.filter((c) => c.geometry === geo.leg);
+    legs.forEach((l, k) => { l.visible = h.which === 'A' ? k < 2 : k === 2; });
+    h.broke = true;
+  }
+
+  /** A half at this frame of the split's scene: the shudder as one, the break, then its own tumbling flight. */
+  function flyHalf(sim, dt, h) {
+    const w = sim.waves;
+    const sc = w && w.scene;
+    const struck = sc && (h.which === 'A' ? sc.struckA : sc.struckB);
+    const site = w && (h.which === 'A' ? w.wayout : w.wayoutB);
+    if (!sc || sc.kind !== 'split' || struck || !site) return false;
+    const v = h.v;
+    const f = foeFlightAt(halfScene(sc, h.which), site, sc.t, h.out, h.apex);
+    const k = f.wind;
+    const SB = WAYOUT.split.beat;
+    const air = sc.t >= SB;
+    if (air && !h.broke) {
+      breakHalf(h);
+      if (h.which === 'A') sparkBurst(sc.foe.x, (sc.foe.y || 0) + 1.0, sc.foe.z, 40, 6); // the break: one burst for the two
+    }
+    const pop = air ? Math.max(0, 1 - (sc.t - SB) / 0.15) : 0; // the break's white pop, 0.15 s
+    v.coreMat.color.copy(AMBER).lerp(FLARE, Math.min(1, k * 2)).lerp(CHALK, Math.max(0, k * 2 - 1));
+    v.glow.material.color.copy(AMBER).lerp(FLARE, k).lerp(CHALK, pop);
+    v.glow.material.opacity = 0.85;
+    v.glow.scale.setScalar((v.type === 'wick' ? 2.2 : 2.6) * (1 + 0.3 * k + 0.6 * Math.min(1, f.u * 5) + 1.2 * pop));
+    v.core.scale.setScalar(1 + 0.6 * k);
+    v.shell.emissive.copy(FLARE);
+    v.shell.emissiveIntensity = 0.5 * k;
+    if (v.type === 'wick') { v.arms[0].rotation.z = -0.12 - 2.1 * k; v.arms[1].rotation.z = 0.12 + 2.1 * k; }
+    else v.tank.scale.set(1 + 0.25 * k, 0.7 + 0.28 * k, 1 + 0.25 * k);
+    v.body.rotation.x = 0;
+    FLING_Q.setFromAxisAngle(FLING_AXIS.set(f.ax, 0, f.az), f.spin);
+    FLING_Q.multiply(FLING_TWIST.setFromAxisAngle(UP, h.heading + f.twist));
+    FLING_ARM.set(0, FLING_PIVOT, 0).applyQuaternion(FLING_Q);
+    const shudder = air ? 0 : 0.035 * k;
+    v.g.position.set(
+      f.x - FLING_ARM.x + shudder * Math.sin(sc.t * 97),
+      f.y + FLING_PIVOT - FLING_ARM.y,
+      f.z - FLING_ARM.z + shudder * Math.sin(sc.t * 83 + 1),
+    );
+    v.g.quaternion.copy(FLING_Q);
+    if (air && !h.popped) { h.popped = true; if (h.which === 'A') sparkBurst(sc.foe.x, (sc.foe.y || 0) + 0.3, sc.foe.z, 16, 4.5); }
+    h.trail -= dt;
+    if (air && h.trail <= 0) { h.trail = 0.035; sparkBurst(f.x, f.y + FLING_PIVOT, f.z, 2, 1.4); }
+    return true;
   }
 
   /** The flung foe at this frame of the scene: shuddering up as its lantern overloads, then tumbling over. */
@@ -542,6 +632,7 @@ export function createActors(scene) {
     }
 
     if (flung) flyFoe(sim, dt);
+    for (let i = halves.length - 1; i >= 0; i--) if (!flyHalf(sim, dt, halves[i])) { removeView(halves[i].v); halves.splice(i, 1); }
 
     // Death: core dark, drop, flatten, fade in 0.5 s.
     for (let i = dying.length - 1; i >= 0; i--) {

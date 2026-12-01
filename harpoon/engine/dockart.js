@@ -252,7 +252,7 @@ export const MOTION = Object.freeze({
   ironFlight: Object.freeze({ label: 'Iron in flight', target: 30, unit: 'm/s', exact: true }),
   ironHaul: Object.freeze({ label: 'Iron hauled home', target: 1.2, unit: 's', exact: true }),
   barrelBob: Object.freeze({ label: 'Barrel bob and drift', target: 0.08, unit: 'm/2.4s', exact: true }),
-  nedWindup: Object.freeze({ label: "Ned's wind-up", target: 0.4, unit: 's', tolerancePct: 15 }),
+  nedWindup: Object.freeze({ label: "Ned's wind-up", target: 0.6, unit: 's', tolerancePct: 15 }), // (post-merge: the javelin's raise and draw-back, the logic's whole 'wind' step; it was 0.4)
   breachTiming: Object.freeze({ label: 'Breach', target: 5.75, unit: 's total', exact: true }),
   castOff: Object.freeze({ label: 'Cast-off', target: 9, unit: 's', exact: true }),
   tavernHeadTurn: Object.freeze({ label: 'Heads turning in the tavern', target: 120, unit: 'deg/s max', tolerancePct: 15 }),
@@ -263,7 +263,7 @@ export const MOTION = Object.freeze({
   elijahPointDown: Object.freeze({ label: "Elijah's arm lowers", target: 0.7, unit: 's', tolerancePct: 15 }),
   pelegPush: Object.freeze({ label: "Peleg pushes the paper", target: 0.8, unit: 's', tolerancePct: 15 }),
   nedNod: Object.freeze({ label: "Ned's nod", target: 0.5, unit: 's', tolerancePct: 15 }),
-  throwArm: Object.freeze({ label: "Ned's throwing arm", target: 0.25, unit: 's', tolerancePct: 15 }),
+  throwArm: Object.freeze({ label: "Ned's throwing arm", target: 0.42, unit: 's', tolerancePct: 15 }), // (post-merge: the whip to the release, 0.12, and the follow-through; it was 0.25)
   queequegWalk: Object.freeze({ label: "Queequeg's walk", target: 3.2, unit: 'm/s (logic)', exact: true }),
   queequegArm: Object.freeze({ label: "Queequeg's harpoon arm", target: 0.6, unit: 's', tolerancePct: 15 }),
   swellCrest: Object.freeze({ label: 'Swell crest', target: 2.3, unit: 'm/s', tolerancePct: 15 }),
@@ -313,9 +313,14 @@ const OUTDOOR_ZONES = Object.freeze(['quay', 'pier', 'underPier', 'deck']);
 
 /**
  * Per-layer gain (0..1) for `zone` ('quay'|'pier'|'underPier'|'deck'|'tavern') and `hush` (0 full
- * murmur, 1 hushed). The murmur is scaled by one minus hush; the fire, clock and sign are always
- * on in the tavern (it is never silent) and are not scaled by hush at all.
+ * murmur, 1 hushed). The murmur is scaled by one minus hush; the fire, the sign and the clock are
+ * always on in the tavern (it is never silent) and are not scaled by hush at all.
+ * The tavern-sound round (the owner, 2026-11-30: "reduce the murmur ... turn down the ticking"):
+ * the murmur is nine voices now (murmur.js), at half the old murmur's loudness (MURMUR_LEVEL); the
+ * clock's tick has its own layer (it shared fireClockSign's 0.4), turned down to TICK_LEVEL.
  */
+export const MURMUR_LEVEL = 0.36; // was 0.6 (three noise voices): measured offline, the nine voices at 0.36 are 6 dB (half) under the old murmur's RMS
+export const TICK_LEVEL = 0.15; // was 0.4 (shared with the fire and the sign)
 export function bedGains(zone, hush = 0) {
   const h = clamp01(Number.isFinite(hush) ? hush : 0);
   const outdoor = OUTDOOR_ZONES.includes(zone);
@@ -324,8 +329,9 @@ export function bedGains(zone, hush = 0) {
     rigging: zone === 'quay' || zone === 'deck' ? 0.35 : 0,
     gulls: outdoor && zone !== 'underPier' ? 0.3 : 0,
     bellBuoy: outdoor ? 0.15 : 0,
-    murmur: zone === 'tavern' ? 0.6 * (1 - h) : 0,
-    fireClockSign: zone === 'tavern' ? 0.4 : 0,
+    murmur: zone === 'tavern' ? MURMUR_LEVEL * (1 - h) : 0,
+    fireSign: zone === 'tavern' ? 0.4 : 0,
+    clock: zone === 'tavern' ? TICK_LEVEL : 0,
   });
 }
 
@@ -481,7 +487,11 @@ export const CAST = Object.freeze({
  * (its record shows at round start), so the arm always plays the full wind-up first and the throw follows it; a record
  * that arrives while the arm is already cocked throws at once.
  */
-export const CAST_ARM = Object.freeze({ elijahUpS: 0.5, elijahDownS: 0.7, nedWindS: 0.4, nedThrowS: 0.25, nedRecoverS: 0.4 });
+// post-merge (the owner, 2026-11-30 about 23:15 PST: "ned should have an overhead throw like a javelin, not an underhanded
+// toss"): his wind is the logic's whole 0.6 s 'wind' step, a raise (nedRaiseS) and a draw-back (the rest); his throw is the
+// whip to the release (nedReleaseS, the logic's 0.12 s 'throw' step: the iron leaves the hand there) and the follow-through
+// down and across his body (to nedThrowS); then the ease back to rest. It was a 0.4 s wind, a 0.25 s sweep, a 0.4 s ease.
+export const CAST_ARM = Object.freeze({ elijahUpS: 0.5, elijahDownS: 0.7, nedWindS: 0.6, nedRaiseS: 0.25, nedReleaseS: 0.12, nedThrowS: 0.42, nedRecoverS: 0.45 });
 
 /** The three cast timings dockcast.js times itself (seconds): the smoke's motion table reads these, so the table and the figures cannot drift apart. */
 export const CAST_TIMING = Object.freeze({ pelegPushS: 0.8, nedNodS: 0.5, queequegArmS: 0.6 });
@@ -518,14 +528,64 @@ export function nedArmStep(s, dt, ev = {}) {
 }
 
 const _sm = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3 - 2 * t); };
-/** The arm's pitch about the shoulder, radians: rest -0.2, cocked back to -1.4, thrown forward to +1.1. Negative is back. */
+const _lerpPose = (a, b, k) => { const o = {}; for (const key of Object.keys(a)) o[key] = a[key] + (b[key] - a[key]) * k; return o; };
+
+/**
+ * post-merge (item 6): Ned's overhead javelin throw, as key poses. theta: the working arm's pitch about the shoulder (the
+ * pivot's x; 0 hangs, negative swings it back and up; carried on past -pi it comes over the top and forward), across: its
+ * turn across the body (y), abduct: how far it is held out from the head (z, negative out), bend: the elbow (the forearm's
+ * pitch on the upper arm, positive folds it), iron: the iron's own pitch in his frame (0 level, point forward; positive
+ * point up), sway: his weight, metres back (+) or forward (-) of his stand, the step.
+ * raised: the iron up beside his head, the upper arm up and back with the elbow high, the hand behind his ear;
+ * drawn: the arm drawn back and long, the hand at shoulder height behind him, his weight on the back foot;
+ * release: the arm over the top, 31 degrees forward of upright, straight, the hand above his head, his weight stepping through
+ * (the iron's pitch here is the flight's own, set by the caller); through: down and across his body, past his front foot.
+ */
+export const NED_POSES = Object.freeze({
+  rest: Object.freeze({ theta: -0.2, across: 0, abduct: 0, bend: 0, iron: 0, sway: 0 }),
+  raised: Object.freeze({ theta: -2.75, across: 0, abduct: -0.3, bend: 0.7, iron: 0.1, sway: 0.05 }),
+  drawn: Object.freeze({ theta: -2.15, across: 0, abduct: -0.25, bend: 0.3, iron: 0.15, sway: 0.14 }),
+  release: Object.freeze({ theta: -Math.PI - 0.55, across: 0.1, abduct: -0.2, bend: 0, iron: 0, sway: -0.12 }),
+  through: Object.freeze({ theta: -2 * Math.PI + 0.6, across: 0.55, abduct: 0, bend: 0.25, iron: -0.6, sway: -0.2 }),
+});
+
+/** Ned's pose for the arm state `s` (nedArmStep's), with the iron at the release pitched `releasePitch` (the flight's own). */
+export function nedThrowPose(s, releasePitch = 0) {
+  const P = NED_POSES; const A = CAST_ARM; const rel = { ...P.release, iron: releasePitch };
+  if (s.windT >= 0) {
+    if (s.windT < A.nedRaiseS) return _lerpPose(P.rest, P.raised, _sm(s.windT / A.nedRaiseS));
+    return _lerpPose(P.raised, P.drawn, _sm((s.windT - A.nedRaiseS) / (A.nedWindS - A.nedRaiseS)));
+  }
+  if (s.cocked) return { ...P.drawn };
+  if (s.throwT >= 0) {
+    if (s.throwT < A.nedReleaseS) { const k = s.throwT / A.nedReleaseS; return _lerpPose(P.drawn, rel, k * k); } // the whip: gathering speed, fastest at the release
+    const k = (s.throwT - A.nedReleaseS) / (A.nedThrowS - A.nedReleaseS); return _lerpPose(rel, P.through, 1 - (1 - k) * (1 - k)); // the follow-through: easing out
+  }
+  if (s.recT >= 0) { const home = { ...P.rest, theta: P.rest.theta - 2 * Math.PI }; return _lerpPose(P.through, home, _sm(s.recT / A.nedRecoverS)); } // (one full turn on: the same rest)
+  return { ...P.rest };
+}
+
+/** The arm's pitch about the shoulder, radians (nedThrowPose's theta): rest -0.2, drawn back -2.15, over the top at the release. Negative is back. */
 export function nedArmAngle(s) {
-  const REST = -0.2; const BACK = -1.4; const FWD = 1.1;
-  if (s.throwT >= 0) return BACK + _sm(s.throwT / CAST_ARM.nedThrowS) * (FWD - BACK);
-  if (s.recT >= 0) return FWD + _sm(s.recT / CAST_ARM.nedRecoverS) * (REST - FWD);
-  if (s.windT >= 0) return REST + _sm(s.windT / CAST_ARM.nedWindS) * (BACK - REST);
-  if (s.cocked) return BACK;
-  return REST;
+  return nedThrowPose(s).theta;
+}
+
+/**
+ * post-merge (item 6): where Ned's hand (the iron's grip) is in his own frame (facing -z, feet at y 0, +x to his left)
+ * for a pose: the shoulder `rig.work`, the arm's points as dockcast.js keeps them in the shoulder's unrotated space (rig.elbow,
+ * rig.grip), the elbow's bend about x, then the pivot's Euler (x theta, y across, z abduct, three's XYZ), then the sway.
+ * NED_RIG is his figure's own numbers (dockcast.js figure(): h 1.88, build 1.3), so the logic's release point can be checked.
+ */
+export const NED_RIG = Object.freeze({ work: Object.freeze([-0.282, 1.4943, 0]), elbow: Object.freeze([0, -0.31 * (1.88 / 1.8), 0.02]), grip: Object.freeze([0.005, -0.64 * (1.88 / 1.8) - 0.012, -0.12 + 0.03]), rest: -0.2 });
+export function nedHandAt(pose, rig = NED_RIG) {
+  const rx = (v, a) => [v[0], v[1] * Math.cos(a) - v[2] * Math.sin(a), v[1] * Math.sin(a) + v[2] * Math.cos(a)];
+  const ry = (v, a) => [v[0] * Math.cos(a) + v[2] * Math.sin(a), v[1], -v[0] * Math.sin(a) + v[2] * Math.cos(a)];
+  const rz = (v, a) => [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a), v[2]];
+  const local = (p) => rx(p, -rig.rest); // the spec's points are authored at the rest pitch (dockcast.js: applyQuaternion(inv))
+  const e = local(rig.elbow); const g = local(rig.grip);
+  const bent = rx([g[0] - e[0], g[1] - e[1], g[2] - e[2]], pose.bend); const hand = [e[0] + bent[0], e[1] + bent[1], e[2] + bent[2]];
+  const w = rx(ry(rz(hand, pose.abduct), pose.across), pose.theta);
+  return { x: rig.work[0] + w[0], y: rig.work[1] + w[1], z: rig.work[2] + w[2] + pose.sway };
 }
 
 /** UI direction, Water and foam: two crossing sines of 0.03 m each. */
@@ -1144,7 +1204,9 @@ export const ATMO = Object.freeze({
     inn: Object.freeze({ phone: Object.freeze([21.9, 24.9]), desktop: Object.freeze([30, 34]) }),
     // the ship round: the quay's cut setts (and the black joint under them) give way to the flat cobble plane that already lies under
     // them once the eye is this far from the quay's edge: from the forecastle, 28 m off and more, a sett is under two pixels. Fixed: the fog does not move it.
-    setts: Object.freeze({ phone: Object.freeze([16, 20]), desktop: Object.freeze([26, 30]) }),
+    // post-merge (item 2, the phone's 90k deck cap, not raised): on the phone they give way from 9 m (gone by 11.5; it was 16 to 20). From the
+    // main deck's rail the quay's edge is 12 m off; at 844x390 a 0.1 m sett there spans about 3 px, its relief under one.
+    setts: Object.freeze({ phone: Object.freeze([9, 11.5]), desktop: Object.freeze([26, 30]) }),
   }),
 });
 

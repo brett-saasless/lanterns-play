@@ -24,9 +24,9 @@
 import * as THREE from 'three';
 import { skin, head, limbs, cloth, merge, tint, count, breathe, noise, materials } from './sculpt.js';
 import { PLACES, POOP_Y } from '../logic/dockmap.js';
-import { CAST, CAST_TIMING, BAR, dockTier, elijahArmStep, newNedArm, nedArmStep, nedArmAngle, headTurnStep } from './dockart.js';
+import { CAST, CAST_TIMING, BAR, dockTier, elijahArmStep, newNedArm, nedArmStep, nedArmAngle, nedThrowPose, headTurnStep } from './dockart.js';
 import { ironGeometry } from './harpoonview.js';
-import { barrelAt } from '../logic/contest.js'; // (contest-ned) Ned faces the round's cask on his turn
+import { barrelAt, nedFlightAt } from '../logic/contest.js'; // (contest-ned) Ned faces the round's cask on his turn
 import { castWalker, walkLimbs } from './castrig.js'; // queequeg-walk: his jointed legs and his walk
 
 const D2R = Math.PI / 180;
@@ -76,7 +76,7 @@ const SPECS = {
   },
   ned: {
     seed: 23, h: CAST.ned.h, build: 1.3, stoop: 0, coat: 0x3b2a1e, coat2: 0x2e2118, trousers: 0x2a2018, skin: SKIN, hair: LAMP, collar: 0x3b2a1e,
-    hat: 'knit', beard: 'short', bareForearms: true, seaBoots: true, skirts: { length: 0.16, flare: 0.08, tatter: 0 },
+    hat: 'knit', beard: 'short', bareForearms: true, seaBoots: true, walk: true, skirts: { length: 0.16, flare: 0.08, tatter: 0 }, // (post-merge, item 7: walk, castrig.js's jointed legs: he walks aboard)
     face: { skull: { wide: 1.0, chin: 0.08, cheek: 0.06 } },
     arm: { rest: [-0.2, 0, 0], elbow: [0, -0.31, 0.02], wrist: [0, -0.56, -0.08], tip: [0, -0.64, -0.12] },
   },
@@ -338,6 +338,11 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
     held.push(g);
   }
   const prop = held.length ? new THREE.Mesh(merge(held), mat) : null;
+  let gripLocal = null;
+  if (prop && name === 'ned') { // post-merge (item 6): his iron turns about his grip, so its pitch is its own through the javelin throw (dockcast update)
+    gripLocal = V(spec.arm.tip[0] + 0.005, spec.arm.tip[1] * s - 0.012, spec.arm.tip[2] + 0.03).applyQuaternion(inv);
+    prop.geometry.translate(-gripLocal.x, -gripLocal.y, -gripLocal.z); prop.position.copy(gripLocal);
+  }
 
   const root = new THREE.Group(); root.name = `cast:${name}`;
   const inner = new THREE.Group(); root.add(inner);
@@ -350,7 +355,7 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
   for (const m of [torsoMesh, coat.mesh, hd.skull, hd.jaw, hd.features]) if (m) { m.castShadow = false; m.frustumCulled = true; m.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), reachR + top); }
   arms.mesh.castShadow = false; arms.mesh.frustumCulled = true; arms.mesh.boundingSphere = ball();
   if (prop) { prop.castShadow = false; prop.frustumCulled = true; prop.geometry.boundingSphere = new THREE.Sphere(V(0, 0, 0), 3.2); }
-  return { root, inner, torsoMesh, hd, headPivot, arms, coat, prop, armPivot, armPts, work, eyeY: joint + c, R, rA, rF, hangPts, hangInkN: hangInk ? hangInk.attributes.position.count : 0 };
+  return { root, inner, torsoMesh, hd, headPivot, arms, coat, prop, gripLocal, armPivot, armPts, work, eyeY: joint + c, R, rA, rF, hangPts, hangInkN: hangInk ? hangInk.attributes.position.count : 0 };
 }
 
 /**
@@ -359,6 +364,22 @@ function figure(name, spec, mat, phone, faceMat, glossMat) {
  * He has thrown his iron from its release until the warden's strike: his hand is empty while the warden throws.
  */
 const NED_TURN_RATE = 6;
+const _bq2 = new THREE.Quaternion();
+/**
+ * post-merge (item 6): the pitch Ned's iron leaves his hand at (its point along the flight, contest.nedFlightAt's first
+ * velocity): the logic's own flight once it is set, and before that the same arc to where the round's cask will be.
+ */
+function nedReleasePitch(sim, turn) {
+  if (!turn || !sim || !sim.cfg || !sim.cfg.contest) return 0;
+  let f = turn.flight;
+  if (!f) {
+    const N = sim.cfg.contest.ned; const T = N.flight[turn.round] || N.flight[N.flight.length - 1];
+    const to = barrelAt(turn.round, (sim.time || 0) + T, sim.cfg);
+    f = { from: { x: PLACES.nedStand.x, y: N.handY, z: PLACES.nedStand.z }, to, T, g: N.gravity };
+  }
+  const v = nedFlightAt(f, 0);
+  return Math.atan2(v.vy, Math.hypot(v.vx, v.vz));
+}
 function nedFaces(F, w, sim, dt) {
   const turn = w.nedTurn; let want = F.seat.yaw;
   if (turn && sim.cfg && sim.cfg.contest) {
@@ -372,9 +393,12 @@ function nedFaces(F, w, sim, dt) {
 
 const _q = new THREE.Quaternion(); const _a = V(); const _b = V(); const _c = V(); const _d = V(); const _e = V();
 /** Lays the working arm's four segments (and Elijah's forefinger) where the pivot's rotation puts them. */
+const _bq = new THREE.Quaternion(); const _bx = V(1, 0, 0); const _bv = V();
 function poseArm(F) {
   const f = F.f; _q.setFromEuler(f.armPivot.rotation);
-  const at = (p, out) => out.copy(p).applyQuaternion(_q).add(f.work);
+  // post-merge (item 6): the elbow's bend (F.bend, about x): the forearm's points turn about the elbow before the pivot's turn
+  const bend = F.bend || 0; if (bend) _bq.setFromAxisAngle(_bx, bend);
+  const at = (p, out) => { out.copy(p); if (bend && p !== f.armPts.elbow) out.sub(f.armPts.elbow).applyQuaternion(_bq).add(f.armPts.elbow); return out.applyQuaternion(_q).add(f.work); };
   at(f.armPts.elbow, _a); at(f.armPts.wrist, _b); at(f.armPts.tip, _c);
   f.arms.place(4, f.work, _a, f.rA); f.arms.place(5, _a, _b, f.rF); f.arms.place(6, _b, _c, 0.043);
   f.arms.place(7, _d.copy(_b).lerp(_c, 0.2), at(f.armPts.thumb, _e), 0.017);
@@ -426,11 +450,23 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
     for (const [name, F] of Object.entries(figs)) {
       // where Queequeg is: the logic walks him (3.2 m/s, 2.2 m behind) and castrig.js's gait walks his legs there, on the
       // floor under him; standing, he turns his body on the spot to the warden or to what he looks toward. The others stand where PLACES puts them
-      if (F.walker) {
-        const m = w.mate; const tgt = m ? (F.dist <= reach ? pl : m.lookAt) : null;
-        F.walker.follow(m || F.seat, dt, tgt ? Math.atan2(-(tgt.x - F.root.position.x), -(tgt.z - F.root.position.z)) : null);
+      if (F.walker && name === 'queequeg') {
+        const m = w.mate; const aboardNow = !!w.crew; const tgt = m && !aboardNow ? (F.dist <= reach ? pl : m.lookAt) : null;
+        const face = aboardNow && w.crew.queequeg.state === 'station' ? w.crew.queequeg.station.yaw : tgt ? Math.atan2(-(tgt.x - F.root.position.x), -(tgt.z - F.root.position.z)) : null;
+        F.walker.follow(m ? { x: m.x, z: m.z, speed: m.speed } : F.seat, dt, face);
       }
-      if (name === 'ned') nedFaces(F, w, sim, dt);
+      if (name === 'ned') {
+        // post-merge (item 7): aboard-bound and aboard, he walks the logic's way (waves.crew.ned) on his own legs and keeps his
+        // station; ashore he stands at his post and turns for his throws (nedFaces), his feet stepping round under him
+        if (w.crew) {
+          const c = w.crew.ned; F.walker.follow({ x: c.x, z: c.z, speed: c.speed }, dt, c.state === 'station' ? c.station.yaw : null);
+          if (F.f.prop) F.f.prop.visible = true; // his own iron, carried aboard
+        } else {
+          if (F.walker) F.walker.follow(F.seat, dt, null);
+          nedFaces(F, w, sim, dt);
+          if (F.walker) F.walker.walker.heading = F.yaw;
+        }
+      }
       F.root.rotation.y = F.yaw;
       const dx = pl.x - F.root.position.x; const dz = pl.z - F.root.position.z;
       F.dist = Math.hypot(dx, dz);
@@ -466,7 +502,17 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
         if (ph !== F.round) { F.round = ph; if (turn && turn.phase === 'wind') ev.roundStart = true; if (turn && turn.phase === 'throw') ev.thrown = true; }
         if (speaking && line.key === 'ned2' && F.nodT < 0) F.nodT = 0;
         nedArmStep(F.arm, dt, ev);
-        F.armPivot.rotation.x = nedArmAngle(F.arm);
+        if (globalThis.__smokeNedArm) Object.assign(F.arm, globalThis.__smokeNedArm); // (harness only: the smoke's javelin strip holds the arm at a pose)
+        // post-merge (item 6, the owner: "an overhead throw like a javelin"): the whole pose, the iron's pitch at the release
+        // the flight's own, the elbow, the arm across and out, and his weight back and stepping through
+        const pose = nedThrowPose(F.arm, nedReleasePitch(sim, turn));
+        F.armPivot.rotation.set(nedArmAngle(F.arm), pose.across, pose.abduct); F.bend = pose.bend; F.sway = pose.sway; F.f.inner.position.z = pose.sway; F.pose = pose; // (nedArmAngle is the pose's theta)
+        if (F.f.prop && F.f.gripLocal) {
+          const g = F.f.gripLocal; F.f.prop.position.copy(g);
+          if (pose.bend) F.f.prop.position.sub(F.f.armPts.elbow).applyQuaternion(_bq.setFromAxisAngle(_bx, pose.bend)).add(F.f.armPts.elbow);
+          _q.setFromEuler(F.armPivot.rotation).invert(); // the iron's own pitch in his frame, whatever the arm's: inverse(pivot) * pitch * rest
+          F.f.prop.quaternion.copy(_q).multiply(_bq.setFromAxisAngle(_bx, pose.iron)).multiply(_bq2.setFromAxisAngle(_bx, F.spec.arm.rest[0]));
+        }
         if (F.nodT >= 0) { F.nodT += dt; F.headPivot.rotation.x = Math.sin(Math.min(1, F.nodT / CAST_TIMING.nedNodS) * Math.PI) * 0.25; if (F.nodT > CAST_TIMING.nedNodS) F.nodT = -1; } else F.headPivot.rotation.x = 0;
       } else if (name === 'queequeg') {
         const looking = !F.moving && w.mate && w.mate.lookAt;
@@ -486,6 +532,7 @@ export function buildCast(parent, { tier = null, figureMat = null, faceMat = nul
       o[`${n}_x`] = F.root.position.x; o[`${n}_z`] = F.root.position.z; o[`${n}_y`] = F.root.position.y; o[`${n}_yaw`] = F.yaw;
       o[`${n}_eye`] = F.root.position.y + F.f.eyeY; o[`${n}_headDeg`] = F.headDeg; o[`${n}_arm`] = F.armPivot.rotation.x;
       o[`${n}_tris`] = F.n.triangles; o[`${n}_meshes`] = F.n.meshes; // sea-3 R24: sculpt.js count, against BAR.figure
+      if (n === 'ned' && F.f.prop && F.f.gripLocal) { F.root.updateWorldMatrix(true, true); _a.setFromMatrixPosition(F.f.prop.matrixWorld); o.ned_handX = _a.x; o.ned_handY = _a.y; o.ned_handZ = _a.z; if (F.pose) { o.ned_theta = F.pose.theta; o.ned_iron = F.pose.iron; o.ned_sway = F.pose.sway; } } // post-merge (item 6): his grip, in the world
       if (F.walker) for (const [k, v] of Object.entries(F.walker.probe())) o[`${n}_walk_${k}`] = v; // queequeg-walk: his gait, for the harness
     }
     if (figs.queequeg) { // sea-3 R24: where his iron stands and how far its head clears his hat (the pass reads the far still there)

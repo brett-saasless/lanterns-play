@@ -10,7 +10,34 @@ import { CAVE_CONFIG } from './logic/caveconfig.js';
 import { COURT_CONFIG } from './logic/courtconfig.js';
 import { COURT } from './logic/courtmap.js';
 import { restoreCheckpoint } from './logic/trail.js';
-import { COPY, CASTLE_COPY, DOCK_COPY } from './logic/script.js';
+import { COPY, CASTLE_COPY, DOCK_COPY, CONTROLS_COPY } from './logic/script.js';
+
+/**
+ * fist-sway: the controls cards (the title's and the pause card's, index.html) made true for every room, by
+ * textContent and createElement only: key 7 (the bare hands, every room's) after Q; Q shown in every room with no
+ * note (it swaps in every room since the hands); the notes on E and Tab name the rooms that have them. Run at boot
+ * and again when the castle loads; a second run adds nothing.
+ */
+function seatControlsCards() {
+  for (const dl of document.querySelectorAll('dl.controls')) {
+    const dts = [...dl.querySelectorAll('dt')];
+    const q = dts.find((d) => d.textContent.trim() === 'Q');
+    if (!q || !q.nextElementSibling) continue;
+    q.classList.remove('courtkeys');
+    q.nextElementSibling.classList.remove('courtkeys');
+    if (!dts.some((d) => d.textContent.trim() === CONTROLS_COPY.fistKey)) {
+      const dt = document.createElement('dt');
+      dt.textContent = CONTROLS_COPY.fistKey;
+      const dd = document.createElement('dd');
+      dd.textContent = CONTROLS_COPY.fist;
+      q.nextElementSibling.after(dt, dd);
+    }
+  }
+  for (const n of document.querySelectorAll('.castlenote')) {
+    const key = n.parentElement && n.parentElement.previousElementSibling ? n.parentElement.previousElementSibling.textContent.trim() : '';
+    n.textContent = key === 'Q' ? '' : CONTROLS_COPY.scope;
+  }
+}
 import { DOCK_CONFIG } from './logic/dockconfig.js'; // sea-1-dock: the fifth room (pure data, unlike the castle's dynamic-imported rules - dock.js's own logic is statically wired into sim.js already)
 import { arrive as dockArrive } from './logic/dock.js'; // sea-1-dock R6: seats the slung carbine (seatTitle) on a fresh deploy and on the yard's journey in, the way keepRules.keep.arrive seats the castle's carry
 import { NEXT, ENDS, PASSAGE, carryOf, seatCarry, passageOf, poseOf } from './logic/journey.js'; // issue #29: one continuous journey
@@ -668,7 +695,7 @@ async function boot() {
     castleViews = await loadCastleViews(cfg);
     roomBtns.castle = document.getElementById('deploy-castle');
     roomBtns.castle.textContent = CASTLE_COPY.button; // words by textContent only
-    for (const n of document.querySelectorAll('.castlenote')) n.textContent = CASTLE_COPY.controls;
+    seatControlsCards(); // (fist-sway: the every-level notes, not the castle's own: true in every room)
     bindRoomBtn('castle', roomBtns.castle);
     roomBtns.castle.disabled = false;
     const roadBtn = document.getElementById('deploy-road'); // the Road start: the castle's run from the road's foot
@@ -1051,8 +1078,8 @@ async function boot() {
       const way = passageOf(sim); // #29: the crater's dark, the shaft's light, as the warden goes through
       if (way) {
         handover.fade(coverOf(null, way), way.cover != null ? way.cover : way.k * way.k); // the rubble's: a touch walking on, then the follow's fade
-        if (way.done && NEXT[runRoom]) {
-          const to = NEXT[runRoom];
+        if (way.done && (way.to || NEXT[runRoom])) {
+          const to = way.to || NEXT[runRoom]; // yard-split: the way walked through says where (journey.js WAY_TO): the crater to the cave, the breach to the quay
           // sea-1-dock: loadDock failing hides the Dock button; a yard won without it still
           // brings the wall down and ends on the shipped won card, with the hint saying so.
           if (!ROOMS[to]) { finish('WON'); hud.hint(DOCK_COPY.loadFailure); }
@@ -1176,6 +1203,7 @@ async function boot() {
     }),
   });
 
+  seatControlsCards();
   setState('TITLE');
   requestAnimationFrame(frame);
   loadCastle().catch((err) => console.error(err)); // not awaited: the title is up and the other three rooms are ready now

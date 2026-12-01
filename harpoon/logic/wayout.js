@@ -23,6 +23,17 @@
 // E, Enter, Space or a fresh click skips it (as the bloom scene's). Whatever is held as it ends
 // counts for nothing until it is let go (sim.waves.latch, security A6). Nothing here hurts anyone:
 // this file imports no damage path and has no damage number (tests/wayout.test.js).
+//
+// The split (yard-split, the owner, 2026-11-30: "when the last foe is killed in the Yard, it splits
+// in two and one careens and spirals aeay and that half blows a hole in the floor to get to the
+// cave, and the othe half spirals and careens into the wall and blows open the pathway to the
+// quay"): config.js wayout 'split' (the shipped default). One scene of kind 'split': the foe
+// shudders over the crater's own beat, breaks in two, half A flies the crater's own flight into the
+// concrete (the crater, its site searched by the same rules and kept clear of the breach) and half
+// B a longer, spiralling one into the east wall's stack (the breach, at its fixed place). Both ways
+// stay open: sim.waves.wayout is the crater (its rubble path, journey.js), sim.waves.wayoutB the
+// breach. 'breach' alone (ec2c255, the harbour build) and 'crater' alone (7ab9a76, pre-sea) stay
+// selectable in config (tests/yardending.test.js holds each to exactly what it did).
 
 import { makeRng } from './rng.js';
 import { caveField, spaceIndexAt, ceilingAt, isOpen, SPACE_DEFS, BOUNDS } from './cavemap.js';
@@ -89,6 +100,23 @@ export const WAYOUT = f({
     home: 1.0, // seconds the view takes to come home, facing the gap (CS-1)
     length: 5.75, // beat + flight + dust + home
   }),
+  // yard-split: one foe, two halves. A strikes first (the crater, at the crater's own 1.75 s), B
+  // 0.8 s later (the breach, at 2.55 s): the view has the crater's blast in frame, then turns to
+  // the wall for B's last half second. B's flight is the longer and spirals round its own line.
+  split: f({
+    beat: 0.6, // the foe shudders as one (the yard's own beat), then breaks in two
+    flyA: 1.15, // half A's flight into the concrete (the yard's own fly): strikes at 1.75 s
+    flyB: 1.95, // half B's into the stack: strikes at 2.55 s, 0.8 s after A
+    spiral: 0.9, // metres B's corkscrew swings off its line at the widest (mid-flight; none at either end)
+    turns: 2, // turns of B's corkscrew over its flight
+    hold: 1.6, // seconds the view holds on both ways after B strikes (the stack's pieces land by 1.15 s)
+    home: 1.0, // seconds the view takes to come home (CS-1)
+    length: 5.15, // beat + flyB + hold + home
+    keep: 7, // metres in from the east wall's line the crater (and its rubble's corridor) keeps clear of the gap's approach
+    side: 1.5, // and this much more either side of the gap's own half width
+    cone: 60, // degrees: of the crater's sites, those within this of the gap's bearing from the warden are drawn first (both in one frame)
+    both: 70, // degrees: the warden turns home to between the two when they lie within this of each other (else to the crater)
+  }),
 });
 
 const NAVE = SPACE_DEFS.findIndex((s) => s.name === 'nave');
@@ -99,8 +127,72 @@ const NAVE = SPACE_DEFS.findIndex((s) => s.name === 'nave');
  * every other room's kind is fixed.
  */
 export function wayoutKind(room, cfg) {
-  if (room === 'yard') return cfg && cfg.wayout === 'breach' ? 'breach' : 'crater';
+  if (room === 'yard') return cfg && (cfg.wayout === 'breach' || cfg.wayout === 'split') ? cfg.wayout : 'crater';
   return room === 'cave' ? 'vault' : null;
+}
+
+/** The kind of the room's first kept way out (sim.waves.wayout): the split keeps the crater there (and the breach in wayoutB). */
+export function keptKind(room, cfg) {
+  const k = wayoutKind(room, cfg);
+  return k === 'split' ? 'crater' : k;
+}
+
+/** The kept way out of this kind in a run's waves (wayout, or the split's second, wayoutB), or null. */
+export function wayOf(w, kind) {
+  if (!w) return null;
+  if (w.wayout && w.wayout.kind === kind) return w.wayout;
+  if (w.wayoutB && w.wayoutB.kind === kind) return w.wayoutB;
+  return null;
+}
+
+/** Seconds into a split scene at which half A strikes the concrete, and half B the stack. */
+export const SPLIT_A = WAYOUT.split.beat + WAYOUT.split.flyA;
+export const SPLIT_B = WAYOUT.split.beat + WAYOUT.split.flyB;
+
+/**
+ * The split's crater search: the yard's config with the gap's approach (the stack's place and
+ * WAYOUT.split.keep metres in from the wall, its half width and `side` more either side) standing
+ * as one more box, so the crater, its rim and its rubble's whole corridor keep off it by the
+ * crater's own rules (yardOpen, laneClear). Never drawn, never collided with: the search's alone.
+ */
+export function splitSearchCfg(cfg) {
+  const S = WAYOUT.split;
+  const b = breachSite(cfg);
+  const half = b.r + S.side;
+  const keep = { kind: 'keep', minX: b.x - S.keep, maxX: b.x, minZ: b.z - half, maxZ: b.z + half, minY: 0, maxY: 0 };
+  return { ...cfg, boxes: [...cfg.boxes, keep] };
+}
+
+/** True when `p` lies within WAYOUT.split.cone degrees of the gap's bearing, seen from the warden. */
+function nearGapBearing(cfg, warden) {
+  const b = breachSite(cfg);
+  const gx = b.x - warden.x; const gz = b.z - warden.z;
+  const cos = Math.cos((WAYOUT.split.cone * Math.PI) / 180);
+  return (p) => {
+    const px = p.x - warden.x; const pz = p.z - warden.z;
+    return (px * gx + pz * gz) / ((Math.hypot(px, pz) * Math.hypot(gx, gz)) || 1) >= cos;
+  };
+}
+
+/** The split's crater site: the crater's rules, clear of the gap's approach, drawn first within the cone. */
+export function splitSite(cfg, seed, warden) {
+  return siteFor('yard', splitSearchCfg(cfg), seed, warden, undefined, null, nearGapBearing(cfg, warden));
+}
+
+/** The split's two halves as scenes foeFlightAt flies (cached per scene; nothing stored in the sim). */
+const HALVES = new WeakMap();
+export function halfScene(scene, which) {
+  let h = HALVES.get(scene);
+  if (!h || h.foe !== scene.foe) {
+    const S = WAYOUT.split;
+    h = {
+      foe: scene.foe,
+      A: { kind: 'crater', foe: scene.foe, fly: S.flyA, spinSign: 1 },
+      B: { kind: 'breach', foe: scene.foe, fly: S.flyB, spinSign: -1, spiral: S.spiral, turns: S.turns },
+    };
+    HALVES.set(scene, h);
+  }
+  return h[which];
 }
 
 /** Distance from (x, z) to an axis-aligned rect { minX, maxX, minZ, maxZ } (0 inside it). */
@@ -267,7 +359,7 @@ export function laneFor(room, cfg, site, warden, boxes = cfg.boxes, body = null,
  * it fell (the Cantor's folded body): the shaft, its heap and its lane keep off it (review 3); null
  * for none (the yard's foe flies into the crater).
  */
-export function siteFor(room, cfg, seed, warden, boxes = cfg.boxes, body = null) {
+export function siteFor(room, cfg, seed, warden, boxes = cfg.boxes, body = null, prefer = null) {
   const cave = room === 'cave';
   let open = cave ? caveOpen(cfg, boxes) : yardOpen(cfg);
   if (body && Number.isFinite(body.x)) {
@@ -300,16 +392,24 @@ export function siteFor(room, cfg, seed, warden, boxes = cfg.boxes, body = null)
     return h ? { x: best.x, z: best.z, r, dx: h.dx, dz: h.dz } : { x: best.x, z: best.z, r }; // (no heading: the old mouth, journey.js)
   }
   const rng = makeRng(((seed >>> 0) ^ (cave ? 0x5ca7e : 0xc4a7e5)) >>> 0);
-  const first = far[Math.floor(rng() * far.length)];
-  // drawn in seeded order (the first draw as before) until a site has a clear lane
-  const left = far.slice();
-  let p = first;
-  for (let n = 0; n < 600 && left.length; n++) {
-    const h = laneFor(room, cfg, p, warden, boxes, body, reach);
-    if (h) return { x: p.x, z: p.z, r, dx: h.dx, dz: h.dz };
-    left.splice(left.indexOf(p), 1);
-    if (!left.length) break;
-    p = left[Math.floor(rng() * left.length)];
+  // prefer (yard-split): the places it holds true for are drawn first, then the rest; with none,
+  // the draw is exactly as before (the same rng calls in the same order)
+  const pools = prefer ? [far.filter(prefer), far] : [far];
+  let first = null;
+  for (const pool of pools) {
+    if (!pool.length) continue;
+    const pick = pool[Math.floor(rng() * pool.length)];
+    if (!first) first = pick;
+    // drawn in seeded order (the first draw as before) until a site has a clear lane
+    const left = pool.slice();
+    let p = pick;
+    for (let n = 0; n < 600 && left.length; n++) {
+      const h = laneFor(room, cfg, p, warden, boxes, body, reach);
+      if (h) return { x: p.x, z: p.z, r, dx: h.dx, dz: h.dz };
+      left.splice(left.indexOf(p), 1);
+      if (!left.length) break;
+      p = left[Math.floor(rng() * left.length)];
+    }
   }
   // none far enough has a clear lane: the first open place (in grid order) that has one; failing
   // all, the first draw with NO heading: no rubble path, so the way on is the old mouth stood in
@@ -336,6 +436,7 @@ export function breachBoxes(cfg) {
 
 /** The scene's length, from its own way (not the room): the crater's, the vault's, or the breach's. */
 function sceneLength(kind) {
+  if (kind === 'split') return WAYOUT.split.length;
   return kind === 'vault' ? WAYOUT.cave.length : kind === 'breach' ? WAYOUT.breach.length : WAYOUT.yard.length;
 }
 
@@ -352,6 +453,7 @@ export function startWayout(sim, foe, input, events) {
   const pl = sim.player;
   const from = foe && Number.isFinite(foe.x) ? { id: foe.id, enemy: foe.enemy, x: foe.x, y: foe.y || 0, z: foe.z } : { id: null, enemy: null, x: pl.x, y: 0, z: pl.z };
   const stays = kind === 'vault' && from.id != null ? { x: from.x, z: from.z, r: (sim.cfg.cantor && sim.cfg.cantor.radius) || 1.2 } : null;
+  if (kind === 'split') return startSplit(sim, from, input, events);
   const site = kind === 'breach' ? breachSite(sim.cfg) : siteFor(sim.cfg.room, sim.cfg, sim.seed, { x: pl.x, z: pl.z }, sim.boxes || sim.cfg.boxes, stays);
   w.wayout = { kind, x: site.x, z: site.z, r: site.r, dx: site.dx, dz: site.dz, open: false };
   if (kind === 'vault') w.wayout.vault = ceilingAt(site.x, site.z);
@@ -362,12 +464,48 @@ export function startWayout(sim, foe, input, events) {
 }
 
 /**
+ * Keeps both of the split's ways (closed until their halves strike, or open at once for a level
+ * ended directly): the crater in sim.waves.wayout, the breach in sim.waves.wayoutB. Returns them.
+ */
+export function keepSplit(sim, open) {
+  const w = sim.waves;
+  const pl = sim.player;
+  const a = splitSite(sim.cfg, sim.seed, { x: pl.x, z: pl.z });
+  const b = breachSite(sim.cfg);
+  w.wayout = { kind: 'crater', x: a.x, z: a.z, r: a.r, dx: a.dx, dz: a.dz, open: !!open };
+  w.wayoutB = { kind: 'breach', x: b.x, z: b.z, r: b.r, open: !!open };
+  if (open) sim.boxes = breachBoxes(sim.cfg);
+  return { a: w.wayout, b: w.wayoutB };
+}
+
+/** The split's scene starts (startWayout): both sites kept, closed; the one foe about to break in two. */
+function startSplit(sim, from, input, events) {
+  const w = sim.waves;
+  const { a, b } = keepSplit(sim, false);
+  const home = homeLook(sim, a, 'split', b);
+  w.scene = { kind: 'split', t: 0, length: WAYOUT.split.length, foe: from, struck: false, struckA: false, struckB: false, fireHeld: !!(input && input.fire), homeYaw: home.yaw, homePitch: home.pitch };
+  events.push({ type: 'sceneStart', kind: 'split', x: a.x, z: a.z, bx: b.x, bz: b.z, foe: from });
+  return true;
+}
+
+/**
  * The warden's new heading as the scene hands back (CS-1): toward the way out, so the view settles on
  * the crater (looking a little down at its ground) or the shaft (a little up its beam) and play
  * resumes facing it, with no jump. yaw as the player's (forward = (-sin, -cos)); pitch up positive.
  */
-export function homeLook(sim, site, kind) {
+export function homeLook(sim, site, kind, second = null) {
   const pl = sim.player;
+  if (kind === 'split') {
+    // yard-split: between the crater and the gap when both lie within WAYOUT.split.both degrees of
+    // each other (both in view as play resumes), else the crater's own (the gap is the size of a
+    // wall: it is found again by turning; the hole in the floor is not)
+    const a = homeLook(sim, site, 'crater');
+    if (!second) return a;
+    const ya = a.yaw; const yb = Math.atan2(-(second.x - pl.x), -(second.z - pl.z));
+    const d = angleDiffRad(yb, ya);
+    if (Math.abs(d) > (WAYOUT.split.both * Math.PI) / 180) return a;
+    return { yaw: ya + d / 2, pitch: clamp(a.pitch * 0.5, -0.2, -0.05) };
+  }
   const eye = (pl.y || 0) + ((sim.cfg.player && sim.cfg.player.eyeHeight) || 1.65);
   const dx = site.x - pl.x; const dz = site.z - pl.z;
   const d = Math.max(0.5, Math.hypot(dx, dz));
@@ -389,6 +527,7 @@ function faceHome(sim, s) {
 export function strikeAt(kind) {
   if (kind === 'vault') return WAYOUT.cave.beat + WAYOUT.cave.shot;
   if (kind === 'breach') return WAYOUT.breach.beat + WAYOUT.breach.flight;
+  if (kind === 'split') return SPLIT_B; // the last of its two strikes (half A's: SPLIT_A)
   return WAYOUT.yard.beat + WAYOUT.yard.fly;
 }
 
@@ -407,6 +546,24 @@ function strike(sim, w, s, events, skipped) {
   if (s.kind === 'vault') events.push({ type: 'vaultBreak', x: o.x, z: o.z, y: o.vault, skipped: !!skipped });
   else if (s.kind === 'breach') events.push({ type: 'breach', x: o.x, z: o.z, y: 0, skipped: !!skipped });
   else events.push({ type: 'craterBlast', x: o.x, z: o.z, y: 0, skipped: !!skipped });
+}
+
+/** One of the split's halves strikes: A the concrete (the crater opens), B the stack (the breach opens). */
+function strikeHalf(sim, w, s, which, events, skipped) {
+  if (which === 'A') {
+    s.struckA = true;
+    const o = w.wayout;
+    o.open = true;
+    seatAllOnPath(pathFor(sim.cfg.room, o), sim.pickups, (sim.cfg.player && sim.cfg.player.radius) || 0.4);
+    events.push({ type: 'craterBlast', x: o.x, z: o.z, y: 0, skipped: !!skipped, half: 'A' });
+  } else {
+    s.struckB = true;
+    const o = w.wayoutB;
+    o.open = true;
+    sim.boxes = breachBoxes(sim.cfg);
+    events.push({ type: 'breach', x: o.x, z: o.z, y: 0, skipped: !!skipped, half: 'B' });
+  }
+  s.struck = s.struckA && s.struckB;
 }
 
 const HELD = ['fire', 'jump', 'interact', 'skip', 'reload', 'sprint', 'hold'];
@@ -469,14 +626,18 @@ function stepBreachCamera(sim, s, dt) {
 export function stepWayoutScene(sim, input, dt, events) {
   const w = sim.waves;
   const s = w && w.scene;
-  if (!s || (s.kind !== 'crater' && s.kind !== 'vault' && s.kind !== 'breach')) return false;
+  if (!s || (s.kind !== 'crater' && s.kind !== 'vault' && s.kind !== 'breach' && s.kind !== 'split')) return false;
   s.t += Math.max(0, dt || 0);
   if (s.kind === 'breach') stepBreachCamera(sim, s, dt);
   const fire = !!(input && input.fire);
   if (s.fireHeld && !fire) s.fireHeld = false;
   const click = fire && !s.fireHeld;
   const skip = !!(input && (input.interact || click || input.jump || input.skip));
-  if (!s.struck && (skip || s.t >= strikeAt(s.kind))) strike(sim, w, s, events, skip && s.t < strikeAt(s.kind));
+  if (s.kind === 'split') {
+    // A then B, each at its own time; a skip opens whichever has not struck yet, at once
+    if (!s.struckA && (skip || s.t >= SPLIT_A)) strikeHalf(sim, w, s, 'A', events, skip && s.t < SPLIT_A);
+    if (!s.struckB && (skip || s.t >= SPLIT_B)) strikeHalf(sim, w, s, 'B', events, skip && s.t < SPLIT_B);
+  } else if (!s.struck && (skip || s.t >= strikeAt(s.kind))) strike(sim, w, s, events, skip && s.t < strikeAt(s.kind));
   if (skip || s.t >= s.length) {
     w.scene = null;
     faceHome(sim, s);
@@ -524,6 +685,11 @@ export function settledWayout(w) {
     w.scene = null;
     if (w.wayout) w.wayout.open = true;
   }
+  if (w.scene && w.scene.kind === 'split') { // yard-split: both ways open (the sim restoring it swaps in breachBoxes)
+    w.scene = null;
+    if (w.wayout) w.wayout.open = true;
+    if (w.wayoutB) w.wayoutB.open = true;
+  }
   w.latch = null;
   return w;
 }
@@ -531,8 +697,15 @@ export function settledWayout(w) {
 /** The kept way out of a room as a mouth { x, z, r, way } once open, else null. */
 export function wayoutMouth(sim, room) {
   const o = sim && sim.waves && sim.waves.wayout;
-  if (!o || !o.open || sim.cfg.room !== room || o.kind !== wayoutKind(room, sim.cfg)) return null;
+  if (!o || !o.open || sim.cfg.room !== room || o.kind !== keptKind(room, sim.cfg)) return null;
   return { x: o.x, z: o.z, r: o.r, way: o.kind === 'vault' ? 'up' : o.kind === 'breach' ? 'level' : 'down' };
+}
+
+/** The split's second way out (the breach) as a mouth { x, z, r, way: 'level' } once open, else null. */
+export function secondMouth(sim, room) {
+  const o = sim && sim.waves && sim.waves.wayoutB;
+  if (!o || !o.open || sim.cfg.room !== room || wayoutKind(room, sim.cfg) !== 'split') return null;
+  return { x: o.x, z: o.z, r: o.r, way: 'level' };
 }
 
 const smooth = (k) => { const t = clamp(k); return t * t * (3 - 2 * t); };
@@ -621,7 +794,8 @@ export function foeFlightAt(scene, site, t, out = {}, apex = null) {
   const p = scene.foe;
   const kind = scene.kind === 'breach' ? 'breach' : 'crater';
   const to = flightEnd(p, site, kind);
-  const u = clamp((t - Y.beat) / Y.fly);
+  const fly = scene.fly || Y.fly; // (the split's halves: halfScene; every other scene the yard's own)
+  const u = clamp((t - Y.beat) / fly);
   const wind = smooth(t / Y.beat);
   const y0 = p.y + wind * Y.lift;
   const dx = to.x - p.x; const dz = to.z - p.z;
@@ -633,12 +807,21 @@ export function foeFlightAt(scene, site, t, out = {}, apex = null) {
   out.z = p.z + dz * h;
   out.y = (1 - u) * y0 + 4 * (top - 0.5 * y0) * u * (1 - u) + to.y * u; // into the concrete at the end (the breach: up the stack's face)
   out.ax = -dz / len; out.az = dx / len;
+  if (scene.spiral) {
+    // the split's half B: a corkscrew round its own line, widest mid-flight, none at either end
+    const swing = scene.spiral * Math.sin(Math.PI * u);
+    const a = (scene.turns || 1) * 2 * Math.PI * u;
+    out.x += out.ax * swing * Math.cos(a);
+    out.z += out.az * swing * Math.cos(a);
+    out.y += 0.6 * swing * Math.sin(a);
+  }
   const air = Math.max(0, t - Y.beat);
-  out.spin = Y.spin * (air + 0.08 * wind * wind * Y.beat); // a slow tip as it lifts, then the full tumble
-  out.twist = 2.3 * air;
+  const sign = scene.spinSign || 1;
+  out.spin = sign * Y.spin * (air + 0.08 * wind * wind * Y.beat); // a slow tip as it lifts, then the full tumble
+  out.twist = sign * 2.3 * air;
   out.wind = wind;
   out.u = u;
-  out.gone = t >= strikeAt(kind);
+  out.gone = scene.fly ? t >= Y.beat + fly : t >= strikeAt(kind);
   return out;
 }
 

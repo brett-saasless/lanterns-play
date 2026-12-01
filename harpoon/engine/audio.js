@@ -1615,7 +1615,7 @@ export function update(sim, at) {
     if (room === 'dock' && dockBed && at) {
       dockVoice.bed.setZone(dockZoneAt(at.x, at.z) || 'quay');
       dockVoice.bed.setHush((sim && sim.waves && sim.waves.hush) || 0);
-      dockVoice.bed.update(ctx.currentTime); // sea-2 R5: gulls, the bell buoy and the clock are events on the AudioContext clock (Security A7)
+      dockVoice.bed.update(ctx.currentTime, at); // (the tavern-sound round: and the listener, so the tick sits at the wall clock) sea-2 R5: gulls, the bell buoy and the clock are events on the AudioContext clock (Security A7)
       fiddle.update(ctx.currentTime, at, (sim && sim.waves && sim.waves.hush) || 0); // the tavern-fiddler round: his tunes, by where the warden stands
     }
     spatial.update(sim, at);
@@ -1657,6 +1657,7 @@ export function stats() {
     paused,
     hiss: { level: hissMem.level, walked: hissMem.walked, gain: keep.bed.hissGain() }, // the snakes, as they stand
     fiddle: fiddle.probe(), // the tavern-fiddler round: his level where the warden stands, and the song's time
+    tavernBed: dockVoice.bed.probe ? dockVoice.bed.probe() : null, // the tavern-sound round: the murmur's nodes and syllables, the clock's ticks
   };
 }
 

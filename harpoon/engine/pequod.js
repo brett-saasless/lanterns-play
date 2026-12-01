@@ -328,6 +328,24 @@ const PLANK_RUN = 20; // K10: how far the plank map is drawn out along a strake 
 const unit = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
 const lift = (p, n, k) => [p[0] + n[0] * k, p[1] + n[1] * k, p[2] + n[2] * k];
 
+/** A loft's surface points G[i][j] (station i, row j) and their outward normals N[i][j]: what strakeLoft lays its strakes on (and breakEnds reads, so a break's closing face meets the very skin drawn). */
+function loftGrid(cols, rows, point, ref) {
+  const n = rows.length - 1;
+  const G = []; for (let i = 0; i < cols; i++) G.push(rows.map((t) => point(i, t)));
+  const N = G.map((row, i) => row.map((p, j) => {
+    const a = G[Math.min(cols - 1, i + 1)][j]; const b = G[Math.max(0, i - 1)][j]; const c = row[Math.min(n, j + 1)]; const d = row[Math.max(0, j - 1)];
+    const ax = a[0] - b[0]; const ay = a[1] - b[1]; const az = a[2] - b[2]; const cx = c[0] - d[0]; const cy = c[1] - d[1]; const cz = c[2] - d[2];
+    let m = [ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx]; const r = ref(p);
+    if (Math.hypot(m[0], m[1], m[2]) < 1e-9) m = r;
+    if (m[0] * r[0] + m[1] * r[1] + m[2] * r[2] < 0) m = [-m[0], -m[1], -m[2]];
+    return unit(m[0], m[1], m[2]);
+  }));
+  return { G, N };
+}
+/** Where strakeLoft puts strake s's lower edge (lo) and upper edge (hi) at station i: lifted off the surface along its normal, the lower edge the lap proud (all but the first strake). */
+const skinLo = (G, N, i, s, lap) => lift(G[i][s], N[i][s], s ? lap : lap * 0.15);
+const skinHi = (G, N, i, s, lap) => lift(G[i][s + 1], N[i][s + 1], lap * 0.15);
+
 /**
  * Strakes lofted over a fair surface: point(i, t) is the surface at station i and height fraction t, `rows` the strakes'
  * edges. Each strake stands `lap` proud of the one below at its lower
@@ -341,20 +359,12 @@ function strakeLoft(S, cols, rows, point, ref, lap = 0.045) {
   // (its grain along the strake, its width up the side) and drawn out PLANK_RUN times along the strake, so a butt comes
   // every PLANK_RUN * T / 4 metres; and each strake starts at its own place along the map, so the butts are staggered.
   const along = (i, s) => U[i] / (T * PLANK_RUN) + ((s * 0.381966) % 1);
-  const G = []; for (let i = 0; i < cols; i++) G.push(rows.map((t) => point(i, t)));
-  const N = G.map((row, i) => row.map((p, j) => {
-    const a = G[Math.min(cols - 1, i + 1)][j]; const b = G[Math.max(0, i - 1)][j]; const c = row[Math.min(n, j + 1)]; const d = row[Math.max(0, j - 1)];
-    const ax = a[0] - b[0]; const ay = a[1] - b[1]; const az = a[2] - b[2]; const cx = c[0] - d[0]; const cy = c[1] - d[1]; const cz = c[2] - d[2];
-    let m = [ay * cz - az * cy, az * cx - ax * cz, ax * cy - ay * cx]; const r = ref(p);
-    if (Math.hypot(m[0], m[1], m[2]) < 1e-9) m = r;
-    if (m[0] * r[0] + m[1] * r[1] + m[2] * r[2] < 0) m = [-m[0], -m[1], -m[2]];
-    return unit(m[0], m[1], m[2]);
-  }));
+  const { G, N } = loftGrid(cols, rows, point, ref);
   const U = [0]; for (let i = 1; i < cols; i++) U.push(U[i - 1] + Math.hypot(G[i][n][0] - G[i - 1][n][0], G[i][n][1] - G[i - 1][n][1], G[i][n][2] - G[i - 1][n][2]));
   for (let s = 0; s < n; s++) {
     let pl = -1; let pu = -1; let pa = -1; let pb = -1;
     for (let i = 0; i < cols; i++) {
-      const lo = lift(G[i][s], N[i][s], s ? lap : lap * 0.15); const hi = lift(G[i][s + 1], N[i][s + 1], lap * 0.15);
+      const lo = skinLo(G, N, i, s, lap); const hi = skinHi(G, N, i, s, lap);
       const l = S.v(lo, N[i][s], lo[1] / T, along(i, s)); const u = S.v(hi, N[i][s + 1], hi[1] / T, along(i, s));
       if (i) S.quad(pl, l, u, pu);
       pl = l; pu = u;
@@ -375,6 +385,14 @@ function planNormals(P, side) {
   return P.map((p, k) => { const a = P[Math.min(P.length - 1, k + 1)]; const b = P[Math.max(0, k - 1)]; let n = unit(a[2] - b[2], 0, -(a[0] - b[0])); if (n[0] * side + n[2] * (p[2] > -3 ? 0.6 : 0) < 0) n = [-n[0], 0, -n[2]]; return n; });
 }
 
+/** The hull's rough outward direction at p (it only picks the side; the transom faces aft). */
+const hullRef = (p) => { const dx = p[0] - MID_X; if (p[2] > -1.0 && Math.abs(dx) < T_HS) return [0, 0, 1]; return [dx < 0 ? -1 : 1, 0, p[2] > -3 ? 0.6 : 0]; };
+/** The main loft's surface point at column k, height fraction t. */
+const mainPoint = (cols) => (k, t) => { const [x, z] = cols[k](t); return [x, HULL_Y0 + t * (railY(z) - HULL_Y0), z]; };
+/** A raised topside's surface point: outline point a + k carried up from the covering board's line (u 0) to `hi` (u 1). */
+const raisePoint = (o, a, hi) => (k, u) => { const [x, z] = o.P[a + k]; const zz = Math.min(z, Z1); return [x, plankY(zz) + u * (hi(zz) - plankY(zz)), z]; };
+const upRows = (m) => { const up = []; for (let j = 0; j <= m; j++) up.push(j / m); return up; };
+
 /**
  * The hull's lofted surface in `n` strakes: one run round her whole outline, the raised topsides over the poop and the
  * forecastle in `m` more, the wales (left out of the far version) and the stem. The near hull lofts the tier's own
@@ -385,11 +403,10 @@ function hullLoft(phone, n, wales = true, lap = 0.045, m = HULL.topStrakes[phone
   const rows = strakeRows(n);
   const S = shell();
   const cols = hullCols(phone); const o = outline(phone);
-  const ref = (p) => { const dx = p[0] - MID_X; if (p[2] > -1.0 && Math.abs(dx) < T_HS) return [0, 0, 1]; return [dx < 0 ? -1 : 1, 0, p[2] > -3 ? 0.6 : 0]; };
-  strakeLoft(S, cols.length, rows, (k, t) => { const [x, z] = cols[k](t); return [x, HULL_Y0 + t * (railY(z) - HULL_Y0), z]; }, ref, lap);
+  strakeLoft(S, cols.length, rows, mainPoint(cols), hullRef, lap);
   // the raised topsides: the same outline carried up from the covering board's line to the poop's, and to the forecastle's
-  const up = []; for (let j = 0; j <= m; j++) up.push(j / m);
-  const raise = ([a, b], hi) => strakeLoft(S, b - a + 1, up, (k, u) => { const [x, z] = o.P[a + k]; const zz = Math.min(z, Z1); return [x, plankY(zz) + u * (hi(zz) - plankY(zz)), z]; }, ref, lap);
+  const up = upRows(m);
+  const raise = ([a, b], hi) => strakeLoft(S, b - a + 1, up, raisePoint(o, a, hi), hullRef, lap);
   raise(o.poop, poopTop); raise(o.fcWest, fcTop); raise(o.fcEast, fcTop);
   if (wales) {
     // the wale: one heavier strake a side, standing proud at the turn of the hull and following its curve and its sheer
@@ -472,6 +489,13 @@ function railRuns(phone) {
   runs.push(...across(POOP_BREAK_Z, POOP_Y, POOP_STAIRS), ...across(FC_BREAK_Z, FC_Y, [FC_LADDER]));
   return runs;
 }
+/** A rail run's outward plan normal at each of its points (a straight run across a break faces aft). */
+function runNormals(r) {
+  if (r.straight) return r.pts.map(() => [0, 0, 1]);
+  return planNormals(r.pts.map((p) => [p[0], 0, p[1]]), 0).map((q, k) => { const o = r.out[k]; return (o[0] - r.pts[k][0]) * q[0] + (o[1] - r.pts[k][1]) * q[2] < 0 ? [-q[0], 0, -q[2]] : q; });
+}
+/** The covering board's inboard edge, as railGeometry lays it: 0.14 m inside the rail's centre line. */
+const COVER_IN = 0.14;
 /** A turned rail stanchion, `h` tall, standing at the origin (open at both ends: the covering board and the cap close them). */
 function stanchion(h, phone, stout = 1) {
   if (phone) return new THREE.CylinderGeometry(0.028 * stout, 0.045 * stout, h, 4, 1, true).translate(0, h / 2, 0);
@@ -486,8 +510,7 @@ function stanchion(h, phone, stout = 1) {
 function railGeometry(phone, far = false) {
   const B = shell(); const W = shell(); const posts = []; let count = 0;
   for (const r of railRuns(phone)) {
-    const P3 = r.pts.map((p) => [p[0], 0, p[1]]);
-    const N = r.straight ? r.pts.map(() => [0, 0, 1]) : planNormals(P3, 0).map((q, k) => { const o = r.out[k]; return (o[0] - r.pts[k][0]) * q[0] + (o[1] - r.pts[k][1]) * q[2] < 0 ? [-q[0], 0, -q[2]] : q; });
+    const N = runNormals(r);
     const base = r.pts.map((p) => r.base(Math.min(p[1], Z1))); const cap = base.map((b) => b + (r.straight ? RAIL_H - 0.04 : RAIL_H));
     const line = (off, ys) => r.pts.map((p, k) => [p[0] + N[k][0] * off, ys[k], p[1] + N[k][2] * off]);
     const add = (ys, d) => ys.map((y) => y + d);
@@ -497,7 +520,7 @@ function railGeometry(phone, far = false) {
     // the mid rail: a flat timber batten half way up
     if (!far) { const mid = base.map((b, k) => (b + cap[k]) / 2); W.ribbon(line(0.025, mid), line(0.025, add(mid, 0.07)), N, TILE.timber); W.ribbon(line(-0.025, mid), line(-0.025, add(mid, 0.07)), N.map((q) => [-q[0], 0, -q[2]]), TILE.timber); }
     // the covering board: from the hull's outer face in to 0.14 m inside the rail, and its inboard face down to the deck
-    if (!r.straight) { const outer = r.out.map((p, k) => [p[0], base[k], p[1]]); W.ribbon(outer, line(-0.14, base), [0, 1, 0], TILE.timber); W.ribbon(line(-0.14, base), line(-0.14, base.map(() => r.deck)), N.map((q) => [-q[0], 0, -q[2]]), TILE.timber); }
+    if (!r.straight) { const outer = r.out.map((p, k) => [p[0], base[k], p[1]]); W.ribbon(outer, line(-COVER_IN, base), [0, 1, 0], TILE.timber); W.ribbon(line(-COVER_IN, base), line(-COVER_IN, base.map(() => r.deck)), N.map((q) => [-q[0], 0, -q[2]]), TILE.timber); }
     // stanchions: one at each end, and one about every 1.2 m between (every other one in the far version)
     let len = 0; const cum = [0]; for (let k = 1; k < r.pts.length; k++) { len += Math.hypot(r.pts[k][0] - r.pts[k - 1][0], r.pts[k][1] - r.pts[k - 1][1]); cum.push(len); }
     const n = Math.max(1, Math.round(len / (far && phone ? RAIL_STEP * 2 : RAIL_STEP)));
@@ -556,15 +579,93 @@ export function stairPitch(st) { return Math.atan2(st.rise, st.run) * 180 / Math
 /** The ladders' tread heights above their lower deck, top tread first (probe and tests). */
 export function ladderTreads(lad) { const out = []; for (let j = 1; j < lad.treads; j++) out.push(lad.top - j * lad.rise); return out; }
 
+// ---- the deck seams (the owner, 2026-11-30: "fix the seams between the main deck and the poop deck and forecastle. you can
+// see thru the seam") -------------------------------------------------------------------------------------------------
+// Each break's bulkhead stopped 30 mm short of the hull's plan (and 50 mm short of the lapped skin at the deck's level), and
+// above it the raised deck's covering board ended open at the break. The hull's planking is one-sided, drawn to be seen from
+// outboard, so through that slot and that open end the eye passed into the space between the cabin (or the forecastle) and
+// the side and out through the planking's unlit back: fog and water in a bright line down each corner of both breaks. Each
+// corner is closed now by one flat end face in the bulkhead's own plane, from the bulkhead's edge out to the lapped skin as
+// it is drawn (strake by strake, on the loft's own points and normals), and above the raised deck from the covering board's
+// inboard edge out to the skin, up to the covering board's top: the end of the topside's planking, in the bulkhead's timber.
+// The box faces it buries (each bulkhead's outboard ends, its head under the coaming and the covering board, the forecastle
+// bulkhead's forward face into the closed space) are left out of the boxes, so the closing costs close to nothing.
+/** Which faces of a BoxGeometry (px nx py ny pz nz, three's own group order) are left out. */
+const BOX_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+function openBox(g, drop) {
+  const idx = g.index.array; const keep = [];
+  for (const gr of g.groups) if (!drop.includes(BOX_FACES[gr.materialIndex])) for (let k = gr.start; k < gr.start + gr.count; k++) keep.push(idx[k]);
+  g.setIndex(keep); g.clearGroups(); return g;
+}
+/** The bulkheads' buried faces: the forecastle's (one box) and the poop's (its port piece, its starboard piece, the lintel over the doorway). */
+export const BREAK_DROPS = Object.freeze({ fc: Object.freeze(['px', 'nx', 'py', 'nz']), poopPort: Object.freeze(['nx', 'py']), poopStbd: Object.freeze(['px', 'py']), lintel: Object.freeze(['py']) });
+/** How far a bulkhead stands in from the hull's plan at each side (its own edge). */
+const BULKHEAD_IN = 0.03;
+/**
+ * The four closing faces, as data: for each break ('poop', 'fc') and side (-1 west, 1 east), z (the bulkhead's face toward
+ * the main deck), facing (-1 forward, 1 aft), and two ribbons as [outer, inner] point pairs from the bottom up: `low`, from
+ * the main deck to the raised deck's level, between the lapped skin and the bulkhead's edge; `high`, from there to the
+ * covering board's top, between the skin and the covering board's inboard edge. `skin` is the skin's own points at that
+ * station (main loft and raised topside), `bulkheadX` and `coverX` the two inboard edges, `top` the covering board's top.
+ */
+export function breakEnds(phone) {
+  const n = HULL.strakes[phone ? 'phone' : 'desktop']; const m = HULL.topStrakes[phone ? 'phone' : 'desktop']; const lap = 0.045;
+  const cols = hullCols(phone); const o = outline(phone);
+  const main = loftGrid(cols.length, strakeRows(n), mainPoint(cols), hullRef);
+  const runs = railRuns(phone).filter((r) => !r.straight);
+  const out = [];
+  for (const [kind, z, deckY, hi] of [['poop', POOP_BREAK_Z, POOP_Y, poopTop], ['fc', FC_BREAK_Z, FC_Y, fcTop]]) {
+    for (const side of [-1, 1]) {
+      const at = (P) => Math.abs(P[1] - z) < 1e-9 && (P[0] - MID_X) * side > 0;
+      const im = cols.findIndex((f) => at(f(1)));
+      // the raised topside's own loft and its column at the break
+      const [a, b] = kind === 'poop' ? o.poop : side < 0 ? o.fcWest : o.fcEast;
+      const raise = loftGrid(b - a + 1, upRows(m), raisePoint(o, a, hi), hullRef);
+      const ir = o.P.slice(a, b + 1).findIndex(at);
+      // the skin from the main deck's covering board up: the main loft's top edge, then each raised strake's lower and upper
+      // edge (a point within a millimetre of the last is the same point). Below the covering board nothing need close: the
+      // main deck's covering board covers its own end there, and nothing reaches it from outboard.
+      const skin = [];
+      const put = (p) => { const q = skin[skin.length - 1]; if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3) skin.push([p[0], p[1]]); };
+      put(skinHi(main.G, main.N, im, n - 1, lap));
+      for (let s = 0; s < m; s++) { put(skinLo(raise.G, raise.N, ir, s, lap)); put(skinHi(raise.G, raise.N, ir, s, lap)); }
+      // the covering board's inboard edge at the break, as railGeometry lays it (the raised deck's run, its end at the break)
+      const run = runs.find((r) => r.deck === deckY && r.out.some(at));
+      const k = run.out.findIndex(at); const N = runNormals(run)[k];
+      const coverX = run.pts[k][0] - N[0] * COVER_IN; const top = run.base(Math.min(z, Z1));
+      const bulkheadX = MID_X + side * (hullHalfBreadthAt(z) - BULKHEAD_IN);
+      // the skin at the raised deck's level, and the two ribbons
+      const xAt = (y) => { for (let j = 1; j < skin.length; j++) if (skin[j][1] >= y) { const p = skin[j - 1]; const q = skin[j]; return q[1] === p[1] ? q[0] : p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]); } return skin[skin.length - 1][0]; };
+      const low = [...skin.filter((p) => p[1] < deckY - 1e-3), [xAt(deckY), deckY]].map(([x, y]) => [[x, y], [bulkheadX, y]]);
+      const high = [[xAt(deckY), deckY], ...skin.filter((p) => p[1] > deckY + 1e-3 && p[1] < top - 1e-3), [skin[skin.length - 1][0], top]].map(([x, y]) => [[x, y], [coverX, y]]);
+      out.push({ kind, side, z, facing: kind === 'poop' ? -1 : 1, deckY, top, bulkheadX, coverX, skin, low, high });
+    }
+  }
+  return out;
+}
+/** The closing faces' triangles on a tier: two a quad of each ribbon. */
+export function breakEndTris(phone) { return breakEnds(phone).reduce((t, e) => t + 2 * (e.low.length - 1) + 2 * (e.high.length - 1), 0); }
+/** The triangles the bulkheads no longer carry (two a face left out). */
+export const BREAK_DROPPED = 2 * Object.values(BREAK_DROPS).reduce((t, d) => t + d.length, 0);
+/** The closing faces as timber: two ribbons a corner, in the bulkhead's plane, facing the main deck. */
+function breakEndGeometry(phone) {
+  const S = shell();
+  for (const e of breakEnds(phone)) for (const rib of [e.low, e.high]) S.ribbon(rib.map(([p]) => [p[0], p[1], e.z]), rib.map(([, q]) => [q[0], q[1], e.z]), [0, 0, e.facing], TILE.timber);
+  return S.geo();
+}
+
 function timberGeometry(phone) {
   const T = [];
   // the two breaks (the ship round): a panelled bulkhead across the ship under each raised deck's forward or after edge,
   // from the main deck up to that deck, as wide as the hull is there
   // (the dock round: the poop's is the captain's cabin's forward bulkhead now, 2.44 m high, with the doorway for its double doors
   // left open in the middle of it (dockmap.js CABIN_DOOR); cabin.js hangs the doors and builds the room behind)
-  { const z = FC_BREAK_Z; const h = hullHalfBreadthAt(z) - 0.03; T.push(box('timber', MID_X - h, MID_X + h, DECK_Y, FC_Y, z - 0.1, z)); }
-  { const z = POOP_BREAK_Z; const h = hullHalfBreadthAt(z) - 0.03; const D = CABIN_DOOR.rect;
-    T.push(box('timber', MID_X - h, D.minX, DECK_Y, POOP_Y, z, z + 0.1), box('timber', D.maxX, MID_X + h, DECK_Y, POOP_Y, z, z + 0.1), box('timber', D.minX, D.maxX, DECK_Y + CABIN_DOOR.h, POOP_Y, z, z + 0.1)); }
+  // (the deck seams: each corner closed by its end face, breakEndGeometry, and the faces that buries left out of the boxes, BREAK_DROPS)
+  const B = BREAK_DROPS;
+  { const z = FC_BREAK_Z; const h = hullHalfBreadthAt(z) - BULKHEAD_IN; T.push(openBox(box('timber', MID_X - h, MID_X + h, DECK_Y, FC_Y, z - 0.1, z), B.fc)); }
+  { const z = POOP_BREAK_Z; const h = hullHalfBreadthAt(z) - BULKHEAD_IN; const D = CABIN_DOOR.rect;
+    T.push(openBox(box('timber', MID_X - h, D.minX, DECK_Y, POOP_Y, z, z + 0.1), B.poopPort), openBox(box('timber', D.maxX, MID_X + h, DECK_Y, POOP_Y, z, z + 0.1), B.poopStbd), openBox(box('timber', D.minX, D.maxX, DECK_Y + CABIN_DOOR.h, POOP_Y, z, z + 0.1), B.lintel)); }
+  T.push(breakEndGeometry(phone));
   // the poop's two companion stairs and the forecastle's ladder, and the open rail's stanchions, mid rail and covering board
   for (const st of POOP_STAIRS) T.push(...stairGeometry(st, phone));
   T.push(...ladderGeometry(FC_LADDER, phone));

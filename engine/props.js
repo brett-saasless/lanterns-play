@@ -413,9 +413,40 @@ export function createProps(scene, cfg) {
     part(G.ico(0.04, 0), 0xf3f0e4, { at: [0.05, 0.2, 0.03], vary: 0 }), part(G.ico(0.035, 0), 0xf3f0e4, { at: [-0.06, 0.19, -0.04], vary: 0 }),
     part(G.cyl(0.02, 0.008, 0.12, 5), 0xff8a1c, { at: [-0.02, 0.2, 0.06], rot: [1.3, 0.4, 0], vary: 0 }), part(G.cyl(0.02, 0.008, 0.12, 5), 0xff8a1c, { at: [0.06, 0.2, -0.05], rot: [1.3, 2.1, 0], vary: 0 }),
   ], M.matte, false, false);
-  bowl.add(salad);
+  // One thing at a time (the owner, 2026-11-30): a garlic bulb and its cloves, or two carrots
+  // in the bowl alone; both in, the salad above (as it always looked).
+  const garlicOnly = bake([
+    part(G.ico(0.075, 1), 0xf3f0e4, { at: [0.02, 0.17, 0], scale: [1, 0.85, 1], lump: 0.01, freq: 14, vary: 0.05 }),
+    part(G.cone(0.02, 0.06, 5), 0xe8e0c8, { at: [0.02, 0.25, 0], vary: 0 }),
+    part(G.ico(0.04, 0), 0xf3f0e4, { at: [-0.08, 0.15, 0.04], vary: 0 }), part(G.ico(0.035, 0), 0xf3f0e4, { at: [-0.05, 0.15, -0.08], vary: 0 }),
+  ], M.matte, false, false);
+  const carrotOnly = bake([
+    part(G.cone(0.035, 0.24, 6), 0xff8a1c, { at: [-0.02, 0.19, 0.02], rot: [Math.PI / 2 + 0.25, 0.5, 0], vary: 0.05 }),
+    part(G.cone(0.03, 0.2, 6), 0xf07a14, { at: [0.04, 0.18, -0.03], rot: [Math.PI / 2 + 0.2, 2.4, 0], vary: 0.05 }),
+    part(G.cone(0.03, 0.09, 4).scale(1, 1, 0.4), 0x4aa046, { at: [0.12, 0.24, 0.06], rot: [-0.5, 0.5, 0.3], vary: 0.1 }),
+  ], M.matte, false, false);
+  bowl.add(salad, garlicOnly, carrotOnly);
   stages[1].group.add(bowl);
   let bowlSlide = 0;
+  // Served, it slides along the cloth to where his hand finds it (beasts.js: the table's near
+  // edge plus 0.36 m), and stays on the table after him. It was sliding to 1.1 m past his chair,
+  // off the table's end and behind him, where it was lost from view.
+  const BOWL_SLIDE = 1.2; // seconds for the slide, about 4 m per s
+  // When he dies of the salad he folds face first onto the cloth just where the bowl stands
+  // (beasts.js updateDeath), so as his head comes down it shoves the bowl on up the table and a
+  // little aside, clear of his head and hands, where it stays in view.
+  const BOWL_PUSH = { after: 0.85, secs: 0.4, ahead: 1.75, aside: 0.25 }; // s into his fold; s; m from the chair
+  let bowlPush = 0;
+  let deadFor = 0;
+  function bowlRest(ahead = null, aside = 0) {
+    const t = MAZE.rabbit.table; const c = MAZE.rabbit.chair; const b = MAZE.rabbit.bowl;
+    const nx = Math.max(t.minX, Math.min(t.maxX, c.x)); const nz = Math.max(t.minZ, Math.min(t.maxZ, c.z)); // the near edge
+    const dx = b.x - c.x; const dz = b.z - c.z; const d = Math.hypot(dx, dz) || 1;
+    const k = ahead == null ? Math.hypot(nx - c.x, nz - c.z) + 0.36 : ahead;
+    return { x: c.x + (dx / d) * k - (dz / d) * aside, z: c.z + (dz / d) * k + (dx / d) * aside };
+  }
+  const BOWL_AT = bowlRest();
+  const BOWL_PUSHED = bowlRest(BOWL_PUSH.ahead, BOWL_PUSH.aside);
   {
     const c = MAZE.rabbit.card;
     stages[1].solid.push(part(G.cyl(0.02, 0.03, 0.95, 5), PAL.wood, { at: [c.x, 0.47, c.z] }));
@@ -772,11 +803,20 @@ export function createProps(scene, cfg) {
 
     // The bowl: empty at the far end; mixed, he pulls it to him.
     const rabbit = findEnemy(sim, 'rabbit');
-    const fed = live && ((rabbit && rabbit.fed) || w.done.gates[0]);
-    bowlSlide = ease(bowlSlide, fed ? 1 : 0, 0.7);
+    const served = live && ((rabbit && (rabbit.fed || rabbit.meal)) || w.done.gates[0]);
+    bowlSlide = ease(bowlSlide, served ? 1 : 0, BOWL_SLIDE);
     const bw = MAZE.rabbit.bowl;
-    bowl.position.set(bw.x + (MAZE.rabbit.chair.x + 1.1 - bw.x) * bowlSlide, tableY, bw.z);
-    salad.visible = !!(rabbit && rabbit.fed);
+    deadFor = live && w.done.gates[0] && !rabbit ? deadFor + dt : 0;
+    bowlPush = ease(bowlPush, live && w.done.gates[0] && (deadFor > BOWL_PUSH.after || snap) ? 1 : 0, BOWL_PUSH.secs);
+    const to = { x: BOWL_AT.x + (BOWL_PUSHED.x - BOWL_AT.x) * bowlPush, z: BOWL_AT.z + (BOWL_PUSHED.z - BOWL_AT.z) * bowlPush };
+    bowl.position.set(bw.x + (to.x - bw.x) * bowlSlide, tableY, bw.z + (to.z - bw.z) * bowlSlide);
+    const inBowl = (rabbit && rabbit.bowl) || {};
+    salad.visible = !!(rabbit && (rabbit.fed || (inBowl.garlic && inBowl.carrot)));
+    garlicOnly.visible = !salad.visible && !!inBowl.garlic;
+    carrotOnly.visible = !salad.visible && !!inBowl.carrot;
+    // The carrot goes down as he eats it (hybrids.js: eating counts down from eatTime).
+    const eatTime = (sim && sim.cfg && sim.cfg.rabbit && sim.cfg.rabbit.eatTime) || 3;
+    carrotOnly.scale.setScalar(rabbit && rabbit.meal === 'carrot' && rabbit.eating > 0 ? Math.max(0.3, rabbit.eating / eatTime) : 1);
 
     // The pit's mat drops in, and stays in.
     pitOpen = ease(pitOpen, w.done.pitOpen ? 1 : 0, 0.35);

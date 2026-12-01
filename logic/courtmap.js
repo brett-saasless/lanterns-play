@@ -3,20 +3,16 @@
 // four glades and gates), the stream, the pit and the approach. North is negative z.
 // Positions only; every balance number lives in courtconfig.js.
 
+import { aabb } from './solidkit.js';
+
 const f = (o) => {
   Object.values(o).forEach((v) => { if (v && typeof v === 'object' && !Object.isFrozen(v)) f(v); });
   return Object.freeze(o);
 };
 
-/** Axis-aligned box in the shape cfg.boxes uses everywhere. */
-export function aabb(minX, maxX, minZ, maxZ, maxY, kind, minY = 0) {
-  return {
-    kind,
-    x: (minX + maxX) / 2, z: (minZ + maxZ) / 2,
-    w: maxX - minX, d: maxZ - minZ, h: maxY - minY,
-    minX, maxX, minY, maxY, minZ, maxZ,
-  };
-}
+// `aabb` lives in the one collision kit (solidkit.js, moved there verbatim); it is re-exported here so every import that
+// names courtmap.js keeps working.
+export { aabb };
 
 // ---- the maze ---------------------------------------------------------------------------
 // 7 cells wide, 20 deep, 8 m cells: x from -28 to 28, z from -24 to -184. Row 0 is nearest the

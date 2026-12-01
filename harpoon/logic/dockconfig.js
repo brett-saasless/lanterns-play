@@ -50,7 +50,8 @@ const CARBINE_SLUNG = {
 };
 
 // The bare hands (config.js FIST, every room's), harmless here: the dock's rule is no harm to people, so fire
-// with the fist does nothing at all (sim.js; the harpoon's stayed arm, dock.js aimHarpoon, is the same rule).
+// throws the punch (it is seen, the owner, 2026-11-30: "fist should punch when the fire button is hit") but it
+// strikes no one (sim.js swing: no one in front is struck; the harpoon's stayed arm, dock.js aimHarpoon, is the same rule).
 const FIST_DOCK = { ...FIST, harmless: true };
 
 export const DOCK_CONFIG = deepFreeze({
@@ -119,7 +120,10 @@ export const DOCK_CONFIG = deepFreeze({
     // warden to the sea, winds his arm back (the arm cocks in 0.4 s, dockart.js CAST_ARM, and holds his aim for the rest),
     // sweeps it (the iron leaves his hand `throwS` into the 0.25 s sweep), the iron flies its arc (flight[round] seconds,
     // under gravity, from his hand `handY` m up), and after it lands the beat before the warden's turn opens.
-    ned: { turnS: 0.5, windS: 0.6, throwS: 0.12, flight: [1.0, 1.2, 1.4], gravity: 9.8, handY: 1.95, beatS: 0.9 },
+    // (post-merge, the owner: "an overhead throw like a javelin") the iron leaves his hand over his head: `handY` m up, `handFwd`
+    // m before his stand toward the cask, `handSide` m to his side (negative: his working side), where his drawn hand is at the
+    // release (engine/dockart.js nedHandAt(NED_POSES.release)); it was 1.95 m up and 0.3 m before him, a hip-height toss.
+    ned: { turnS: 0.5, windS: 0.6, throwS: 0.12, flight: [1.0, 1.2, 1.4], gravity: 9.8, handY: 2.15, handFwd: 0.27, handSide: -0.43, beatS: 0.9 },
     // (contest-ned) a cask struck by the warden after Ned splits along its length: each half moves out `sep` m and rolls
     // `roll` rad outward (57 degrees: its open inside and its outer staves and hoops both face the mark), settling `sink` m, eased over partS seconds.
     split: { partS: 1.6, sep: 0.65, roll: 1.0, sink: 0 }, // (sink 0: a half rides as high as the whole cask did, so the sea's surface does not cover its open inside)

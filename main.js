@@ -3,32 +3,63 @@
 // are loaded on demand and guarded (loadCastle below), so a missing piece never stops the other three.
 // No static import of 'three' here: if the CDN fails, this module still runs and says so.
 
-import { createSim, resetSim, stepSim, pauseSim } from './logic/sim.js';
+import { createSim, resetSim, stepSim, pauseSim, swapHeld } from './logic/sim.js';
 import { CONFIG } from './logic/config.js';
 import { warmRoutes } from './logic/climb.js';
 import { CAVE_CONFIG } from './logic/caveconfig.js';
 import { COURT_CONFIG } from './logic/courtconfig.js';
 import { COURT } from './logic/courtmap.js';
 import { restoreCheckpoint } from './logic/trail.js';
-import { COPY, CASTLE_COPY } from './logic/script.js';
-import { NEXT, PASSAGE, carryOf, seatCarry, passageOf, poseOf } from './logic/journey.js'; // issue #29: one continuous journey
+import { COPY, CASTLE_COPY, DOCK_COPY, CONTROLS_COPY } from './logic/script.js';
+
+/**
+ * fist-sway: the controls cards (the title's and the pause card's, index.html) made true for every room, by
+ * textContent and createElement only: key 7 (the bare hands, every room's) after Q; Q shown in every room with no
+ * note (it swaps in every room since the hands); the notes on E and Tab name the rooms that have them. Run at boot
+ * and again when the castle loads; a second run adds nothing.
+ */
+function seatControlsCards() {
+  for (const dl of document.querySelectorAll('dl.controls')) {
+    const dts = [...dl.querySelectorAll('dt')];
+    const q = dts.find((d) => d.textContent.trim() === 'Q');
+    if (!q || !q.nextElementSibling) continue;
+    q.classList.remove('courtkeys');
+    q.nextElementSibling.classList.remove('courtkeys');
+    if (!dts.some((d) => d.textContent.trim() === CONTROLS_COPY.fistKey)) {
+      const dt = document.createElement('dt');
+      dt.textContent = CONTROLS_COPY.fistKey;
+      const dd = document.createElement('dd');
+      dd.textContent = CONTROLS_COPY.fist;
+      q.nextElementSibling.after(dt, dd);
+    }
+  }
+  for (const n of document.querySelectorAll('.castlenote')) {
+    const key = n.parentElement && n.parentElement.previousElementSibling ? n.parentElement.previousElementSibling.textContent.trim() : '';
+    n.textContent = key === 'Q' ? '' : CONTROLS_COPY.scope;
+  }
+}
+import { DOCK_CONFIG } from './logic/dockconfig.js'; // sea-1-dock: the fifth room (pure data, unlike the castle's dynamic-imported rules - dock.js's own logic is statically wired into sim.js already)
+import { arrive as dockArrive } from './logic/dock.js'; // sea-1-dock R6: seats the slung carbine (seatTitle) on a fresh deploy and on the yard's journey in, the way keepRules.keep.arrive seats the castle's carry
+import { NEXT, ENDS, PASSAGE, carryOf, seatCarry, passageOf, poseOf } from './logic/journey.js'; // issue #29: one continuous journey
 import { needsAutoReload, isGhostClick, useIcon } from './logic/touchmap.js';
 import { carried } from './logic/weapon.js';
 import { sameWeaponSwap } from './logic/lantern.js'; // the castle's hand lantern: key 6 again puts it away
 import { CUTAWAY, cutawayBlack } from './logic/cutaway.js'; // the werewolf cutaway's dip to black
+import { createFilmBubble } from './engine/filmbubble.js'; // the film's speech bubble (DOM, outside #hud)
 import { shouldWarmHeads, HEAD_ROOMS } from './logic/headrooms.js';
 
 const ENGINE_FAIL = 'Could not load the 3D engine. Check your connection and reload.';
 const NO_WEBGL = 'This browser could not start WebGL, which LANTERN YARD needs. Try current Chrome or Safari with hardware acceleration on.';
 const LOCK_HINT = 'Click the view to capture the mouse.';
-const ROOMS = { yard: CONFIG, cave: CAVE_CONFIG, court: COURT_CONFIG }; // 'castle' joins once loadCastle succeeds
-const LOG_ROOMS = ['court', 'castle']; // the rooms with a warden's log, clue cards, prompt line, notice line and tray
+const ROOMS = { yard: CONFIG, cave: CAVE_CONFIG, court: COURT_CONFIG }; // 'castle', 'dock' join once their loads succeed
+const LOG_ROOMS = ['court', 'castle', 'dock']; // the rooms with a warden's log, clue cards, prompt line, notice line and tray
 const SUBLINES = {
   yard: 'Night shift. Three surges. Hold the yard.',
   cave: 'Sea cave under the breakwater. Three chambers. Bring salt.',
   court: COPY.subline,
   castle: CASTLE_COPY.subline,
   tunnel: CASTLE_COPY.tunnelSub, // the Tunnel start's own: the walk from the Caterpillar's gate
+  dock: DOCK_COPY.subline,
 };
 const SETTINGS_KEY = 'lanternyard.settings';
 const GHOST_MS = 350; // touch: a click this soon after a card, the log or the pause card opens is the lifted finger's, not a tap
@@ -104,6 +135,7 @@ async function boot() {
   const drawStats = { calls: 0, triangles: 0 }; // the last frame's draw calls and triangles
   const actors = createActors(scene);
   const vm = createViewmodel(camera.aspect, camera);
+  vm.resize(camera.aspect, window.innerHeight); // D9: seat the short-viewport drop/shrink from the first frame
   const controls = createControls(canvas);
   const settings = loadSettings();
   // Touch (layout C): the on-screen controls feed controls.touch; with no touch they stay hidden.
@@ -120,6 +152,7 @@ async function boot() {
     },
   });
   const pages = createPages();
+  const filmBubble = createFilmBubble(); // the cutaway film's speech bubble, empty until its line
   const handover = createHandover(renderer); // #29: the fade and the dissolve between levels
 
   audio.setMuted(settings.muted);
@@ -222,6 +255,10 @@ async function boot() {
     if (cfg.room === 'court' || cfg.room === 'castle') {
       vm.setSpecs(cfg.weapons, cfg.swapTime);
       vm.setWeapon('bore', cfg.weapon, cfg.room); // the salt gun; the crossbow, the halberd and the cup come by a swap
+    } else if (cfg.room === 'dock') {
+      // sea-1-dock R3: carried slung from arrival (the carbine, shown - no harpoon hand model
+      // built this pass, REDUCED FIDELITY); the correct spec either way, never the harpoon's.
+      vm.setWeapon('carbine', (cfg.weapons && cfg.weapons.carbine) || cfg.weapon, 'dock'); // sea-2 R11: the harpoon tool is drawn once sim.weapon names it
     } else {
       vm.setWeapon(cfg.room === 'cave' ? 'bore' : 'carbine', cfg.weapon);
     }
@@ -256,7 +293,25 @@ async function boot() {
   const TUNNEL_DARK = 0x0a0907;
   // The story card each hand-over stops on (owner, after G29a): the next chapter's card, the same
   // one its title start shows. The cave's title start shows none, so the yard's crater has none.
-  const JOURNEY_CARD = { court: 'arrive', castle: 'end' }; // (not an Object.freeze literal: tests/snapshot.test.js finds the __lanternyard handle by the first one)
+  const JOURNEY_CARD = { court: 'arrive', castle: 'end', dock: 'dockArrive' }; // (not an Object.freeze literal: tests/snapshot.test.js finds the __lanternyard handle by the first one)
+
+  /**
+   * The cover's colour as a level is handed into (sea-1-dock R1, R10): up (the cave's daylight),
+   * down (the crater's dark), or level (the breach - the dock's own arrival fog, DOCK_CONFIG,
+   * never the crater's near-black: it is a gap in a wall, not a pit). to === 'castle' keeps its
+   * own tunnel dark regardless of way. Replaces the shipped ternary (up/down only); up and down
+   * return exactly what they returned before.
+   */
+  function coverOf(to, way) {
+    if (to === 'castle') return TUNNEL_DARK;
+    if (way && way.way === 'level') return DOCK_CONFIG.dawn.fogColor;
+    return way && way.way === 'up' ? 0xfff4dc : 0x050403;
+  }
+
+  /** The camera's dip for a mouth with no rubble path (sea-1-dock R1, R10): up and down unchanged; level (the breach) lifts nothing - a gap in a wall, not a pit. */
+  function liftOf(wayStr) {
+    return wayStr === 'up' ? 1.2 : wayStr === 'level' ? 0 : -1.6;
+  }
 
   /**
    * Issue #29: a level just handed over is not drawn until its programs are built: a few of the
@@ -301,7 +356,7 @@ async function boot() {
   function journeyOn(to) {
     const key = JOURNEY_CARD[to];
     const way = passageOf(sim);
-    const hex = to === 'castle' ? TUNNEL_DARK : way && way.way === 'up' ? 0xfff4dc : 0x050403; // (the yard's dark: an amber-black, not pure black)
+    const hex = coverOf(to, way); // (the yard's dark: an amber-black, not pure black; sea-1-dock: level is the dock's own fog)
     if (!key || (to === 'castle' && !keepRules)) { handOver(to, hex); handover.arrive(hex, PASSAGE.arrive); return; }
     handover.fade(hex, 1);
     handover.update(0); // (fade only sets the strength: update writes it, holding every timer)
@@ -357,6 +412,11 @@ async function boot() {
       const events = keepRules.keep.arrive(sim, castleCarry);
       if (Array.isArray(events)) fanOut(events);
       if (typeof keepRules.keep.enterRoad === 'function') keepRules.keep.enterRoad(sim, pose);
+    } else if (to === 'dock') {
+      // sea-1-dock R6: the yard's breach journeys in here - seatTitle still seats the slung
+      // carbine first, then seatCarry (inside dock.js's own arrive) lays any carried kit on top.
+      const events = dockArrive(sim, carry);
+      if (Array.isArray(events)) fanOut(events);
     } else {
       seatCarry(sim, carry);
       if (to === 'court') pages.onEvent({ type: 'logEntry', key: 'fromCave' }); // the log has the cave's page: the pencil tick says so
@@ -488,6 +548,8 @@ async function boot() {
       // start (the owner, 2026-11-19): the same run, seated just through the Caterpillar's gate at the
       // start of the walk to the road, right after his death, with the kit the wood leaves.
       if (runStart && keepRules && typeof keepRules.keep.enterRoad === 'function') keepRules.keep.enterRoad(sim, runStart === 'road' ? { out: true } : { start: true });
+      // sea-1-dock R6: a fresh dock deploy, no carry - seatTitle alone seats the slung carbine.
+      if (room === 'dock') dockArrive(sim, null);
     } else if (checkpoint && !restoreAtCheckpoint()) {
       enterRoom(runRoom); // no checkpoint to go back to: the level starts over
       fresh = true;
@@ -633,7 +695,7 @@ async function boot() {
     castleViews = await loadCastleViews(cfg);
     roomBtns.castle = document.getElementById('deploy-castle');
     roomBtns.castle.textContent = CASTLE_COPY.button; // words by textContent only
-    for (const n of document.querySelectorAll('.castlenote')) n.textContent = CASTLE_COPY.controls;
+    seatControlsCards(); // (fist-sway: the every-level notes, not the castle's own: true in every room)
     bindRoomBtn('castle', roomBtns.castle);
     roomBtns.castle.disabled = false;
     const roadBtn = document.getElementById('deploy-road'); // the Road start: the castle's run from the road's foot
@@ -654,6 +716,27 @@ async function boot() {
       tunnelBtn.disabled = false;
       roomBtns.tunnel = tunnelBtn; // Enter on the focused Tunnel button starts it
     }
+    return true;
+  }
+
+  /**
+   * sea-1-dock: the fifth room, loaded once boot is done and guarded end to end, the castle's own
+   * pattern - but DOCK_CONFIG and dock.js's rules are plain static modules (sim.js's encounter
+   * table already wires them; unlike the castle, nothing here is bolted on incrementally), so only
+   * the 3D engine side (world.loadDock, not yet built) needs the guard. Any failure - including
+   * world.loadDock simply not existing yet - leaves the Dock button empty (hidden) and the other
+   * rooms exactly as they were (world.loadCastle's own catch below covers it, same as the castle's).
+   */
+  async function loadDock() {
+    const probe = createSim(1, DOCK_CONFIG);
+    if (!probe.waves || !('stage' in probe.waves)) return false;
+    if (!(await world.loadDock(DOCK_CONFIG))) return false;
+    ROOMS.dock = DOCK_CONFIG;
+    roomBtns.dock = document.getElementById('deploy-dock');
+    if (!roomBtns.dock) return false; // index.html not wired either: fail the same way
+    roomBtns.dock.textContent = DOCK_COPY.button; // words by textContent only
+    bindRoomBtn('dock', roomBtns.dock);
+    roomBtns.dock.disabled = false;
     return true;
   }
 
@@ -756,7 +839,7 @@ async function boot() {
 
   window.addEventListener('resize', () => {
     world.resize();
-    vm.resize(camera.aspect);
+    vm.resize(camera.aspect, window.innerHeight);
   });
 
   function fanOut(events) {
@@ -776,6 +859,7 @@ async function boot() {
       }
       if (ev.type === 'roadThud') shake('boulder'); // #29: the boulder lands: the ground shakes, not the warden (no hurt jolt, no flinch)
       if (ev.type === 'craterBlast' && !ev.skipped) shake('crater'); // #29: the last foe slams into the concrete
+      if (ev.type === 'breach' && !ev.skipped) shake('crater'); // the yard round: and into the east wall's stack, as hard
       if (ev.type === 'vaultBreak' && !ev.skipped) shake('vault'); // #29: the vault is struck, and comes down
       if (ev.type === 'allClear' && inCourt() && keepRules && typeof keepRules.keep.enterRoad === 'function') journeyDue = 'castle'; // #29: the wood's end runs on
       if (ev.type === 'won') {
@@ -783,6 +867,9 @@ async function boot() {
         else if (inCourt() && journeyDue === 'castle') { /* #29: already on the road */ }
         else if (inCourt()) showCard('end', toCastle, !!keepRules); // the third card, then the castle (or the title if it cannot load)
         else if (runRoom === 'castle') showCard('dawn', backToTitle, false); // the after-the-dawn card, then the title
+        // sea-1-dock R1: ENDS says the dock stops here for now (no passage out yet; a later
+        // chapter replaces this) - its own closing card, then the title, as the castle's dawn card.
+        else if (ENDS[runRoom]) showCard('dockClose', backToTitle, false);
         else finish('WON');
       }
       if (ev.type === 'lost') finish('LOST');
@@ -852,7 +939,7 @@ async function boot() {
     const way = passageOf(sim); // #29: down into the crater, up toward the daylight
     // (the rubble ways: the feet themselves go down the ramp or up the heap, and the follow is a
     // scene with its own camera; only a passage with no path still dips the view)
-    const lift = way && !way.path ? (way.way === 'up' ? 1.2 : -1.6) * way.k * way.k : 0;
+    const lift = way && !way.path ? liftOf(way.way) * way.k * way.k : 0;
     const quakeY = quake();
     camera.position.set(
       pl.x + (Math.random() - 0.5) * 0.05 * jolt,
@@ -860,10 +947,17 @@ async function boot() {
       pl.z,
     );
     camera.rotation.set(pl.pitch - 0.03 * jolt - fall * 0.5, pl.yaw, fall * 0.6);
+    // art critique C4: the glass view used to leave the camera facing the mast, with the field
+    // unchanged from glass down, so the sightline puzzle had nothing to sight. While raised, the
+    // collar's own bearing (sim.waves.glass.collar, degrees, the same frame as cfg.glass.marks'
+    // az) drives the yaw directly - the landmarks dock.js now builds sit at those exact bearings.
+    const glass = sim.cfg.encounter === 'dock' && sim.waves.glass;
+    if (glass && glass.up) camera.rotation.y = (-glass.collar * Math.PI) / 180;
+    const glassFov = glass && glass.up ? 30 : FOV;
     if (sceneEase) {
       // Back from the rill: ease from where the scene left the view to the warden's eye.
-      easeFrom(sceneEase, FOV);
-    } else setFov(FOV);
+      easeFrom(sceneEase, glassFov);
+    } else setFov(glassFov);
   }
 
   /** Eases the camera from where a scene left it (e: { pos, quat, fov, t }) to where it is placed now (the lens fov). */
@@ -983,13 +1077,19 @@ async function boot() {
       if (sceneBefore === 'cutaway' && !sceneNow) cutDip = CUTAWAY.fade; // the werewolf cutaway: back to the warden out of black
       const way = passageOf(sim); // #29: the crater's dark, the shaft's light, as the warden goes through
       if (way) {
-        handover.fade(way.way === 'up' ? 0xfff4dc : 0x050403, way.cover != null ? way.cover : way.k * way.k); // the rubble's: a touch walking on, then the follow's fade
-        if (way.done && NEXT[runRoom]) journeyDue = NEXT[runRoom];
+        handover.fade(coverOf(null, way), way.cover != null ? way.cover : way.k * way.k); // the rubble's: a touch walking on, then the follow's fade
+        if (way.done && (way.to || NEXT[runRoom])) {
+          const to = way.to || NEXT[runRoom]; // yard-split: the way walked through says where (journey.js WAY_TO): the crater to the cave, the breach to the quay
+          // sea-1-dock: loadDock failing hides the Dock button; a yard won without it still
+          // brings the wall down and ends on the shipped won card, with the hint saying so.
+          if (!ROOMS[to]) { finish('WON'); hud.hint(DOCK_COPY.loadFailure); }
+          else journeyDue = to;
+        }
       }
       ear.x = sim.player.x;
       ear.z = sim.player.z;
       ear.yaw = sim.player.yaw;
-      audio.update(sim, ear); // after the fan-out; moves what is sounding, starts nothing
+      audio.update(sim, ear); // after the fan-out; moves what is sounding. The dock's bed events (sea-2 R5) start here, scheduled on the AudioContext clock, which freezes on pause (Security A7), so none is owed on resume.
     }
     // the werewolf cutaway's dip to black at its end, and the fade back in from it (CUTAWAY.fade)
     const playing = sim.waves && sim.waves.scene;
@@ -1019,6 +1119,7 @@ async function boot() {
     const inScene = !!(sim.waves && sim.waves.scene) || theEnd;
     document.getElementById('hud').classList.toggle('scene', inScene);
     document.body.classList.toggle('scene', inScene);
+    filmBubble.update(sim.waves && sim.waves.scene, innerWidth, innerHeight);
     placeCamera(time);
     const animDt = state === 'TITLE' ? dt : simDt;
     world.update(sim, animDt, time);
@@ -1041,8 +1142,8 @@ async function boot() {
       inLogRoom: inLogRoom(),
       sceneSkippable: !!cut && cut.skippable !== false, // the bloom, the crater, the vault, the castle's strike: not the pyre or the triumph
       film: !!cut && cut.kind === 'cutaway', // the werewolf cutaway: SKIP alone over the film
-      weaponCount: carried(sim).length, // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
-      useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, else a hand
+      weaponCount: swapHeld(sim) ? 1 : carried(sim).length, // (the dock's contest and a thrown iron hold the hand: no swap button) // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
+      useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, spectacles at anything to read, else a hand
       scene: !!cut || theEnd, // any cut scene: the look hint holds (and does not count) under it
       dt, // the look hint counts the seconds of play
     });
@@ -1093,6 +1194,8 @@ async function boot() {
       get sim() { return snapshot(); },
       get draw() { return { calls: drawStats.calls, triangles: drawStats.triangles }; }, // a fresh pair of numbers
       get audio() { return audio.stats(); }, // a fresh stats snapshot on every read
+      // sea-2 R1/R2 (Security A5): a fresh by-value read of the dock's plain-number probe and the drawn tool's projected rectangle.
+      get art() { return JSON.parse(JSON.stringify({ dock: world.dockProbe ? world.dockProbe() : null, tool: vm.bounds ? vm.bounds() : null })); },
       // QA-only action surface: the one member of this object that does something. It plays a
       // catalogue cue for the listening check, with every option clamped inside audio.js; it
       // goes through the mute gate and touches no game state. Everything else here is read-only.
@@ -1100,9 +1203,11 @@ async function boot() {
     }),
   });
 
+  seatControlsCards();
   setState('TITLE');
   requestAnimationFrame(frame);
   loadCastle().catch((err) => console.error(err)); // not awaited: the title is up and the other three rooms are ready now
+  loadDock().catch((err) => console.error(err)); // sea-1-dock: same pattern, same reason
 }
 
 boot().catch((err) => { console.error(err); fatal(ENGINE_FAIL); });

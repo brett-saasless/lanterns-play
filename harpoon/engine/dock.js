@@ -42,6 +42,41 @@ import { buildClippings } from './clippings.js';
 import { buildLadders } from './dockladders.js'; // dock-swim: the ladders out of the water, and the splash
 import { LADDERS } from '../logic/dockmap.js';
 
+/** post-merge (item 2): the quay's setts are drawn in this many tiles across and along (x, z): 4 by 3, about 8 m by 6.7 m. */
+export const SETT_TILES = Object.freeze([4, 3]);
+/** post-merge (item 2): the radians spare on each side of the doorway's wedge of bearings from inside the inn (settPortal). */
+export const SETT_PORTAL_PAD = 0.03;
+/**
+ * post-merge (item 2): an indexed geometry (mergeGeo's) cut into `n` = [nx, nz] tiles over the plan rect `r`, each triangle
+ * to the tile its middle falls in (outside the rect, the nearest). Every attribute is kept. Tile k = j * nx + i; an empty one is null.
+ */
+export function splitTiles(geo, r, n) {
+  const [nx, nz] = n; const idx = geo.index; const P = geo.attributes.position;
+  const names = Object.keys(geo.attributes); const buckets = Array.from({ length: nx * nz }, () => []);
+  const tri = idx ? idx.count / 3 : P.count / 3; const at = (k) => (idx ? idx.getX(k) : k);
+  for (let t = 0; t < tri; t++) {
+    const a = at(3 * t); const b = at(3 * t + 1); const c = at(3 * t + 2);
+    const cx = (P.getX(a) + P.getX(b) + P.getX(c)) / 3; const cz = (P.getZ(a) + P.getZ(b) + P.getZ(c)) / 3;
+    const i = Math.max(0, Math.min(nx - 1, Math.floor(((cx - r.minX) / (r.maxX - r.minX)) * nx)));
+    const j = Math.max(0, Math.min(nz - 1, Math.floor(((cz - r.minZ) / (r.maxZ - r.minZ)) * nz)));
+    buckets[j * nx + i].push(a, b, c);
+  }
+  const out = [];
+  for (const list of buckets) {
+    if (!list.length) { out.push(null); continue; }
+    const map = new Map(); const order = [];
+    const idxOut = list.map((v) => { let k = map.get(v); if (k === undefined) { k = order.length; map.set(v, k); order.push(v); } return k; });
+    const g = new THREE.BufferGeometry();
+    for (const nm of names) {
+      const A = geo.attributes[nm]; const sz = A.itemSize; const arr = new Float32Array(order.length * sz);
+      order.forEach((v, k) => { for (let q = 0; q < sz; q++) arr[k * sz + q] = A.array[v * sz + q]; });
+      g.setAttribute(nm, new THREE.Float32BufferAttribute(arr, sz));
+    }
+    g.setIndex(idxOut); out.push(g);
+  }
+  return out;
+}
+
 // Flat palette colours (UI direction, Palette) - no canvas textures this pass.
 const LAMP_BLACK = 0x14110f;
 const TAR_BROWN = 0x3b2a1e;
@@ -754,10 +789,30 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   // with no far mesh: the flat cobble plane under them is what is left when they fade (the atmosphere round's dithered
   // cross-fade, one second, latched), and their own box, not a sphere, leaves them out of a frame that cannot hold them.
   const QUAY = ZONES.find((zn) => zn.id === 'quay').rects[0];
-  const settLod = createLod([[QUAY.minX, QUAY.maxX, 0, 0.3, QUAY.minZ, QUAY.maxZ]]);
-  const settMat = lodFade(M.cobble.clone(), settLod.fade, 'near'); lodFade(jointMat, settLod.fade, 'near');
+  const settTiles = [];
+  const settLod = createLod([[QUAY.minX, QUAY.maxX, 0, 0.3, QUAY.minZ, QUAY.maxZ]]); // (post-merge: the whole quay's, for the probe; the tiles below fade each by its own)
   const settBand = ATMO.lod.setts[tier.name === 'phone' ? 'phone' : 'desktop'];
-  for (const m of [cutMesh(cut.backing, jointMat, 'dock:joints'), cutMesh(cut.setts, settMat, 'dock:setts')]) if (m) settLod.near(m);
+  // post-merge (the brief's item 2, the phone caps): the setts and their joints are cut into SETT_TILES tiles, one draw a
+  // tile and material, each with its own fade from its own box (the same band, the same dithered one-second cross-fade to
+  // the flat cobble plane): the setts give way tile by tile with the eye's distance, not all at once with the quay's
+  // nearest edge, and the frustum leaves out the tiles a view cannot hold. From inside the inn, door open, only the tiles
+  // seen through the doorway are drawn (settPortal).
+  const jointTiles = cut.backing.length ? splitTiles(mergeGeo(cut.backing), QUAY, SETT_TILES) : [];
+  const settGeoTiles = cut.setts.length ? splitTiles(mergeGeo(cut.setts), QUAY, SETT_TILES) : [];
+  for (let k = 0; k < SETT_TILES[0] * SETT_TILES[1]; k++) {
+    if (!jointTiles[k] && !settGeoTiles[k]) continue;
+    const i = k % SETT_TILES[0]; const j = Math.floor(k / SETT_TILES[0]);
+    const tx = (QUAY.maxX - QUAY.minX) / SETT_TILES[0]; const tz = (QUAY.maxZ - QUAY.minZ) / SETT_TILES[1];
+    const lod = createLod([[QUAY.minX + i * tx, QUAY.minX + (i + 1) * tx, 0, 0.3, QUAY.minZ + j * tz, QUAY.minZ + (j + 1) * tz]]);
+    const tile = { lod, meshes: [], box: null };
+    for (const [geo, mat, name] of [[jointTiles[k], lodFade(jointMat.clone(), lod.fade, 'near'), 'dock:joints'], [settGeoTiles[k], lodFade(M.cobble.clone(), lod.fade, 'near'), 'dock:setts']]) {
+      if (!geo) { mat.dispose(); continue; }
+      const m = new THREE.Mesh(geo, mat); m.name = name; m.receiveShadow = true; m.userData.relief = true; reliefMeshes.push(m); group.add(m);
+      geo.computeBoundingBox(); if (tile.box) tile.box.union(geo.boundingBox); else tile.box = geo.boundingBox.clone();
+      lod.near(m); tile.meshes.push(m);
+    }
+    settTiles.push(tile);
+  }
   cutMesh(cut.boards, M.plank, 'dock:boards');
   cutMesh(cut.timber, M.timber, 'dock:timber-cut');
   cutMesh(cut.bone, M.bone, 'dock:bone-cut');
@@ -906,7 +961,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     renderer.shadowMap.enabled = true; // art critique C10: one shadow light (the gangway lantern, then the low sun)
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
-  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; innLod.reset(); settLod.reset(); if (pequod && pequod.resetLod) pequod.resetLod(); if (atmo) atmo.hide(); }
+  function hide() { group.visible = false; harbour.position.set(0, 0, 0); if (nautilus) nautilus.hide(); slots[0].light.intensity = 0; innLod.reset(); settLod.reset(); for (const t of settTiles) t.lod.reset(); if (pequod && pequod.resetLod) pequod.resetLod(); if (atmo) atmo.hide(); }
 
   const CASTOFF_RAMP_S = 1.5; // eases 0 to CASTOFF_SPEED over this long, then holds
   const CASTOFF_SPEED = 0.6; // m/s, the design's own castOff.shipSpeed (dockconfig.js)
@@ -953,8 +1008,9 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
       } catch (err) { if (!warned) { warned = true; console.warn('the sky and fog stopped updating:', err && err.message); } }
     }
     // the atmosphere round: the inn's far swap and what the frustum leaves out, from the camera this frame is drawn with
-    if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); settLod.update(camera, dtS, settBand, harbour.position); }
+    if (camera) { lastCamera = camera; innBand = lodBand('inn', tierName, lastDensity); if (innFar) innLod.update(camera, dtS, innBand, harbour.position); settLod.update(camera, dtS, settBand, harbour.position); for (const t of settTiles) t.lod.update(camera, dtS, settBand, harbour.position); }
     if (landHidden) for (const [m] of landWas) m.visible = false; // (the dock round: after the far versions have had their say: below in the cabin none of the land is drawn)
+    else if (camera && lastZone === 'tavern') settPortal(camera); // post-merge: in the inn, door open, only the setts seen through the doorway
     if (!sim || !sim.waves || typeof sim.waves.dawn !== 'number') { try { if (pequod && camera) pequod.update(sim, dtS, { camera, density: lastDensity }); } catch { /* the title's fly-through has no sim: the ship still sorts its sections */ } return; }
     const { fogDensity, sky } = skyOf(sim.waves.dawn, cfg);
     lastDensity = fogDensity;
@@ -1028,6 +1084,27 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
   let landHidden = ''; let landWas = [];
   const LAND_NAMES = /^dock:(joints|setts|boards|timber-cut|bone-cut|brick|inn-|lamp-|lit-windows|landing|helmet|hull-stand-in|chandler)/; // (the knot board round: the chandlery stands on the quay)
   const landMeshes = (mode) => { const out = []; const want = mode === 'setts' ? /^dock:(joints|setts)$/ : LAND_NAMES; for (const m of group.children) { if (m === (pequod && pequod.group)) continue; const walk = (o) => { if ((o.isMesh || o.isPoints) && want.test(o.name || '')) out.push(o); for (const c of o.children || []) walk(c); }; walk(m); } return out; };
+  /**
+   * post-merge (item 2): from inside the inn the quay is seen only through the doorway (TAVERN_DOOR, between its jambs at
+   * the wall's room face x -16.4 and its quay face x -16) and inside the camera's own sideways view. A sett tile is drawn
+   * only when its plan (x, z) overlaps that wedge of bearings from the eye, with SETT_PORTAL_PAD radians spare; the
+   * test is in plan, so it can only keep too much, never hide a tile the doorway shows.
+   */
+  const _fw = new THREE.Vector3();
+  function settPortal(camera) {
+    const ex = camera.position.x - harbour.position.x; const ez = camera.position.z - harbour.position.z;
+    if (ex > -16.4 - 0.05) return; // in the doorway itself (or outside): everything the frustum keeps
+    const ang = (x, z) => Math.atan2(z - ez, x - ex); // bearings east of the eye: every tile and both jambs lie in (-pi/2, pi/2)
+    const D = TAVERN_DOOR.rect;
+    let lo = Math.max(ang(-16.4, D.minZ), ang(-16, D.minZ)); let hi = Math.min(ang(-16.4, D.maxZ), ang(-16, D.maxZ));
+    camera.getWorldDirection(_fw); const fa = Math.atan2(_fw.z, _fw.x);
+    const half = Math.atan(Math.tan(((camera.fov || 70) * Math.PI) / 360) * (camera.aspect || 1)) / Math.max(0.2, Math.hypot(_fw.x, _fw.z));
+    lo = Math.max(lo, fa - half) - SETT_PORTAL_PAD; hi = Math.min(hi, fa + half) + SETT_PORTAL_PAD;
+    for (const t of settTiles) {
+      const b = t.box; const a = [ang(b.min.x, b.min.z), ang(b.min.x, b.max.z), ang(b.max.x, b.min.z), ang(b.max.x, b.max.z)];
+      if (Math.max(...a) < lo || Math.min(...a) > hi || hi < lo) for (const m of t.meshes) m.visible = false;
+    }
+  }
   const lastAt = new THREE.Vector3(0, 1.6, 16);
   const sphere = new THREE.Sphere(); const cullFrustum = new THREE.Frustum(); const cullM = new THREE.Matrix4();
   /** The atmosphere round: how many of the dock's visible meshes the frustum leaves out of this frame by their own spheres (the ship's and the inn's sections are counted by their own boxes). */
@@ -1069,7 +1146,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     // security A6: every halo's opacity, as the frozen table set it (constant; no time term anywhere)
     // the atmosphere round: the inn's fade (0 its carved fronts, 1 the far version), the band now, the two versions' triangles, and what the frustum left out this frame
     { const q = innLod.probe(); const t = innLod.tris(); const culledMeshes = culledCount();
-      { const sq = settLod.probe(); Object.assign(out, { lodSetts: sq.fades[0], lodSettsDist: sq.dist[0], lodSettsSwapStart: settBand[0], lodSettsSwapEnd: settBand[1], settsDrawn: settLod.tris().near }); }
+      { const sq = settLod.probe(); Object.assign(out, { lodSetts: sq.fades[0], lodSettsDist: sq.dist[0], lodSettsSwapStart: settBand[0], lodSettsSwapEnd: settBand[1], settsDrawn: settTiles.reduce((a, t) => a + t.lod.tris().near, 0), settTiles: settTiles.length }); }
       Object.assign(out, { lodInn: q.fades[0], lodInnDist: q.dist[0], lodInnSwapStart: innBand[0], lodInnSwapEnd: innBand[1], innFarTris, innNearTris, innNearDrawn: t.near, innFarDrawn: t.far, culledMeshes, innCulled: q.culled }); }
     if (atmo) { try { copyNumbers(out, '', atmo.probe()); out.fogNoiseMats = fogNoiseMats; out.hemiI = hemi.intensity / Math.PI; out.lampGlassI = glassMat.emissiveIntensity; out.litWindowI = windowMat.emissiveIntensity; } catch { /* a probe never breaks the room */ } }
     copyNumbers(out, '', frontStats); // sea-3 W2a: the inn fronts' windows and doors per face, ridge height, triangles and new draws

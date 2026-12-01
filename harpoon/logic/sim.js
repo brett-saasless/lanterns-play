@@ -28,6 +28,7 @@ import { restockPads, rollDrop, addDrop, stepPickups } from './pickups.js';
 import { openPassage, stepPassage, stepFollow, pathOf } from './journey.js'; // issue #29: the way on from a won level
 import { laneFloor, keepToPath } from './rubble.js'; // the rubble ways: the yard's ramp, the cave's heap (real ground)
 import { startWayout, stepWayoutScene, releaseLatch, wayoutKind } from './wayout.js'; // #29: the crater's and the vault's cut scenes
+import { castBoxes, withCast } from './castsolid.js'; // solid-cast: every character is solid to the warden's feet
 
 export { hostilesLeft };
 
@@ -232,8 +233,8 @@ function movePlayer(sim, input, dt, events) {
   const x0 = pl.x;
   const z0 = pl.z;
   if (enc.move) enc.move(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt); // the dock's own (dock-swim: its ladders)
-  else if (climbs(cfg)) climbMove(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt); // the yard's crates (#21)
-  else moveCircle(pl, { x: vx * dt, z: vz * dt }, pc.radius, sim.boxes, cfg.arena.half);
+  else if (climbs(cfg)) climbMove(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt, castBoxes(sim)); // the yard's crates (#21); its bodies (solid-cast)
+  else moveCircle(pl, { x: vx * dt, z: vz * dt }, pc.radius, withCast(sim, sim.boxes), cfg.arena.half); // solid-cast: the bodies, then the room
   const rubble = pathOf(sim);
   if (rubble) keepToPath(rubble, x0, z0, pl, pc.radius); // the trench's edge, the heap's flank: walls where the lane stands off the floor
 
@@ -509,8 +510,8 @@ function swing(sim, w, events) {
   const { cfg, player: pl } = sim;
   const wc = specOf(cfg, w);
   const f = facingOf(pl);
-  const struck = inFront(sim, wc.reach, wc.arc);
-  sim.stats.shots += 1;
+  const struck = wc.harmless ? [] : inFront(sim, wc.reach, wc.arc); // the dock's bare hands: thrown, seen, but no one is struck
+  if (!wc.harmless) sim.stats.shots += 1; // (a harmless punch is not a shot: the dock counts none)
   if (struck.length) sim.stats.hits += 1;
   const blow = { type: 'swing', x: pl.x + f.x * wc.reach, z: pl.z + f.z * wc.reach, hits: struck.map((e) => e.id) };
   if (wc.fist) blow.type = 'punch'; // the bare hands' blow is its own event: the halberd's model, cues and the gardeners' duck read swing
@@ -645,7 +646,8 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
     // sea-1-dock: the throw, the line and the stayed arm (dock.js); a harpoon just drawn throws once it is up (cfg.swapTime)
     if (input.fire && !(w.cooldown > 0)) fireHarpoon(sim, events);
   } else if (specOf(cfg, w).harmless) {
-    // the dock's bare hands: no harm to people there, so fire does nothing at all (dockconfig.js FIST_DOCK)
+    // the dock's bare hands: the punch is thrown (and seen) but strikes no one (dockconfig.js FIST_DOCK, swing)
+    if (input.fire && !pl.climbing) heave(w, specOf(cfg, w));
   } else if (input.fire && !pl.climbing) fire(sim, events); // on a ladder both hands are on the rungs (#21)
 
   if (sim.status === 'winning') {

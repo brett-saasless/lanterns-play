@@ -527,7 +527,7 @@ export function createSea(tier, parent) {
     if (st !== lastStand) lastStand = st || null;
     // (the contest feedback round) Ned's throw lands as the warden's does: a jet and a jolt in the cask, or a splash in the sea
     const ned = sim && sim.waves && sim.waves.nedIron;
-    if (ned && ned !== lastNed && cfgRef && ned.round >= 0 && ned.round < 3) {
+    if (ned && ned !== lastNed && !ned.solid && cfgRef && ned.round >= 0 && ned.round < 3) { // (post-merge: an iron that stood in a solid on its way throws no splash)
       const b = barrelAt(ned.round, sim.time || 0, cfgRef); const o = ned.hit ? NED_IRON.hit : NED_IRON.miss;
       splash = { x: b.x + o.dx, z: b.z + o.dz, y: SEA_Y, jet: ned.hit ? 1.5 : 1.8, big: ned.hit ? 1 : 3.2 }; splashT = 0; // (contest-ned) his round-3 miss: a clear splash beside the cask, 3.2 times the cards' size and spread, a taller jet (it was the warden's own: 1, 1)
       if (ned.hit) jolt[ned.round] = 0;

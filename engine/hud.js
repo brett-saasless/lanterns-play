@@ -3,12 +3,14 @@
 import { CONFIG } from '../logic/config.js';
 import { hostilesLeft } from '../logic/sim.js';
 import { specOf } from '../logic/weapon.js';
-import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, LABELS } from '../logic/script.js';
+import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, DOCK_NOTICES, LABELS } from '../logic/script.js';
 import { inTunnel } from '../logic/tunnelwalk.js';
 import { COURT_CONFIG } from '../logic/courtconfig.js';
 import { STAGES } from '../logic/keep.js';
 
 const $ = (id) => document.getElementById(id);
+/** Whether a speech plate is up (pages.js line(): #speech carries 'on' while someone speaks). */
+export function speechUp() { const p = $('speech'); return !!(p && p.classList && p.classList.contains('on')); }
 const HINTS = ['titlehint', 'pausehint', 'wonhint', 'losthint', 'cardhint'];
 
 /**
@@ -36,8 +38,8 @@ const ROOM_COPY = {
     // The plate's label is read from sim.weapon.name every frame (R22); the halberd and the cup have no ammunition.
     // The castle's garlic (#9) is named by its approved notice word, 'Garlic'.
     // The castle's hand lantern shows its own label and a dash, as the garlic.
-    ammoBy: { bore: 'Salt', crossbow: 'Stakes', halberd: LABELS.halberd, cup: LABELS.cup, garlic: NOTICES.garlic, lantern: LABELS.lantern },
-    dryBy: { crossbow: '', halberd: '', cup: '', garlic: '', lantern: '' }, drawing: 'Drawing',
+    ammoBy: { bore: 'Salt', crossbow: 'Stakes', halberd: LABELS.halberd, cup: LABELS.cup, garlic: NOTICES.garlic, lantern: LABELS.lantern, fist: 'Fist' },
+    dryBy: { crossbow: '', halberd: '', cup: '', garlic: '', lantern: '', fist: '' }, drawing: 'Drawing',
     // The court's end card leads into the castle (main.js): there is no closing card, so no won words.
     reached: 'Place reached', wonTitle: '', wonSub: '',
     lostSub: (st, n, at) => `The warden wakes at ${PLACES[at] || PLACES[0]}.`,
@@ -51,6 +53,19 @@ ROOM_COPY.castle = {
   wave: CASTLE_PLACES[0],
   lostSub: (st, n, at) => `The warden wakes at ${CASTLE_PLACES[at] || CASTLE_PLACES[0]}.`,
 };
+// sea-1-dock: no wave spawner either, so it inherits the court's null start/cleared/quiet - without
+// this, ROOM_COPY[room] || ROOM_COPY.yard would fall back to the YARD's own banner text (found
+// live via the smoke harness: "Surge 1 of undefined", ev.of read off a waves.count the dock has
+// none of). REDUCED FIDELITY: no place-name plate wired yet (dockmap.js's own BANNER_OF/zoneAt),
+// left for a fuller pass - render() below never reaches the court branch that would use one.
+ROOM_COPY.dock = {
+  ...ROOM_COPY.court, wave: 'Dock', wonTitle: '', wonSub: '',
+  // art critique D1, D2, D3: the carbine is carried slung and cannot fire (Conflicts 2), and the
+  // harpoon has no magazine either (dockconfig.js), so there is no ammunition word, no dry prompt
+  // and no wave plate to show on the dock at all - render() below routes both weapons through the
+  // noAmmo path and setRoom hides #wavebox outright.
+  ammo: '', unit: '', dry: '',
+};
 /** Rooms that have a warden's log, a clue card, a prompt, a notice line and an item tray. */
 export const hasLog = (room) => room === 'court' || room === 'castle';
 const PLACE_NAMES = { court: PLACES, castle: CASTLE_PLACES };
@@ -62,14 +77,17 @@ const PLACE_NAMES = { court: PLACES, castle: CASTLE_PLACES };
  */
 export function snapshotOf(sim, draw) {
   const { player: p, stats: st, weapon: w, waves } = sim;
+  // sea-1-dock: the dock's waves has no index/queue/phase (no wave spawner) - its own progress
+  // field is `stage` (0 to 4), the same concept under the shipped rooms' own name.
+  const index = typeof waves.index === 'number' ? waves.index : typeof waves.stage === 'number' ? waves.stage : null;
   return {
     time: sim.time,
     status: sim.status,
-    stage: waves.index,
+    stage: index,
     player: { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, health: p.health },
     stats: { ...st },
     weapon: { mag: w.mag, reserve: w.reserve, reloading: w.reloading },
-    waves: { index: waves.index, count: typeof waves.count === 'number' ? waves.count : STAGES, queued: waves.queue.length, phase: waves.phase },
+    waves: { index, count: typeof waves.count === 'number' ? waves.count : STAGES, queued: Array.isArray(waves.queue) ? waves.queue.length : 0, phase: waves.phase },
     scene: !!waves.scene,
     enemies: sim.enemies.map((e) => ({ type: e.type, hp: e.hp })),
     draw: { calls: draw ? draw.calls : 0, triangles: draw ? draw.triangles : 0 },
@@ -90,14 +108,93 @@ export function drawnTool(held, drawn, swapLeft, swapTo) {
 }
 
 /**
+ * Whether the viewmodel shows anything in hand, pure so a test can drive it. On the dock, sim.waves.kit is 'slung' from
+ * arrival until signing on (dock.js seatTitle, stowCarbine): it names the carbine on the warden's back, not the hand. The
+ * contest iron (stage 0) and Queequeg's own (stage 1) are both put in hand while the kit is still 'slung', so the slung
+ * kit empties the hand only while the weapon in hand is that slung carbine (the owner, 2026-11-30: "when you gain the
+ * harppo, it shoudl show in your hand like other weapons"). The glass up empties it whatever is held (R6 item 2).
+ */
+export function handShown(sim, weapon) {
+  const w = sim && sim.waves;
+  if (!w) return true;
+  if (w.glass && w.glass.up) return false;
+  if (w.kit === 'slung') return !!(weapon && (weapon.name === 'harpoon' || weapon.name === 'fist')); // (fist: the bare hands show, the owner, 2026-11-30)
+  return true;
+}
+
+/**
+ * The knot board fix round (KB3a, H3a; the owner: "Raise the plate above the health panel, hide the prompt while someone is
+ * speaking, and make sure three lines fit on the smaller phone"; and keep it clear of the held harpoon's head), and N3 (a
+ * lit look for the dock's Knot, Lay and Log tags, clearly different from the unlit one). index.html is held byte-identical
+ * (security A7, tests/dockart.test.js), so these rules are added after its own by createHud, as one <style> (text only,
+ * never markup from data; the page's CSP limits scripts, not styles). They win over index.html's by coming later.
+ *
+ * The speech plate, the one every speaker on every level uses, sits at the left over the health plate and the tray (Knot,
+ * Lay, Log on the dock, the court's items; both end 132 px up), never wider than the left half less its margins, so the
+ * crosshair and the harpoon's head, right of the middle, stay clear. In a short window it is set closer (16 px on 21), so
+ * three lines fit over the health plate at 667 by 320. On touch it sits low between the stick and jump, under the crosshair
+ * (its sides are #touch's own sizes, restated, since the plate is not inside #touch). hud.js holds the prompt line back
+ * while it is up (render below).
+ *
+ * The proof tags, the warden's checklist (pages.js proofClass, through rightness()): won and right is crossed off, a filled
+ * glass plate with a tick before the word and the word struck through, with a soft glow; taken but wrong is amber with a
+ * cross before the word and no strike (wrong never looks done); not yet taken is the word dimmed in a dashed outline. They
+ * stay 24 px tall, so the tray's top stays 132 px up; in a short window they are set closer, so the tray keeps to its old width (the
+ * quay's R27 shade patch lies just right of it at 667 by 320).
+ *
+ * Fix round 2 (F1a, the owner: "Cap the plate's height on touch so long lines never cover the crosshair or the harpoon (scroll
+ * or split them), hold pickup messages back while a plate shows, and give long lines more time on screen"). On a phone the
+ * plate's words are capped at PLATE_TOUCH_LINES lines of 21 px (pages.js splits a longer line into pages, each shown its share
+ * of the line's time), so its top stays below the crosshair's lower tick and the held harpoon's head. While a plate is up the
+ * pickup toast and the notice line are hidden at once (no 0.3 s fade over the plate) and their clocks wait (tick below), and
+ * the swiping thumb, drawn over the look zone where the plate's first line sits, is hidden.
+ */
+export const PLATE_TOUCH_LINES = 3; // fix round 2 (F1a): the most lines the plate shows on a phone (pages.js splits a longer line into pages)
+export const PLATE_CSS = `
+#speech { left: 24px; bottom: 140px; transform: none; max-width: min(44ch, calc(50vw - 48px)); }
+@media (max-height: 480px) {
+  html:not(.touch) #speech { padding: 6px 14px; }
+  html:not(.touch) #speech .said { font-size: 16px; line-height: 21px; }
+  html:not(.touch) #speech .who { font-size: 10px; margin-bottom: 2px; }
+  html.touch #speech { left: calc(24px + var(--sal) + clamp(110px, 38vh, 170px) + 8px); right: calc(20px + var(--sar) + clamp(110px, 40vh, 180px) + 14px + clamp(56px, 18vh, 80px) + 8px); bottom: calc(8px + var(--sab)); max-width: none; transform: none; }
+  html.touch #speech .said { display: block; max-height: ${PLATE_TOUCH_LINES * 21}px; overflow: hidden; }
+}
+#hud:has(#speech.on) #toast, #hud:has(#speech.on) #notice-line { opacity: 0; transition: none; }
+body:has(#speech.on) #touch > .lookhint { opacity: 0; transition: none; }
+@media (max-height: 400px) {
+  #tray:has(.proof) { padding: 4px 6px; gap: 3px; }
+  #tray .slot.proof { font-size: 14px; padding: 0 4px; height: 22px; line-height: 20px; }
+}
+@media (max-height: 350px) {
+  html.touch #speech { right: calc(20px + var(--sar) + 110px + 14px + clamp(56px, 18vh, 80px) + 8px); }
+}
+#tray .slot.proof { width: auto; height: 24px; padding: 0 7px; border-radius: 3px; line-height: 22px; box-sizing: border-box; }
+#tray .slot.proof.ghost { background: transparent; color: var(--chalk); opacity: 0.45; border: 1px dashed var(--chalk); }
+#tray .slot.proof.done { background: var(--glass); color: var(--bilge); opacity: 1; border: 1px solid var(--glass); font-weight: 700; box-shadow: 0 0 8px rgba(127, 214, 194, 0.6); text-decoration: line-through; text-decoration-thickness: 2px; }
+#tray .slot.proof.done::before { content: "\\2713\\00a0"; display: inline-block; text-decoration: none; }
+#tray .slot.proof.wrong { background: var(--amber); color: var(--bilge); opacity: 1; border: 1px solid var(--amber); font-weight: 700; box-shadow: 0 0 8px rgba(255, 179, 71, 0.55); text-decoration: none; }
+#tray .slot.proof.wrong::before { content: "\\2717\\00a0"; display: inline-block; }
+`;
+
+/** Adds PLATE_CSS to the page once (a page with no head, as in the tests' stub, is left alone). */
+export function installPlateStyle(doc = typeof document !== 'undefined' ? document : null) {
+  try {
+    if (!doc || !doc.head || doc.getElementById('plate-style')) return false;
+    const st = doc.createElement('style'); st.id = 'plate-style'; st.textContent = PLATE_CSS; doc.head.appendChild(st);
+    return true;
+  } catch { return false; }
+}
+
+/**
  * lookKey (optional): the settings key the Look speed slider drives now ('sensitivity' for the
  * mouse, 'touchSensitivity' in touch mode); the slider writes and shows that one.
  */
 export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivity') {
+  installPlateStyle();
   const el = {
     hud: $('hud'), wavenum: $('wavenum'), hostiles: $('hostiles'), wavelab: $('wavelab'), hostlab: $('hostlab'), ammolab: $('ammolab'), mute: $('mutebox'),
     hbar: $('hbar'), hnum: $('hnum'), mag: $('mag'), reserve: $('reserve'), pips: $('pips'),
-    crosshair: $('crosshair'), hitmark: $('hitmark'), prompt: $('prompt'), banner: $('banner'), toast: $('toast'),
+    crosshair: $('crosshair'), hitmark: $('hitmark'), prompt: $('prompt'), banner: $('banner'), toast: $('toast'), wavebox: $('wavebox'),
     notice: $('notice-line') || { classList: { add() {}, remove() {} }, textContent: '' }, // the notice line (R10)
     dmg: $('dmg'), lowhp: $('lowhp'), dirarc: $('dirarc'), fade: $('fade'),
   };
@@ -121,12 +218,16 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
   function setRoom(cfg) {
     room = cfg.room;
     copy = ROOM_COPY[room] || ROOM_COPY.yard;
-    const court = hasLog(room);
+    const spawnerless = hasLog(room) || room === 'dock'; // sea-1-dock: no wave spawner either
     el.wavelab.textContent = copy.wave;
     el.hostlab.textContent = 'Hostiles';
     el.ammolab.textContent = copy.ammo;
-    el.wavenum.style.display = court ? 'none' : ''; // the place plate never shows a count
-    hostBox.style.display = court ? 'none' : '';
+    el.wavenum.style.display = spawnerless ? 'none' : ''; // the place plate never shows a count
+    hostBox.style.display = spawnerless ? 'none' : '';
+    // art critique D3: the wave plate (built for "Surge N of M") has nothing of its own to say on
+    // the dock - the place banner already names the location - and it read exactly like a
+    // tappable title button sitting over live gameplay. Hidden outright, not relabelled.
+    if (el.wavebox) el.wavebox.style.display = room === 'dock' ? 'none' : '';
     buildPips(cfg.weapon.magazine);
     for (const k of Object.keys(last)) delete last[k];
   }
@@ -179,13 +280,18 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
       const onWalk = room === 'castle' && inTunnel(pl.x, pl.z); // the walk from the Caterpillar's gate has its own name
       set('place', el.wavelab, onWalk ? WALK_PLACE : names[Math.min(sim.waves.index, names.length - 1)]);
       set('ammolab', el.ammolab, copy.ammoBy[w.name] || copy.ammo);
+    } else if (room === 'dock') {
+      // sea-1-dock: no wave count to show (REDUCED FIDELITY: no place-name plate wired yet
+      // either, dockmap.js's own BANNER_OF/zoneAt, left for a fuller pass).
     } else {
       set('wave', el.wavenum, `${sim.waves.index + 1}/${sim.waves.count}`);
+      set('ammolab', el.ammolab, spec.fist ? 'Fist' : copy.ammo); // the bare hands (config.js FIST): the plate names them
     }
     const boss = room === 'cave' && sim.waves.index === sim.waves.count - 1 && sim.waves.bossId != null
       ? sim.enemies.find((e) => e.id === sim.waves.bossId && !e.dead) : null;
-    if (court) {
-      // no hostile count in this room: the plate names the place
+    if (court || room === 'dock') {
+      // no hostile count in this room: the plate names the place (sea-1-dock: no spawner either -
+      // hostilesLeft assumes one, waves.js; found live via the smoke harness)
     } else if (boss) {
       set('hostlab', el.hostlab, 'Cantor');
       set('hostiles', el.hostiles, `${Math.max(1, Math.ceil((100 * boss.hp) / sim.cfg.cantor.hp))}%`);
@@ -204,10 +310,16 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     }
     // R22: the label, the count and the pips are all read from sim.weapon here, every frame.
     // The halberd, the garlic and the lantern show a dash and no pips; the cup shows one pip, lit when full (waves.items.cup).
-    const noAmmo = court && !!(spec.melee || spec.splash || spec.ward || spec.lamp);
-    const isCup = noAmmo && w.name === 'cup';
+    // art critique D1: neither of the dock's two weapons has a magazine (the carbine is slung and
+    // will not fire; the harpoon is thrown and hauled back, not reloaded) - both go through the
+    // same no-ammunition path the court's melee weapons use, so there is never a numeric 0/0 to
+    // misread as "out of ammo, go find some".
+    const dock = room === 'dock';
+    const noAmmo = (court && !!(spec.melee || spec.splash || spec.ward || spec.lamp)) || dock || !!spec.fist; // (the bare hands, every room: a dash)
+    const isCup = noAmmo && !dock && w.name === 'cup';
     const cupFull = isCup && !!sim.waves.items && sim.waves.items.cup === 'full';
-    set('mag', el.mag, noAmmo ? (isCup ? '' : '\u2013') : String(w.mag));
+    const dockLabel = dock ? (spec.slung ? 'Slung' : w.name.charAt(0).toUpperCase() + w.name.slice(1)) : null;
+    set('mag', el.mag, dock ? dockLabel : noAmmo ? (isCup ? '' : '\u2013') : String(w.mag));
     const emptyNow = noAmmo ? false : w.mag === 0;
     if (last.empty !== emptyNow) { last.empty = emptyNow; el.mag.classList.toggle('empty', emptyNow); }
     const total = isCup ? 1 : noAmmo ? 0 : spec.magazine;
@@ -228,11 +340,14 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     set('reserve', el.reserve, noAmmo ? '' : worn > 0 ? `/ ${w.reserve - worn} +${worn} worn` : `/ ${w.reserve}`);
 
     let prompt = '';
-    if (noAmmo) prompt = '';
+    if (noAmmo) prompt = ''; // art critique D2: no dry/empty prompt on the dock - neither weapon ever reloads
     else if (w.reloading) prompt = 'reload';
     else if (w.mag === 0 && w.reserve === 0) prompt = court ? (copy.dryBy[w.name] ?? copy.dry) : copy.dry;
     else if (w.mag === 0 && !spec.draw) prompt = 'Press R to reload';
-    if (interactText) {
+    // the knot board fix round (KB3a, H3a; the owner: "hide the prompt while someone is speaking"): the prompt line waits under the plate, and comes back when it goes
+    if (speechUp()) {
+      set('prompt', el.prompt, '');
+    } else if (interactText) {
       set('prompt', el.prompt, interactText);
     } else if (prompt === 'reload') {
       if (last.prompt !== 'reload') {
@@ -259,11 +374,15 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
       const rel = a - pl.yaw;
       el.dirarc.style.transform = `rotate(${(-rel * 180) / Math.PI}deg)`;
     }
-    timers.toast = Math.max(0, timers.toast - dt);
+    // Fix round 2 (F1a): a pickup's toast waits under a plate as the notice line does, and is shown its whole time after.
+    if (!speechUp()) timers.toast = Math.max(0, timers.toast - dt);
     if (timers.toast === 0) el.toast.classList.remove('on');
     timers.banner = Math.max(0, timers.banner - dt);
     if (timers.banner === 0) el.banner.classList.remove('on');
-    timers.notice = Math.max(0, timers.notice - dt);
+    // The contest feedback round: while a speech plate is up the notice line is not shown (index.html: it would overlap the
+    // plate), so its time waits too - Ned's challenge and "Fair throw" stand about 8 s, and the first throw's score, sent
+    // under them, had run out unseen before they went. It is shown its whole time once the plate has gone.
+    if (!speechUp()) timers.notice = Math.max(0, timers.notice - dt);
     if (timers.notice === 0 && noticeOn) { noticeOn = false; el.notice.classList.remove('on'); }
   }
 
@@ -323,9 +442,17 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
           banner(text, sub, 2);
         }
         break;
-      case 'notice':
-        if (Object.prototype.hasOwnProperty.call(NOTICES, ev.key)) notice(NOTICES[ev.key]);
+      // A notice is a key (NOTICES, or the dock's own DOCK_NOTICES, kept apart for tests/ui.test.js's walk: script.js) or, with
+      // no key, the words themselves (the dock's DOCK_NOTICE_TEMPLATES: the contest's score, a knot's or a ticket's name, the
+      // clippings). The contest feedback round (the owner, 2026-11-30): only NOTICES keys were shown, so every dock notice - the
+      // score among them - was dropped. Set as text only, whatever it holds (security A5, notice()).
+      case 'notice': {
+        const has = (t) => typeof ev.key === 'string' && Object.prototype.hasOwnProperty.call(t, ev.key);
+        if (has(NOTICES)) notice(NOTICES[ev.key]);
+        else if (has(DOCK_NOTICES)) notice(DOCK_NOTICES[ev.key]);
+        else if (ev.key == null && typeof ev.text === 'string') notice(ev.text);
         break;
+      }
       // A place name and nothing else, save a castle stage with a line under it (the Knight's
       // Walk's goal), which stays up long enough to read.
       case 'checkpoint': banner(ev.name, ev.sub || '', ev.sub ? 4.5 : 2.5); break;

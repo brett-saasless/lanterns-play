@@ -6,7 +6,7 @@
 import { CONFIG } from './config.js';
 import { makeRng } from './rng.js';
 import { createPlayer, respawnPosition } from './player.js';
-import { createWeapon, tryFire, startReload, cancelReload, cancelSwing, stepWeapon, specOf, swapWeapon, gunOf } from './weapon.js';
+import { createWeapon, tryFire, startReload, cancelReload, cancelSwing, stepWeapon, specOf, swapWeapon, gunOf, carryFist } from './weapon.js';
 import { moveCircle } from './collide.js';
 import { surfaceAt, WEEPER_POOL_MATERIAL } from './surfaces.js';
 import { soundsOf, emitSound } from './sounds.js';
@@ -18,6 +18,7 @@ import { createChambers, stepChambers, chamberBoxes } from './chambers.js';
 import { createTrail, stepTrail, trailBoxes, startTrail, stepScene } from './trail.js';
 import { floorAt, MAZE } from './courtmap.js';
 import { createKeep, stepKeep, keepBoxes, startKeep, keepFloor, keepGround, stepKeepScene, pauseKeep, keepSurface } from './keep.js';
+import { createDock, stepDock, dockBoxes, dockFloor, dockGround, stepDockScene, fireHarpoon, dockMove, dockGait, dockSurface } from './dock.js'; // sea-1-dock: a fifth room
 import { lodgeStake } from './stakes.js';
 import { splashStun } from './courtiers.js';
 import { raiseGarlic, stepGarlic } from './sentries.js';
@@ -27,6 +28,7 @@ import { restockPads, rollDrop, addDrop, stepPickups } from './pickups.js';
 import { openPassage, stepPassage, stepFollow, pathOf } from './journey.js'; // issue #29: the way on from a won level
 import { laneFloor, keepToPath } from './rubble.js'; // the rubble ways: the yard's ramp, the cave's heap (real ground)
 import { startWayout, stepWayoutScene, releaseLatch, wayoutKind } from './wayout.js'; // #29: the crater's and the vault's cut scenes
+import { castBoxes, withCast } from './castsolid.js'; // solid-cast: every character is solid to the warden's feet
 
 export { hostilesLeft };
 
@@ -34,7 +36,7 @@ export const MAX_DT = 0.05;
 
 /**
  * interact and swap are one-shot, like jump. swap: true is Q (the next carried weapon); a name
- * ('bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern': keys 1 to 6) asks for that one. skip (Enter)
+ * ('bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern': keys 1 to 6; 'fist', the bare hands: key 7) asks for that one. skip (Enter)
  * ends the bloom scene early, as E, Space or a click do. hold is E held down (the castle's cord,
  * read only from a press the sim observed: keep.js, security A6). The castle's garlic is raised
  * by fire, from a press the sim observed (sentries.js raiseGarlic).
@@ -62,6 +64,10 @@ const ENCOUNTERS = {
     create: createKeep, step: stepKeep, boxes: keepBoxes, start: startKeep,
     floor: keepFloor, ground: keepGround, scene: stepKeepScene, pause: pauseKeep, surface: keepSurface,
   },
+  // The dock (#sea-1-dock): no checkpoints, no pause-cord concern and no floor but the pier's
+  // planking and the deck (dockFloor/dockGround, security A3, as the castle's).
+  // dock-swim: in the water the dock moves the warden itself (move: its ladders' climb pace), sets his pace and takes his jump (gait), and says what is underfoot (surface)
+  dock: { create: createDock, step: stepDock, boxes: dockBoxes, floor: dockFloor, ground: dockGround, scene: stepDockScene, move: dockMove, gait: dockGait, surface: dockSurface },
 };
 
 /**
@@ -150,9 +156,10 @@ export function resetSim(sim, seed = sim.seed, cfg = sim.cfg) {
   sim.statusTimer = 0;
   sim.softlockFor = 0;
   sim.pending = [{ type: 'waveStart', wave: 1, of: sim.waves.count }];
-  if (cfg.encounter === 'trail' || cfg.encounter === 'keep') sim.pending[0].stage = 0;
+  if (cfg.encounter === 'trail' || cfg.encounter === 'keep' || cfg.encounter === 'dock') sim.pending[0].stage = 0;
   restockPads(sim);
   if (enc.start) enc.start(sim);
+  carryFist(sim); // the bare hands, every room's (config.js FIST): a slot on Q from the first frame
   return sim;
 }
 
@@ -212,8 +219,10 @@ function movePlayer(sim, input, dt, events) {
   let mz = Math.max(-1, Math.min(1, input.moveZ || 0));
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
-  pl.sprinting = !!input.sprint && mz > 0;
-  let speed = pl.sprinting ? pc.sprintSpeed : pc.walkSpeed;
+  const enc = encounterOf(cfg);
+  const gait = enc.gait ? enc.gait(sim) : null; // the dock's swim (dock-swim): its own pace, and no jump
+  pl.sprinting = !!input.sprint && mz > 0 && !gait;
+  let speed = gait ? gait.speed : pl.sprinting ? pc.sprintSpeed : pc.walkSpeed;
   if (pl.dropping && !pl.grounded) speed = Math.min(speed, cfg.climb.dropSpeed); // a step off a crate edge (#21)
   const s = Math.sin(pl.yaw);
   const c = Math.cos(pl.yaw);
@@ -223,8 +232,9 @@ function movePlayer(sim, input, dt, events) {
   pl.moving = len > 0.01;
   const x0 = pl.x;
   const z0 = pl.z;
-  if (climbs(cfg)) climbMove(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt); // the yard's crates (#21)
-  else moveCircle(pl, { x: vx * dt, z: vz * dt }, pc.radius, sim.boxes, cfg.arena.half);
+  if (enc.move) enc.move(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt); // the dock's own (dock-swim: its ladders)
+  else if (climbs(cfg)) climbMove(sim, pl, { x: vx * dt, z: vz * dt }, pc.radius, pl.grounded, dt, castBoxes(sim)); // the yard's crates (#21); its bodies (solid-cast)
+  else moveCircle(pl, { x: vx * dt, z: vz * dt }, pc.radius, withCast(sim, sim.boxes), cfg.arena.half); // solid-cast: the bodies, then the room
   const rubble = pathOf(sim);
   if (rubble) keepToPath(rubble, x0, z0, pl, pc.radius); // the trench's edge, the heap's flank: walls where the lane stands off the floor
 
@@ -245,7 +255,7 @@ function movePlayer(sim, input, dt, events) {
   if (audible && pl.splashCool > 0) pl.splashCool = Math.max(0, pl.splashCool - dt);
   if (audible && pl.grounded) footfalls(sim, pl, Math.hypot(pl.x - x0, pl.z - z0), events);
 
-  if (input.jump && pl.grounded) {
+  if (input.jump && pl.grounded && !(gait && gait.noJump)) {
     if (pl.dropping) pl.dropping = false;
     if (climbs(cfg)) pl.takeoff = pl.y; // the floor jumped from: the fall is measured from it (#21)
     pl.vy = pc.jumpVelocity;
@@ -273,7 +283,6 @@ function movePlayer(sim, input, dt, events) {
   }
   // The castle: which floor the warden is now on (sim.waves.under, read by the fall, the landing
   // and the collision for that floor), from position alone (security A3).
-  const enc = encounterOf(cfg);
   if (enc.ground) enc.ground(sim);
   if (climbs(cfg)) pl.climbing = pl.grounded && onLadder(cfg, pl); // the climb pose (#21)
 }
@@ -472,6 +481,19 @@ function inFront(sim, reach, half, types = null) {
     && clearTo(sim, e.x, e.y + Math.min(REACH_Y, (cfg[e.type] && cfg[e.type].hitY) || REACH_Y), e.z));
 }
 
+/**
+ * True while the weapon in hand may not be swapped away: on the dock while the harpoon contest is on (the
+ * contest iron stays in hand the whole contest; Ned's round is not paused by a swap, it is never offered one),
+ * and while the iron is out on its line (thrown, standing in something, or hauled home): the line is in the hand.
+ */
+export function swapHeld(sim) {
+  const w = sim && sim.cfg && sim.cfg.encounter === 'dock' ? sim.waves : null;
+  if (!w) return false;
+  if (w.contest && w.contest.active) return true;
+  const h = w.harpoon;
+  return !!(h && sim.weapon && sim.weapon.name === 'harpoon' && (h.flight || h.haul || (h.stands && h.stands.target === 'boat')));
+}
+
 /** The fire button with the halberd: the heave starts; the blow lands after its wind-up (R8). */
 function heave(w, wc) {
   if (w.cooldown > 0 || w.windup > 0) return;
@@ -488,10 +510,12 @@ function swing(sim, w, events) {
   const { cfg, player: pl } = sim;
   const wc = specOf(cfg, w);
   const f = facingOf(pl);
-  const struck = inFront(sim, wc.reach, wc.arc);
-  sim.stats.shots += 1;
+  const struck = wc.harmless ? [] : inFront(sim, wc.reach, wc.arc); // the dock's bare hands: thrown, seen, but no one is struck
+  if (!wc.harmless) sim.stats.shots += 1; // (a harmless punch is not a shot: the dock counts none)
   if (struck.length) sim.stats.hits += 1;
-  events.push({ type: 'swing', x: pl.x + f.x * wc.reach, z: pl.z + f.z * wc.reach, hits: struck.map((e) => e.id) });
+  const blow = { type: 'swing', x: pl.x + f.x * wc.reach, z: pl.z + f.z * wc.reach, hits: struck.map((e) => e.id) };
+  if (wc.fist) blow.type = 'punch'; // the bare hands' blow is its own event: the halberd's model, cues and the gardeners' duck read swing
+  events.push(blow);
   for (const e of struck) {
     const ec = cfg[e.type];
     const len = Math.hypot(e.x - pl.x, e.z - pl.z) || 1;
@@ -586,11 +610,17 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
   }
 
   sim.stats.time += dt;
-  movePlayer(sim, input, dt, events);
+  // At the dock's telescope (R9): the feet stop and the look stays put while the glass is up;
+  // moveX is read instead by dock.js's own stepDock to walk the collar round the mast.
+  const atGlass = cfg.encounter === 'dock' && sim.waves.glass && sim.waves.glass.up;
+  movePlayer(sim, atGlass ? { ...input, moveX: 0, moveZ: 0, lookDX: 0, lookDY: 0, jump: false } : input, dt, events);
   if (pl.grace > 0) pl.grace = Math.max(0, pl.grace - dt);
 
+  // The bare hands are always carried (weapon.js carryFist): a restore, a carry or a room's own hand-over
+  // that seated a list without them gets them back here, before any swap is read.
+  carryFist(sim);
   // (key 6 with the castle's lantern already up puts it away: lantern.js lanternSwap)
-  if (input.swap && sim.holster) {
+  if (input.swap && sim.holster && !swapHeld(sim)) {
     const from = sim.weapon.name;
     if (swapWeapon(sim, lanternSwap(sim, input.swap))) {
       noteLanternDraw(sim, from); // the castle's lantern remembers what it was drawn from
@@ -610,6 +640,14 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
     stepGarlic(sim, w, dt, events);
   } else if (specOf(cfg, w).lamp) {
     // the castle's hand lantern: it is held up, not fired (logic/lantern.js); the button does nothing
+  } else if (specOf(cfg, w).slung) {
+    // the dock's carbine before it is drawn into a harpoon's hand: slung, lowered, will not fire (R3, Conflicts 2)
+  } else if (specOf(cfg, w).harpoon) {
+    // sea-1-dock: the throw, the line and the stayed arm (dock.js); a harpoon just drawn throws once it is up (cfg.swapTime)
+    if (input.fire && !(w.cooldown > 0)) fireHarpoon(sim, events);
+  } else if (specOf(cfg, w).harmless) {
+    // the dock's bare hands: the punch is thrown (and seen) but strikes no one (dockconfig.js FIST_DOCK, swing)
+    if (input.fire && !pl.climbing) heave(w, specOf(cfg, w));
   } else if (input.fire && !pl.climbing) fire(sim, events); // on a ladder both hands are on the rungs (#21)
 
   if (sim.status === 'winning') {
@@ -643,7 +681,7 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
 
   const before = events.length;
   encounterOf(cfg).step(sim, dt, events, input);
-  const way = wayoutKind(cfg.room);
+  const way = wayoutKind(cfg.room, cfg);
   if (way) {
     // #29: the one that wins the room: the yard's last foe, the Cantor (its fall takes the rest with it)
     for (const e of events) {

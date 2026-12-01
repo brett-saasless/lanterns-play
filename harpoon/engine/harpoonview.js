@@ -539,6 +539,14 @@ export function createIron({ tier = null } = {}) {
 /** (contest-ned) Ned's iron let go by a split cask: seconds until its point is down and it starts under, its sinking speed (m/s), and when it is gone. */
 export const NED_FALL = Object.freeze({ underAtS: 0.6, sinkV: 1.6, goneS: 1.8 });
 
+/**
+ * (post-merge, the owner 2026-11-30 about 23:10 PST: "when neds throw misses on the third barrel the harpoon should sink out
+ * of sight") Ned's missed iron in the sea: it stands at its entry `holdS` seconds (the splash reads), then goes straight down
+ * at `speed` m/s until its butt is `depth` metres under where its point went in (the whole 2.6 m staff and its waif under
+ * the surface), and is hidden from then on: out of sight `goneS` seconds after it landed. Never hauled, never left standing.
+ */
+export const NED_SINK = Object.freeze({ holdS: 0.35, speed: 1.2, depth: 3.0, goneS: 0.35 + 3.0 / 1.2 });
+
 /** Ned's staff (CF2a): metres long, and the pole's thickest radius. */
 export const NED_STAFF = Object.freeze({ L: 2.6, r: 0.04 });
 
@@ -593,13 +601,23 @@ export function createNedIron({ tier = null } = {}) {
       return { x: q.x, y: q.y, z: q.z, dx: q.vx, dy: q.vy, dz: q.vz, flying: true };
     }
     const n = w.nedIron; if (!n) return null;
+    if (n.solid) return { x: n.solid.x, y: n.solid.y, z: n.solid.z, dx: n.solid.dx, dy: n.solid.dy, dz: n.solid.dz }; // (post-merge) his iron stands in a solid that took it on its way
     const b = barrelAt(n.round, sim.time || 0, sim.cfg);
     if (n.hit) {
       const o = NED_IRON.hit; const at = { x: b.x + o.dx, y: b.y + o.dy, z: b.z + o.dz, dx: 0.1, dy: -0.55, dz: -0.9 }; // leaning back toward the mark, low, so the pole and its waif stand over this cask from the mark
       const c = w.contest; const since = c.split && c.split[n.round] ? (sim.time || 0) - c.splitAt[n.round] : -1;
       return since >= 0 ? fallOf(at, since) : at;
     }
-    const o = NED_IRON.miss; return { x: b.x + o.dx, y: Math.min(b.y + o.dy, SEA_Y + 0.1), z: b.z + o.dz, dx: 0.1, dy: -1, dz: -0.35 };
+    const o = NED_IRON.miss; const at = { x: b.x + o.dx, y: Math.min(b.y + o.dy, SEA_Y + 0.1), z: b.z + o.dz, dx: 0.1, dy: -1, dz: -0.35 };
+    if (n !== missOf) { missOf = n; missAt = sim.time || 0; missPose = at; } // (post-merge) when and where this miss went in: the view's own note, the logic is untouched; it no longer rides the cask's drift
+    return sinkOf(missPose, (sim.time || 0) - missAt);
+  }
+  let missOf = null; let missAt = 0; let missPose = null;
+  /** (post-merge) A missed iron `since` seconds after it went in: held, then sinking straight down (NED_SINK); null once out of sight. */
+  function sinkOf(at, since) {
+    if (since >= NED_SINK.goneS) return null;
+    const down = Math.min(NED_SINK.depth, Math.max(0, since - NED_SINK.holdS) * NED_SINK.speed);
+    return { ...at, y: at.y - down, sinking: down > 0 };
   }
   /** (contest-ned) The iron let go by a split cask, `since` seconds on: it drops (9.8 m/s^2) to the sea, tips over, and goes under; null once gone. */
   function fallOf(at, since) {
@@ -619,7 +637,7 @@ export function createNedIron({ tier = null } = {}) {
     const pl = sim.player; const face = pl ? Math.atan2(pl.x - bx, pl.z - bz) : 0;
     waif.position.set(bx, by, bz); waif.rotation.set(0, face + Math.PI, 0); // its fly away from the warden's right hand, its face to him
     group.visible = true;
-    nums = p.flying ? { state: 3, x: p.x, y: p.y, z: p.z, round: sim.waves.nedTurn.round } : { state: sim.waves.nedIron.hit ? 1 : 2, x: p.x, y: p.y, z: p.z, round: sim.waves.nedIron.round };
+    nums = p.flying ? { state: 3, x: p.x, y: p.y, z: p.z, round: sim.waves.nedTurn.round } : { state: sim.waves.nedIron.hit ? 1 : p.sinking ? 4 : 2, x: p.x, y: p.y, z: p.z, round: sim.waves.nedIron.round };
   }
   return {
     group, update, placeOf, setReducedFlash() { /* no light, no flash */ },

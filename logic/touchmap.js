@@ -38,9 +38,15 @@ export function visibleControls(ctx) {
 }
 
 // The picture on the touch use button (E) for what E would act on (a focus from trail.js / keep.js
-// focusOf, or null): a foot for the Knight's Walk leap, a hand for everything else. The prompt's
-// words are not changed by it. The button itself shows only with a prompt (visibleControls e).
-export const USE_ICONS = Object.freeze({ leap: 'foot' });
+// / dock.js focusOf, or null), by its verb: a foot for the Knight's Walk leap, spectacles for anything to
+// read (the owner, 2026-11-30: "the hand icon needs to change from a hand to eyglasses when you need to read
+// something") - every focus whose E reads: the court's notes, cup note, hat card and menu, the castle's pike tags,
+// garlic scratch, board plate and curtain note, the dock's clippings - a speech bubble for anyone to speak to (the owner, 2026-11-30: "when speaking to a character the
+// button should change from a hand icon to a speech icon") - every talking focus is the verb 'speak': the court's
+// Renfield, White Rabbit, hunter and plot gardeners, the castle's March Hare, the dock's Elijah, Ned, Peleg and the
+// Chandler - and a hand for everything else. The
+// prompt's words are not changed by it. The button itself shows only with a prompt (visibleControls e).
+export const USE_ICONS = Object.freeze({ leap: 'foot', read: 'glasses', speak: 'speech' });
 
 export function useIcon(focus) {
   const verb = focus && focus.verb;

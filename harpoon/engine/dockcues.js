@@ -10,6 +10,8 @@
 // freezes on pause, so nothing is owed on resume), one oscillator per event, each ended at once.
 
 import { bedGains, createBedClock } from './dockart.js';
+import { buildMurmur, MURMUR_TALK } from './murmur.js'; // the tavern-sound round: the murmur is a room of voices
+import { clockBeat, tickPlace } from './clockplan.js'; // the tavern-sound round: the tick comes from the wall clock you can see
 
 // sea-3 nautilus-now: the boil's strike times (seconds from its start), fixed so every boil is the same. The heavy splashes
 // come every 0.3 to 0.75 s and quicken toward the end; the spray between them; the glugs every 0.1 to 0.22 s.
@@ -97,6 +99,7 @@ export function createDockCues(kit) {
     },
     barrelMiss(t, ev) {
       if (ev && ev.on === 'ground') { cues.harpoonStick(t); return; }
+      if (ev && ev.on === 'solid') return; // (post-merge) the iron stood in a wall or a post: its own harpoonStick event already sounds the stick
       burst('lowpass', 1400, 0.7, t, 0.38, 0.5, 260); // the wash, falling
       burst('highpass', 2600, 0.8, t + 0.03, 0.22, 0.22); // the spray
     },
@@ -166,7 +169,13 @@ export function createDockCues(kit) {
   // ---- the bed --------------------------------------------------------------------------------
 
   let bedClock = null;
-  let layers = null; // { water, rigging, gulls, bellBuoy, murmur, fireClockSign }: one gain each
+  let layers = null; // { water, rigging, gulls, bellBuoy, murmur, fireSign, clock }: one gain each
+  let murmur = null; // the tavern-sound round: murmur.js's nine voices (their bus is layers.murmur)
+  let tickPan = null; let tickNear = null; // the clock's tick, placed at the wall clock (clockplan.js tickPlace)
+  let outsideSince = null; // context time the warden last left the inn (the murmur is unhooked 8 s after)
+  let ticks = 0;
+  let murmurDest = null;
+  let placed = { gain: -1, pan: -9 };
   let zone = 'quay';
   let hush = 0;
 
@@ -208,6 +217,7 @@ export function createDockCues(kit) {
     };
 
     const made = {};
+    murmurDest = dest;
 
     // Water: low-passed noise, a slow swell on its own gain (never fully off: a harbour is never silent either).
     made.water = gain(0, dest);
@@ -234,25 +244,26 @@ export function createDockCues(kit) {
     made.gulls = gain(0, dest);
     made.bellBuoy = gain(0, dest);
 
-    // Murmur: three band-passed noise voices, swelling at speech rate, detuned so no word forms.
-    made.murmur = gain(0, dest);
-    for (const [hz, rate, seed] of [[650, 3.4, 5], [900, 4.1, 23], [1200, 3.7, 41]]) {
-      const bp = filter('bandpass', hz, 2.2, made.murmur);
-      const vg = gain(0, bp);
-      noiseInto(vg);
-      lfo(rate, 0.5, vg.gain, seed);
-    }
+    // Murmur (the tavern-sound round): nine voices at four tables, words delivered in phrases, not a steady hiss (murmur.js).
+    // It was three band-passed noise voices swelling at speech rate. Its bus is the murmur layer's gain, so bedGains and the hush act as before.
+    murmur = buildMurmur(ctx);
+    made.murmur = murmur.bus;
 
-    // Fire, clock, sign: crackle bursts; a tick each second; the sign's creak through the wall.
-    made.fireClockSign = gain(0, dest);
-    const fireLp = filter('lowpass', 1800, 0.7, made.fireClockSign);
+    // Fire and sign: crackle bursts; the sign's creak through the wall. (The clock's tick has its own layer now, below.)
+    made.fireSign = gain(0, dest);
+    const fireLp = filter('lowpass', 1800, 0.7, made.fireSign);
     const fireGain = gain(0, fireLp);
     noiseInto(fireGain);
     lfo(2.2, 0.35, fireGain.gain, 7);
-    const sign = filter('bandpass', 220, 3, made.fireClockSign);
+    const sign = filter('bandpass', 220, 3, made.fireSign);
     const signGain = gain(0, sign);
     noiseInto(signGain);
     lfo(0.09, 0.2, signGain.gain, 29);
+
+    // The clock (the tavern-sound round): its own gain (it shared the fire's), then a near-far gain and a pan at the wall clock.
+    if (ctx.createStereoPanner) { tickPan = ctx.createStereoPanner(); tickPan.connect(dest); }
+    tickNear = gain(1, tickPan || dest);
+    made.clock = gain(0, tickNear);
 
     layers = made;
     bedClock = createBedClock(20261126);
@@ -264,12 +275,13 @@ export function createDockCues(kit) {
     const t = kit.ctx.currentTime;
     const g = bedGains(zone, hush);
     for (const k of Object.keys(g)) if (layers[k]) layers[k].gain.setTargetAtTime(g[k], t, k === 'murmur' ? 2.0 : 0.3);
+    if (murmur && zone === 'tavern') { murmur.hook(murmurDest); outsideSince = null; }
   }
 
   /** One event as one short voice into its layer's gain: a gull call falling by a fifth, a struck bell partial, a clock tick. */
   function fireEvent(ev) {
     const ctx = kit.ctx;
-    const dest = layers && layers[ev.layer === 'clock' ? 'fireClockSign' : ev.layer];
+    const dest = layers && layers[ev.layer];
     if (!ctx || !dest) return;
     const t = Math.max(ev.at, ctx.currentTime) + 0.003;
     const osc = ctx.createOscillator();
@@ -287,9 +299,9 @@ export function createDockCues(kit) {
       osc.frequency.setValueAtTime(520, t);
       env.gain.linearRampToValueAtTime(1, t + 0.004);
       env.gain.exponentialRampToValueAtTime(0.001, t + ev.length);
-    } else { // the clock: a 12 ms tick
+    } else { // the clock: a 12 ms tick, and a tock a tone lower on the other side of the swing (the tavern-sound round)
       osc.type = 'square';
-      osc.frequency.setValueAtTime(1000, t);
+      osc.frequency.setValueAtTime(ev.n % 2 ? 900 : 1000, t);
       env.gain.linearRampToValueAtTime(0.5, t + 0.002);
       env.gain.linearRampToValueAtTime(0, t + ev.length);
     }
@@ -298,11 +310,33 @@ export function createDockCues(kit) {
     osc.onended = () => { try { osc.disconnect(); env.disconnect(); } catch { /* already gone */ } };
   }
 
-  /** Called from audio.js's update with the AudioContext clock; starts the events now due (muted or paused: none is scheduled). */
-  function update(now) {
+  /**
+   * Called from audio.js's update with the AudioContext clock and the listener (x, z, yaw); starts the events now due
+   * (muted or paused: none is scheduled), writes the murmur's syllables ahead, and places the tick at the wall clock.
+   */
+  function update(now, at) {
     if (!layers || !bedClock) return;
     const g = bedGains(zone, hush);
-    for (const ev of bedClock.update(now)) if (g[ev.layer === 'clock' ? 'fireClockSign' : ev.layer] > 0) fireEvent(ev);
+    for (const ev of bedClock.update(now)) {
+      if (ev.layer === 'clock') { ev.n = ticks++; clockBeat.at = Math.max(ev.at, now) + 0.003; clockBeat.n = ev.n; } // every tick counts, heard or not: the pendulum's side
+      if (g[ev.layer] > 0) fireEvent(ev);
+    }
+    clockBeat.now = now;
+    if (at && tickNear && kit.ctx) {
+      const p = tickPlace(at);
+      if (Math.abs(p.gain - placed.gain) > 0.01 || Math.abs(p.pan - placed.pan) > 0.01) { // written only when it moves (no automation piling up a frame at a time)
+        tickNear.gain.setTargetAtTime(p.gain, now, 0.1);
+        if (tickPan) tickPan.pan.setTargetAtTime(p.pan, now, 0.05);
+        placed = p;
+      }
+    }
+    if (murmur) {
+      if (zone === 'tavern') { murmur.schedule(now); outsideSince = null; }
+      else if (murmur.hooked()) { // out of the inn: once the 2 s fade is long done, the voices are let go of entirely
+        if (outsideSince === null) outsideSince = now;
+        else if (now - outsideSince > MURMUR_TALK.unhookAfter) murmur.unhook();
+      }
+    }
   }
 
   /** 'quay'|'pier'|'underPier'|'deck'|'tavern' (R8). */
@@ -320,5 +354,5 @@ export function createDockCues(kit) {
     apply();
   }
 
-  return { cues, bed: { start, setZone, setHush, update } };
+  return { cues, bed: { start, setZone, setHush, update, probe: () => ({ ...(murmur ? murmur.stats() : {}), ticks }) } };
 }
