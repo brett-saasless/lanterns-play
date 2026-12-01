@@ -21,6 +21,9 @@ import { victorianTree, hauntedTree } from './mazetrees.js'; // the maze's simpl
 import { woodGreen, pathTone, floorTone, leafTone, LEAF_TONES } from '../logic/courtlook.js';
 import { mazeWoodOn } from '../logic/mazewood.js'; // the maze wood prototype's switch (band 1 only)
 import { buildMazeWood } from './mazewood.js';
+import { hedgeMaterial } from './mazewood.js'; // the maze wood's natural shapes: the wood's material
+import { kitFor } from './tunnelwood.js'; // (the walk's kit: the natural shapes' leaf and bark textures and wind)
+import { buildNaturalBands, roundHedgeParts } from './mazenatural.js'; // the natural shapes, bands 2 to the approach (the owner, 2026-12-01)
 
 const _sky = { rain: 1, cloud: 1, sun: 0 }; // #28: scratch, so the frame allocates nothing
 
@@ -433,6 +436,7 @@ export function buildForest(scene, cfg) {
     zn.metal.push(part(limb([px, top - 0.4, l.z], [(px + l.x) / 2, top + 0.1, l.z], 0.045, 0.035, 5), 0x2b2326, { vary: 0.2 }));
     zn.metal.push(part(limb([(px + l.x) / 2, top + 0.1, l.z], [l.x, top - 0.08, l.z], 0.035, 0.02, 5), 0x2b2326, { vary: 0.2 }));
   }
+  const hatterFrom = zones[2].solid.length; // (the maze wood: the Hatter's hedge blocks, rounded when it is on)
   {
     // The clipped hedge behind the Hatter's display (props.js draws the stand, rail, card and hats).
     // It ends where the wall it fronts ends, at the near edge of the Hatter's gate opening.
@@ -445,6 +449,7 @@ export function buildForest(scene, cfg) {
       zones[2].solid.push(part(G.box(w / n + (i < n - 1 ? 0.06 : 0), h, 1.5, 2, 2, 2), woodGreen(0x3d9444, greyAt(HT.stand.minZ)), { at: [DISPLAY.minX + (i + 0.5) * (w / n), h / 2, HT.stand.minZ - 0.95], vary: 0.3, lump: i < n - 1 ? 0.1 : 0.04, seed: i, freq: 0.9 }));
     }
   }
+  const hatterTo = zones[2].solid.length;
   // The Caterpillar's toadstool is drawn with the creature (beasts.js), as is the Rabbit's chair.
   let shaft = null;
   for (const de of deadEnds()) {
@@ -495,12 +500,21 @@ export function buildForest(scene, cfg) {
   // trees and hedge pieces from the lists above (every draw from the wood's generator is done) and draws them.
   // Its switch is window.__mazeWood, set before the game loads (off by default).
   let mazeWood = null;
+  let natural = null;
   let woodOn = false;
   try { woodOn = mazeWoodOn(globalThis.__mazeWood); } catch { woodOn = false; }
   if (woodOn) {
     const zd1 = greyAt((zones[1].minZ + zones[1].maxZ) / 2);
-    try { mazeWood = buildMazeWood(zones[1], { tier: deviceTier(), geo: { clip: geo.clip(zd1), wild: geo.wild(zd1), vict: geo.vict(zd1), haunt: geo.haunt } }); } catch (err) { console.warn('the maze wood prototype not drawn:', err && err.message); }
+    try { mazeWood = buildMazeWood(zones[1], { tier: deviceTier(), d: zd1, geo: { clip: geo.clip(zd1), wild: geo.wild(zd1), vict: geo.vict(zd1), haunt: geo.haunt } }); } catch (err) { console.warn('the maze wood prototype not drawn:', err && err.message); }
     group.userData.mazeWood = mazeWood;
+    // The natural shapes in every other band (engine/mazenatural.js; the owner, 2026-12-01: "The trees and bushes are
+    // still geometric shapes like cones and blocks and cubes ... let's give them more of a natural shape"): each
+    // zone's clipped blocks, wild bushes and Victorian trees, in the places forest.js laid them, and the Hatter's hedge.
+    try {
+      natural = buildNaturalBands(zones.slice(2), { tier: deviceTier(), mat: hedgeMaterial(kitFor(deviceTier())), zd: (zn) => greyAt((zn.minZ + zn.maxZ) / 2) });
+      zones[2].solid.splice(hatterFrom, hatterTo - hatterFrom, ...roundHedgeParts(zones[2].solid.slice(hatterFrom, hatterTo), woodGreen(0x3d9444, greyAt(HT.stand.minZ))));
+    } catch (err) { console.warn('the maze\'s natural shapes not drawn:', err && err.message); }
+    group.userData.mazeNatural = natural;
   }
 
   // ---- zone meshes -----------------------------------------------------------------------------
@@ -586,6 +600,7 @@ export function buildForest(scene, cfg) {
     if (rig.stage !== zoneNow) setZone(rig.stage);
     if (walkView && zones[5].group.visible) walkView.update(null, time, dt); // the walk's trees through the gate: their wind
     if (mazeWood && zones[1].group.visible) mazeWood.update(eye, time); // the prototype's window and wind
+    if (natural) natural.update(eye, time); // the natural shapes' levels of detail (the maze wood, bands 2 to the approach)
 
     // The gate lantern nearest the eye carries the light; all of them flicker together.
     let best = null;

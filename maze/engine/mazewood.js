@@ -25,7 +25,8 @@ import * as THREE from 'three';
 import { kitFor, TILE, WIND, LIFT, foliageCard } from './tunnelwood.js';
 import { TUNNEL } from '../logic/tunnelwalk.js';
 import { MAZE } from '../logic/courtmap.js';
-import { woodGreen } from '../logic/courtlook.js';
+import { woodGreen, SUN_LIGHT } from '../logic/courtlook.js';
+import { naturalSet, kindGeometry } from './mazenatural.js'; // the natural shapes (the owner, 2026-12-01)
 import {
   MAZE_WOOD, ZONE, fitTrunk, intrudes, chunkOf, radialWindow, walledAt, CHUNK_COLS, CHUNK_ROWS,
 } from '../logic/mazewood.js';
@@ -103,7 +104,9 @@ function surfaces(kit) {
  * keeps its colour, and the walk's broad gust (its clock and strength, WIND) on everything above 0.3 of a
  * piece's own height (the stems and the bare wood stand still).
  */
-function hedgeMaterial(kit) {
+const MATS = new Map();
+export function hedgeMaterial(kit) {
+  if (MATS.has(kit)) return MATS.get(kit);
   const S = surfaces(kit);
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 });
   m.onBeforeCompile = (sh) => {
@@ -113,6 +116,7 @@ function hedgeMaterial(kit) {
     sh.uniforms.uBarkTex = { value: S.bark };
     sh.uniforms.uLeafGain = { value: new THREE.Vector3(...S.leafMean.map((v) => HEDGE_LIFT / Math.max(0.05, v))) };
     sh.uniforms.uBarkGain = { value: new THREE.Vector3(...S.barkMean.map((v) => 1 / Math.max(0.05, v))) };
+    sh.uniforms.uSunWay = { value: new THREE.Vector3(...SUN_LIGHT) };
     sh.vertexShader = `uniform float uTime;\nuniform float uWind;\nattribute float aBark;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\nvarying float vBark;\n${sh.vertexShader}`
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         mat4 triM = modelMatrix * instanceMatrix;
@@ -125,15 +129,19 @@ function hedgeMaterial(kit) {
         float hk = max(0.0, position.y - 0.3) * (1.0 - aBark);
         transformed.x += hg * 0.22 * hk * uWind;
         transformed.z += cos(uTime * 0.78 + hph) * 0.18 * hk * uWind;`);
-    sh.fragmentShader = `uniform sampler2D uLeafTex;\nuniform sampler2D uBarkTex;\nuniform vec3 uLeafGain;\nuniform vec3 uBarkGain;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\nvarying float vBark;\n${sh.fragmentShader}`
+    sh.fragmentShader = `uniform sampler2D uLeafTex;\nuniform sampler2D uBarkTex;\nuniform vec3 uLeafGain;\nuniform vec3 uBarkGain;\nuniform vec3 uSunWay;\nvarying vec3 vTriP;\nvarying vec3 vTriN;\nvarying float vBark;\n${sh.fragmentShader}`
       .replace('#include <map_fragment>', `
         vec3 tn = abs(vTriN);
         vec2 tuv = tn.y > max(tn.x, tn.z) ? vTriP.xz : (tn.x > tn.z ? vTriP.zy : vTriP.xy);
         vec3 tl = texture2D(uLeafTex, tuv * 0.8).rgb * uLeafGain;
         vec3 tb = texture2D(uBarkTex, tuv * vec2(0.9, 0.45)).rgb * uBarkGain;
-        diffuseColor.rgb *= mix(tl, tb, vBark);`);
+        diffuseColor.rgb *= mix(tl, tb, vBark);
+        // a leaf mass is darker on its side away from the sun, where the leaves shade each other (the natural shapes'
+        // soft normals; R27: the lit against the shadowed)
+        diffuseColor.rgb *= mix(0.62 + 0.55 * max(0.0, dot(normalize(vTriN), uSunWay)), 1.0, vBark);`);
   };
   m.customProgramCacheKey = () => 'maze-hedge';
+  MATS.set(kit, m);
   return m;
 }
 
@@ -153,7 +161,7 @@ function withBark(geo, stemN) {
  * shared geometries at the zone's depth: { clip, wild, vict: [3], haunt: [3] }. tier: a TIERS entry.
  * Returns { update(eye, time), stats(), group }.
  */
-export function buildMazeWood(zone, { tier, geo }) {
+export function buildMazeWood(zone, { tier, geo, d = 0 }) {
   const mw = MAZE_WOOD.tiers[tier.name] || MAZE_WOOD.tiers.desktop;
   const kit = kitFor(tier);
   const group = new THREE.Group(); group.name = 'mazewood';
@@ -258,7 +266,6 @@ export function buildMazeWood(zone, { tier, geo }) {
     parent.add(im);
     return im;
   }
-  const stemN = new THREE.CylinderGeometry(0.035, 0.05, 0.5, 6, 1, false).attributes.position.count; // victorianTree's stem: its first vertices
   // the hedge pieces, as forest.js laid them (static), and the tall trees' simple trees (far) after them
   const statics = [];
   const addStatic = (g, items, name, extra = 0) => {
@@ -268,20 +275,32 @@ export function buildMazeWood(zone, { tier, geo }) {
     statics.push(im);
     return im;
   };
-  const clipMesh = addStatic(withBark(geo.clip, 0), take.clip, 'mazewood:clip'); clipMesh.castShadow = true; // (as forest.js: the clipped hedge casts)
-  addStatic(withBark(geo.wild, 0), take.wild, 'mazewood:wild');
-  const farOf = { vict: [], haunt: [] };
+  // the hedge blocks, the bushes and the Victorian trees (small, and the tall ones while their rich tree is not
+  // drawn) as the natural shapes (engine/mazenatural.js), with their levels of detail; the bare trees as before
+  const treeKey = new Int32Array(trees.length).fill(-1);
+  const victLists = [0, 1, 2].map((k) => {
+    const small = keepSimple.vict[k];
+    const tall = [];
+    trees.forEach((t, ti) => { if (t.list === 'vict' && t.kind === k) tall.push(ti); });
+    return { small, tall };
+  });
+  const nat = naturalSet(group, { clip: take.clip, wild: take.wild, vict: victLists.map((v) => [...v.small, ...v.tall.map((ti) => trees[ti])]) }, {
+    tier, d, mat: hedgeMat, cast: { clip: true, wild: false, oak: false, beech: false, holly: false, hawthorn: false }, name: 'mazewood:natural',
+  });
+  victLists.forEach((v, k) => v.tall.forEach((ti, j) => { treeKey[ti] = nat.keys[k][v.small.length + j]; }));
+  const SHADOW_KIND = ['oak', 'holly', 'beech']; // the shadows the Victorian trees cast before, from the natural far tree of their kind
+  const farOf = { vict: [null, null, null], haunt: [] };
   for (const list of ['vict', 'haunt']) {
     for (let k = 0; k < 3; k++) {
       const small = keepSimple[list][k];
       const tall = trees.filter((t) => t.list === list && t.kind === k).length;
       if (!small.length && !tall) { farOf[list][k] = null; continue; }
-      const g = list === 'vict' ? withBark(geo.vict[k], stemN) : withBark(geo.haunt[k], Infinity);
-      farOf[list][k] = addStatic(g, small, `mazewood:${list}${k}`, tall);
+      if (list === 'haunt') farOf[list][k] = addStatic(withBark(geo.haunt[k], Infinity), small, `mazewood:${list}${k}`, tall);
       // the shadows they cast before: every one of this kind, small and tall, simple, shadow only
       const all = [...small, ...trees.filter((t) => t.list === list && t.kind === k)];
       if (list === 'vict' || k < 2) {
-        const sm = mesh(group, geo[list][k], shadowMat, all.length, `mazewood:shadow:${list}${k}`, true);
+        const sg = list === 'vict' ? kindGeometry(SHADOW_KIND[k], 'far', 0, d) : geo[list][k];
+        const sm = mesh(group, sg, shadowMat, all.length, `mazewood:shadow:${list}${k}`, true);
         all.forEach((it, i) => sm.setMatrixAt(i, it.m));
         sm.count = all.length;
         sm.computeBoundingSphere();
@@ -429,8 +448,9 @@ export function buildMazeWood(zone, { tier, geo }) {
       ga.aSway.clearUpdateRanges(); ga.aSway.addUpdateRange(0, Math.max(1, o)); ga.aSway.needsUpdate = true;
       if (tl) { ga.aTile.clearUpdateRanges(); ga.aTile.addUpdateRange(0, Math.max(2, o * 2)); ga.aTile.needsUpdate = true; }
     });
-    // the far ones: every tall tree not full, its simple tree after the kind's small ones
-    for (const list of ['vict', 'haunt']) {
+    // the far ones: every tall tree not full, its natural tree (vict) or its simple bare tree after the kind's small ones
+    trees.forEach((t, ti) => { if (treeKey[ti] >= 0) nat.hide(treeKey[ti], !!isFull[ti]); });
+    for (const list of ['haunt']) {
       for (let k = 0; k < 3; k++) {
         const im = farOf[list][k];
         if (!im) continue;
@@ -469,6 +489,7 @@ export function buildMazeWood(zone, { tier, geo }) {
     const ready = want.filter((ci) => chunks[ci].ready);
     const same = ready.length === alive.size && ready.every((ci) => alive.has(ci));
     if (grew || !same) commit();
+    nat.update(eye); // the natural shapes' levels of detail
   }
 
   function stats() {
@@ -478,7 +499,7 @@ export function buildMazeWood(zone, { tier, geo }) {
       rich: trees.length, full: isFull.reduce((a, v) => a + v, 0), fits, unitReach: +unitReach.toFixed(3),
       alive: alive.size, want: want.length, windowCards: win.cards,
       instances: { trunk: n(TRUNK), branch: n(BRANCH), treeCards: n(LEAF), hedgeCards: n(HLEAF) },
-      hedges: hedges.length, perf: { ...perf, expandMs: +perf.expandMs.toFixed(1), maxExpandMs: +perf.maxExpandMs.toFixed(2), maxCommitMs: +perf.maxCommitMs.toFixed(2), lastCommitMs: +perf.lastCommitMs.toFixed(2) },
+      natural: nat.stats(), hedges: hedges.length, perf: { ...perf, expandMs: +perf.expandMs.toFixed(1), maxExpandMs: +perf.maxExpandMs.toFixed(2), maxCommitMs: +perf.maxCommitMs.toFixed(2), lastCommitMs: +perf.lastCommitMs.toFixed(2) },
     };
   }
   /** The placements (tests and the harness): each rich tree's trunk and the hedge pieces' places. */
@@ -488,5 +509,5 @@ export function buildMazeWood(zone, { tier, geo }) {
       clip: take.clip.length, wild: take.wild.length, small: keepSimple.vict.flat().length + keepSimple.haunt.flat().length,
     };
   }
-  return { group, update, stats, report };
+  return { group, update, stats, report, natural: nat };
 }

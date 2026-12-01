@@ -40,8 +40,9 @@ export const ZONE = f({ band: 1, minZ: MAZE.z0 - MAZE.cell * (BAND.rows[1] + 1),
  *   much farther an alive chunk stays alive; richCap: the most rich trees full at once in the zone; cardCap: the
  *   most leaf cards (the rich trees' and the hedges' together) alive at once in the zone; hedgeCards: cards on
  *   each hedge face that looks onto a corridor; budgetMs: the expansion's time a frame (one chunk at least).
- * The caps are set by the zone's triangle cap (the wood's frame cap, 600 thousand triangles and 250 draw
- * calls: wonderland 02-design.md; band 1's walk peaked at 568.6 thousand before the prototype).
+ * The caps were set by the zone's triangle cap (the wood's frame cap then, 600 thousand triangles and 250 draw
+ * calls: wonderland 02-design.md; band 1's walk peaked at 568.6 thousand before the prototype). The maze's cap is now
+ * MAZE_CAP (below); these are unchanged.
  */
 export const MAZE_WOOD = f({
   tiers: {
@@ -55,6 +56,28 @@ export const MAZE_WOOD = f({
   margin: 0.05, // metres a trunk stays inside its wall's faces
   hedgeReach: 1.0, // metres past a wall box the hedge's bushes and their cards reach at most
 });
+
+/**
+ * The maze's own per-frame cap with the maze wood on (draw calls and triangles in view at once, the shadow pass
+ * included), the one place it is set: every reader goes through mazeCap (the measuring harness,
+ * scripts/mazewood-measure.mjs; the browser smoke never turns the maze wood on, and its 600 thousand and 250 still
+ * judge the wood it draws). The wood's cap was 600 thousand triangles and 250 draw calls on both
+ * tiers (wonderland 02-design.md, Cross-cutting). The owner, 2026-12-01, raised it for the maze's natural shapes:
+ * "the maze works fine on the phone and on the computer the number of triangles and polygons can be raised ... There
+ * are no issues at all with gameplay refresh rates so that's up the complexity of the number of polygons and triangles
+ * available." The ceiling given was 900 thousand and 375 on desktop, the phone scaled the same way from its figures
+ * (the same 600 thousand and 250: so at most 900 thousand and 375 too). These are what the natural shapes need, with
+ * room: the measured peaks (the harness's stands and walks, 2026-12-01) were 742 thousand and 239 on desktop and 700
+ * thousand and 233 on the phone tier.
+ */
+export const MAZE_CAP = f({
+  desktop: { triangles: 850000, calls: 300 },
+  phone: { triangles: 800000, calls: 300 },
+});
+/** The owner's ceiling for the raise (2026-12-01): no cap above it without asking. */
+export const MAZE_CAP_CEILING = f({ triangles: 900000, calls: 375 });
+/** The maze's cap on a tier ('desktop' or 'phone'; anything else is desktop's). */
+export const mazeCap = (tier) => MAZE_CAP[tier] || MAZE_CAP.desktop;
 
 /** The wall boxes that touch band 1 (with a cell's margin), for the fit and the clearing. */
 export const BAND_BOXES = f(mazeBoxes().filter((b) => b.maxZ > ZONE.minZ - MAZE.cell && b.minZ < ZONE.maxZ + MAZE.cell));
