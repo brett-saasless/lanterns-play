@@ -304,16 +304,11 @@ const PRESENT = Object.freeze(['out', 'tell', 'return']);
 /** Out of her painting and not yet driven away for good. */
 const OUT = Object.freeze([...PRESENT, 'flee', 'away']);
 /**
- * Her own stretch (keepmap.js zones): the hall, the first corridor and the tea room off its end.
- * She comes back only while the warden is there, so she never follows him onto the Knight's Walk
- * or into the Count's room, where a death would count against him (A8, G7, G9). Away, she waits
- * for him. The tea room is hers too (the owner, 2026-12-01: "if the user runs into the tea parlor
- * while in the fight with the wiife, the wife can still appear in the tea room if she has not been
- * defeated"): running in is no escape. She comes back there as anywhere, through a wall, the
- * ceiling or the floor (returnPoint), at the same pace; before she stirs, and once she is gone
- * (done.wife), nothing here reaches the room.
+ * Her own stretch (keepmap.js zones): the hall and the first corridor. She comes back only while
+ * the warden is there, so she never follows him into a puzzle room, onto the Knight's Walk or into
+ * the Count's room, where a death would count against him (A8, G7, G9). Away, she waits for him.
  */
-const HAUNT = Object.freeze(['hall', 'cor1', 'tea']);
+const HAUNT = Object.freeze(['hall', 'cor1']);
 const onHerStretch = (pl) => HAUNT.includes(zoneAt(pl.x, pl.z)) && feetY(pl) < 2;
 
 const feetY = (p) => (Number.isFinite(p.y) ? p.y : 0);

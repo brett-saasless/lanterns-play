@@ -55,7 +55,6 @@ function rabbitView(e, sim, cfg) {
     eating: e.eating > 0 || e.eating === true || /eat/.test(st),
     tut: e.tut > 0,
     warned: num(e.warned), // how many of his five warnings he has given (hybrids.js)
-    meal: e.meal || null, // served one thing alone (hybrids.js stepSupper): he eats a carrot and lives
     speaking: speaking(sim, 'rabbit'),
   };
 }
@@ -146,7 +145,6 @@ function makeAct() { return { move: '', tellT: -1, tellDur: 0.4, strikeT: -1 }; 
 function actEvent(a, ev, tellFor) {
   if (ev.type === 'strikeTell') { a.move = ev.move || a.move; a.tellT = 0; a.tellDur = tellFor(a.move); a.strikeT = -1; return true; }
   if (ev.type === 'strike') { a.move = ev.move || a.move; a.strikeT = 0; a.tellT = -1; return true; }
-  if (ev.type === 'refuge') { a.tellT = -1; return true; } // bat-pass2: the warden reached the sun shaft; the Bat's wind-up is dropped
   return false;
 }
 function actStep(a, dt, strikeLen) {
@@ -626,7 +624,6 @@ export function registerBeasts(actors, scene, opts = {}) {
       // Eating, the watch, a tut.
       if (s.eating && v.eatT < 0) v.eatT = 0;
       if (v.eatT >= 0) v.eatT += dt;
-      if (s.meal && !s.eating && v.eatT > 0) v.eatT = -1; // the carrot alone: he finishes, and does not stiffen
       const eating = v.eatT >= 0 && v.eatT < (c.eatTime || 3);
       const stiff = v.eatT >= (c.eatTime || 3) ? 1 : 0;
       v.tut = Math.max(0, v.tut - dt / 0.5);

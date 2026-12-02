@@ -4,15 +4,9 @@
 // ever writes to sim.waves.hints, the log and the event list; it never changes puzzle state.
 // Band two is the Hatter, then (once he is dead and until the row is right) the hats: their
 // nudge rocks the cheapest hat still on the shelf, their plain rung writes the card's words.
-// A spoken line stays up for its length (lineTime, or linePerChar a character, or, for a long line, lineLead plus linePerWord a word; at most lineMax).
+// A spoken line stays up for its length (lineTime, or linePerChar a character, at most lineMax).
 
-import { ENTRIES, LINES, DOCK_LINES } from './script.js';
-
-/** A line's record by key, from the shipped table or the dock's own (kept separate: tests/journal.test.js pins LINES' own count). */
-function lineOf(key) {
-  return Object.prototype.hasOwnProperty.call(LINES, key) ? LINES[key]
-    : Object.prototype.hasOwnProperty.call(DOCK_LINES, key) ? DOCK_LINES[key] : null;
-}
+import { ENTRIES, LINES } from './script.js';
 import { MAZE, COURT, deadEnds, stageAt } from './courtmap.js';
 import { rightTurns, nextValve } from './roses.js';
 import { HATS } from './hats.js';
@@ -60,29 +54,17 @@ export function addEntry(sim, key, events) {
   return true;
 }
 
-/**
- * Reading pace (fix round 2, F1a: "give long lines more time on screen"): a long line (more than longWords words, the lines
- * a phone's plate shows in pages) also stands lineLead seconds plus linePerWord a word, so it is read at a calm pace (the
- * Hare's riddle, 37 words: 12.6 s, was 10). Shorter lines keep their time exactly (the scripted beats timed on them, the
- * Armour's rust complaints among them, are unchanged). The defaults hold for a cfg that does not carry them.
- */
-export const READING = Object.freeze({ lineLead: 1.5, linePerWord: 0.3, longWords: 20 });
-const wordCount = (text) => (typeof text === 'string' ? text.split(/\s+/).filter(Boolean).length : 0);
-const or = (v, d) => (Number.isFinite(v) ? v : d);
-
-/** Seconds a spoken line of `text` stays up: lineTime, or linePerChar a character if longer, or for a long line lineLead plus linePerWord a word if longer still; at most lineMax. */
+/** Seconds a spoken line of `text` stays up: lineTime, or linePerChar a character if longer, at most lineMax. */
 export function lineTimeOf(text, cfg) {
   const base = cfg.lineTime;
   const n = typeof text === 'string' ? text.length : 0;
   if (!Number.isFinite(cfg.linePerChar)) return base;
-  const words = wordCount(text);
-  const paced = words > or(cfg.longWords, READING.longWords) ? or(cfg.lineLead, READING.lineLead) + words * or(cfg.linePerWord, READING.linePerWord) : 0;
-  return Math.min(Number.isFinite(cfg.lineMax) ? cfg.lineMax : Infinity, Math.max(base, n * cfg.linePerChar, paced));
+  return Math.min(Number.isFinite(cfg.lineMax) ? cfg.lineMax : Infinity, Math.max(base, n * cfg.linePerChar));
 }
 
 /** Starts a character's line; the newest wins and lines never stack. It stays up for its length. Emits speak. */
 export function speak(sim, who, key, events) {
-  const line = lineOf(key);
+  const line = Object.prototype.hasOwnProperty.call(LINES, key) ? LINES[key] : null;
   sim.waves.line = { who, key, left: lineTimeOf(line ? line.text : '', sim.cfg) };
   events.push({ type: 'speak', who, key });
 }
@@ -147,15 +129,9 @@ export function progress(sim, puzzle) {
   let p = 0;
   const e = gateCreature(sim, band);
   if (e) p += Math.max(0, sim.cfg[e.type].hp - e.hp) + (e.progress || 0);
-  if (puzzle === 'rabbit') p += (has(sim, 'garlic') ? 1 : 0) + (has(sim, 'carrot') ? 1 : 0) + (w.log.includes('menu') ? 1 : 0);
+  if (puzzle === 'rabbit') p += (w.items.garlic > 0 ? 1 : 0) + (w.items.carrot > 0 ? 1 : 0) + (w.log.includes('menu') ? 1 : 0);
   if (puzzle === 'caterpillar') p += { none: 0, empty: 1, full: 2 }[w.items.cup] || 0;
   return p;
-}
-
-/** True when the warden holds `item` or has put one in the Rabbit's bowl (trail.js bowlVerb). */
-function has(sim, item) {
-  const r = gateCreature(sim, 1);
-  return sim.waves.items[item] > 0 || !!(r && r.bowl && r.bowl[item]);
 }
 
 /** Where the scene's nudge for a puzzle plays, or null when that puzzle has no scene nudge. */
@@ -167,7 +143,7 @@ function nudgeAt(sim, puzzle) {
   }
   if (puzzle === 'rabbit') {
     const d = deadEnds();
-    const want = !has(sim, 'garlic') ? 'garlic' : !has(sim, 'carrot') ? 'carrot' : null;
+    const want = w.items.garlic < 1 ? 'garlic' : w.items.carrot < 1 ? 'carrot' : null;
     const de = want && d.find((x) => x.band === 1 && x.holds === want);
     return de ? { x: de.x, z: de.z } : { x: MAZE.rabbit.bowl.x, z: MAZE.rabbit.bowl.z };
   }

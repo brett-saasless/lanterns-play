@@ -18,9 +18,6 @@ export const MATERIALS = Object.freeze({
   // The castle: marble and cut stone ring hard (marble brighter, in the voice); rugs and the
   // gallery's runner are the sixth family, carpet.
   marble: 'hard', ashlar: 'hard', rug: 'carpet', runner: 'carpet',
-  // The dock: the quay and the pier's timber (plank, above), the Spouter-Inn's own boards (deck,
-  // wood family too); the wharf street's cobbles ring hard; a wet plank underfoot rings shingle.
-  deck: 'wood', cobble: 'hard', shingle: 'wet',
 });
 
 /** Material a sim pool (a Weeper's glob puddle) reads as while it lives. */

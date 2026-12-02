@@ -376,11 +376,6 @@ export function createCourtCues(kit) {
         burst('bandpass', 2600, 2, t + 0.02, 0.12, L * 0.3, 900, 0.01);
       }
     },
-    // bat-pass2: the warden reached the sun shaft and the Bat balks, its swoop broken off: a short hiss falling away.
-    refuge(t) {
-      const L = lv('refuge');
-      burst('bandpass', 3200, 2, t, 0.22, L, 1500, 0.01);
-    },
     // A shot cuts a lantern down: the chain parts, the lantern lands, the oil takes.
     lanternFall(t) {
       const L = lv('lanternFall');

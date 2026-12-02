@@ -15,7 +15,6 @@
 // lantern crooks. Pure data and geometry: no DOM, no randomness.
 
 import { aabb } from './courtmap.js';
-import { footBox } from './solidkit.js';
 import { COURT, MAZE } from './courtmap.js';
 import {
   TEA, CLOCKS, ZONES, GALLERY_PROPS, BOARD, CRYPT_PROPS, NURSERY, FURNITURE, MIRROR_ROOM, PIT,
@@ -55,9 +54,15 @@ export const PROP_FOOT = f({
   crook: { r: 0.08, h: 4.5 }, // forest.js: the bat lanterns' iron crooks, r 0.06
 });
 
-// `footBox` lives in the one collision kit (solidkit.js, moved there verbatim); it is re-exported here so every import
-// that names solids.js keeps working.
-export { footBox };
+/** The AABB of a w x d footprint centred at (x, z) and turned yaw (three.js rotation.y), as a box. */
+export function footBox(x, z, foot, yaw = 0, kind = 'prop', extra = {}) {
+  if (foot.r) return { ...aabb(x - foot.r, x + foot.r, z - foot.r, z + foot.r, foot.h, kind), ...extra };
+  const c = Math.abs(Math.cos(yaw)); const s = Math.abs(Math.sin(yaw));
+  const hx = (c * foot.w + s * foot.d) / 2; const hz = (s * foot.w + c * foot.d) / 2;
+  const dz = foot.dz || 0;
+  const cx = x + Math.sin(yaw) * dz; const cz = z + Math.cos(yaw) * dz;
+  return { ...aabb(cx - hx, cx + hx, cz - hz, cz + hz, foot.h, kind), ...extra };
+}
 
 // ---- the castle ----------------------------------------------------------------------------
 

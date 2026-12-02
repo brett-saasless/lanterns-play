@@ -18,15 +18,7 @@ import * as S from './sculpt.js';
 import { createTunnelWood, deviceTier } from './tunnelwood.js'; // the walk to the road: its first stretch, seen through the last gate
 import { daylight, mats, G, part, limb, bake, instanced, matrixOf, greyAt, PAL, TITLE_LOOP, gateKit } from './court.js';
 import { victorianTree, hauntedTree } from './mazetrees.js'; // the maze's simple trees (the walk's far trees are the same)
-import { buildShaft, canopyParts } from './sunshaft.js'; // the Bat's sun shaft, its pool, the canopy gap
-import { buildClouds } from './mazeclouds.js'; // the low cloud over the wood past the Rabbit's gate
-import { crownClear } from '../logic/sunshaft.js'; // bat-pass2: the trees keep out of the sky column over the shaft
 import { woodGreen, pathTone, floorTone, leafTone, LEAF_TONES } from '../logic/courtlook.js';
-import { mazeWoodOn } from '../logic/mazewood.js'; // the maze wood prototype's switch (band 1 only)
-import { buildMazeWood } from './mazewood.js';
-import { hedgeMaterial } from './mazewood.js'; // the maze wood's natural shapes: the wood's material
-import { kitFor } from './tunnelwood.js'; // (the walk's kit: the natural shapes' leaf and bark textures and wind)
-import { buildNaturalBands, roundHedgeParts } from './mazenatural.js'; // the natural shapes, bands 2 to the approach (the owner, 2026-12-01)
 
 const _sky = { rain: 1, cloud: 1, sun: 0 }; // #28: scratch, so the frame allocates nothing
 
@@ -233,17 +225,11 @@ export function buildForest(scene, cfg) {
   const hauntedChance = (d) => 0.07 + 0.86 * d; // a few grey trees at the start, the odd Victorian one at the end
   function tree(zn, x, z, h, d) {
     const ry = rr(0, 6.283);
-    // bat-pass2 (the critic: a crown hung in the canopy gap and a dark mass sat where the beam starts): a tree whose
-    // crown would reach into the Bat's sky column (the beam and the view up through the gap, logic/sunshaft.js) is not
-    // planted. Every roll is still made, so the rest of the wood is the same tree for tree.
     if (rng() < hauntedChance(d)) {
       const k = h < 6 ? (rng() < 0.6 ? 2 : Math.floor(rng() * 2)) : Math.floor(rng() * 2);
-      const it = { m: matrixOf([x, -0.05, z], [0, ry, 0], [h * rr(0.9, 1.2), h, h * rr(0.9, 1.2)]), c: tint(white, 0.85, 1.15) };
-      if (crownClear(x, z, 0.35 * h, h, 0.6 * h)) zn.haunt[k].push(it);
+      zn.haunt[k].push({ m: matrixOf([x, -0.05, z], [0, ry, 0], [h * rr(0.9, 1.2), h, h * rr(0.9, 1.2)]), c: tint(white, 0.85, 1.15) });
     } else {
-      const k = Math.floor(rng() * 3);
-      const it = { m: matrixOf([x, 0, z], [0, ry, 0], [h * rr(0.9, 1.1), h, h * rr(0.9, 1.1)]), c: treeTint(d, rng() < 0.06) };
-      if (crownClear(x, z, 0.35 * h, h, 0.36 * h)) zn.vict[k].push(it);
+      zn.vict[Math.floor(rng() * 3)].push({ m: matrixOf([x, 0, z], [0, ry, 0], [h * rr(0.9, 1.1), h, h * rr(0.9, 1.1)]), c: treeTint(d, rng() < 0.06) });
     }
   }
   boxes.forEach((b, bi) => {
@@ -445,7 +431,6 @@ export function buildForest(scene, cfg) {
     zn.metal.push(part(limb([px, top - 0.4, l.z], [(px + l.x) / 2, top + 0.1, l.z], 0.045, 0.035, 5), 0x2b2326, { vary: 0.2 }));
     zn.metal.push(part(limb([(px + l.x) / 2, top + 0.1, l.z], [l.x, top - 0.08, l.z], 0.035, 0.02, 5), 0x2b2326, { vary: 0.2 }));
   }
-  const hatterFrom = zones[2].solid.length; // (the maze wood: the Hatter's hedge blocks, rounded when it is on)
   {
     // The clipped hedge behind the Hatter's display (props.js draws the stand, rail, card and hats).
     // It ends where the wall it fronts ends, at the near edge of the Hatter's gate opening.
@@ -458,8 +443,8 @@ export function buildForest(scene, cfg) {
       zones[2].solid.push(part(G.box(w / n + (i < n - 1 ? 0.06 : 0), h, 1.5, 2, 2, 2), woodGreen(0x3d9444, greyAt(HT.stand.minZ)), { at: [DISPLAY.minX + (i + 0.5) * (w / n), h / 2, HT.stand.minZ - 0.95], vary: 0.3, lump: i < n - 1 ? 0.1 : 0.04, seed: i, freq: 0.9 }));
     }
   }
-  const hatterTo = zones[2].solid.length;
   // The Caterpillar's toadstool is drawn with the creature (beasts.js), as is the Rabbit's chair.
+  let shaft = null;
   for (const de of deadEnds()) {
     const zn = zones[de.band];
     if (de.holds === 'stakes' && de.band === 1) {
@@ -482,15 +467,19 @@ export function buildForest(scene, cfg) {
         br.push(part(G.cone(0.02, 0.12, 3), 0x1a1412, { at: to, rot: [rr(0, 3), 0, rr(0, 3)], vary: 0 }));
       }
       zn.flat.push(S.merge(br));
+    } else if (de.holds === 'shaft') {
+      // A last shaft of sunlight: a leaning cone of bright air and the pool it lays on the ground.
+      const r = cfg.bat ? cfg.bat.shaftRadius : 2.5;
+      const cone = new THREE.CylinderGeometry(0.5, r, 11, 18, 1, true).translate(0, 5.5, 0);
+      cone.applyMatrix4(new THREE.Matrix4().makeShear(0, 0, rig.sunDir.x / rig.sunDir.y, rig.sunDir.z / rig.sunDir.y, 0, 0));
+      const beam = S.merge([part(cone, 0xffe6a8, { vary: 0 }), part(G.disc(r, 24), 0xfff0c0, { at: [0, 0.03, 0], vary: 0 })]);
+      shaft = new THREE.Mesh(beam, new THREE.MeshBasicMaterial({
+        vertexColors: true, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      }));
+      shaft.position.set(de.x, 0, de.z);
+      zn.group.add(shaft);
     }
   }
-  // The Bat's sun shaft (the owner, 2026-12-01): in its glade, with the hanging lanterns, falling through a gap in the
-  // crowns and a break in the cloud (engine/sunshaft.js; its places are logic/sunshaft.js's, its pool the logic's
-  // light). The crowns round the gap go in the zone's flat batch: shadowless, no draw of their own.
-  zones[3].flat.push(...canopyParts(greyAt(MAZE.bat.shaft.z), cfg.bat ? cfg.bat.shaftRadius : 2.5));
-  const shaft = buildShaft(zones[3].group, cfg.bat ? cfg.bat.shaftRadius : 2.5, deviceTier());
-  // The low cloud over the wood from the Rabbit's gate on, thickening to the Bat's glade (engine/mazeclouds.js).
-  const clouds = buildClouds(group, deviceTier());
   // C4: no rings round the pads; the pickups are things lying in the wood (actors.js draws them).
   // The owner (2026-11-19): past the last gate the way is the long winding walk to the road
   // (logic/tunnelwalk.js). The level ends just through the gate, where the castle's card is read and
@@ -499,27 +488,6 @@ export function buildForest(scene, cfg) {
   // takes up exactly where it left off.
   let walkView = null;
   try { walkView = createTunnelWood(zones[5].group, { tier: deviceTier(), frame: 'court', until: 26 }); } catch (err) { console.warn('the walk\'s first stretch not drawn:', err && err.message); }
-
-  // The maze wood prototype (logic/mazewood.js), band 1 only, behind its switch: it takes zone 1's tall
-  // trees and hedge pieces from the lists above (every draw from the wood's generator is done) and draws them.
-  // Its switch is window.__mazeWood, set before the game loads (off by default).
-  let mazeWood = null;
-  let natural = null;
-  let woodOn = false;
-  try { woodOn = mazeWoodOn(globalThis.__mazeWood); } catch { woodOn = false; }
-  if (woodOn) {
-    const zd1 = greyAt((zones[1].minZ + zones[1].maxZ) / 2);
-    try { mazeWood = buildMazeWood(zones[1], { tier: deviceTier(), d: zd1, geo: { clip: geo.clip(zd1), wild: geo.wild(zd1), vict: geo.vict(zd1), haunt: geo.haunt } }); } catch (err) { console.warn('the maze wood prototype not drawn:', err && err.message); }
-    group.userData.mazeWood = mazeWood;
-    // The natural shapes in every other band (engine/mazenatural.js; the owner, 2026-12-01: "The trees and bushes are
-    // still geometric shapes like cones and blocks and cubes ... let's give them more of a natural shape"): each
-    // zone's clipped blocks, wild bushes and Victorian trees, in the places forest.js laid them, and the Hatter's hedge.
-    try {
-      natural = buildNaturalBands(zones.slice(2), { tier: deviceTier(), mat: hedgeMaterial(kitFor(deviceTier())), zd: (zn) => greyAt((zn.minZ + zn.maxZ) / 2) });
-      zones[2].solid.splice(hatterFrom, hatterTo - hatterFrom, ...roundHedgeParts(zones[2].solid.slice(hatterFrom, hatterTo), woodGreen(0x3d9444, greyAt(HT.stand.minZ))));
-    } catch (err) { console.warn('the maze\'s natural shapes not drawn:', err && err.message); }
-    group.userData.mazeNatural = natural;
-  }
 
   // ---- zone meshes -----------------------------------------------------------------------------
   const wetMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: 0.5, transparent: true, opacity: 0.86 });
@@ -603,8 +571,6 @@ export function buildForest(scene, cfg) {
     const eye = rig.eye;
     if (rig.stage !== zoneNow) setZone(rig.stage);
     if (walkView && zones[5].group.visible) walkView.update(null, time, dt); // the walk's trees through the gate: their wind
-    if (mazeWood && zones[1].group.visible) mazeWood.update(eye, time); // the prototype's window and wind
-    if (natural) natural.update(eye, time); // the natural shapes' levels of detail (the maze wood, bands 2 to the approach)
 
     // The gate lantern nearest the eye carries the light; all of them flicker together.
     let best = null;
@@ -628,13 +594,11 @@ export function buildForest(scene, cfg) {
       lamp.intensity += ((4 + 14 * rig.grey) * flick - lamp.intensity) * Math.min(1, dt * 4);
     }
     lanternMat.color.setScalar(0.85 + 0.15 * flick);
-    if (zones[3].group.visible) shaft.update(time, rig.grey, 1, (typeof innerHeight === 'number' ? innerHeight * (globalThis.devicePixelRatio || 1) : 900) * 1.2);
-    const sky = weatherNow(sim, _sky);
-    if (clouds) clouds.update(eye.z, time, rig.fog.color, sky.cloud);
+    if (shaft) shaft.material.opacity = 0.1 + 0.12 * rig.grey + 0.02 * Math.sin(time * 0.8);
 
     // Drizzle rides with the eye and thickens toward the last gate; past the Caterpillar's gate
     // it thins to nothing (#28, logic/weather.js).
-    const left = sky.rain;
+    const left = weatherNow(sim, _sky).rain;
     const wet = wetAt(eye.z) * left;
     rain.visible = wet > 0.01;
     if (rain.visible) {

@@ -174,6 +174,17 @@ body:has(#speech.on) #touch > .lookhint { opacity: 0; transition: none; }
 #tray .slot.proof.done::before { content: "\\2713\\00a0"; display: inline-block; text-decoration: none; }
 #tray .slot.proof.wrong { background: var(--amber); color: var(--bilge); opacity: 1; border: 1px solid var(--amber); font-weight: 700; box-shadow: 0 0 8px rgba(255, 179, 71, 0.55); text-decoration: none; }
 #tray .slot.proof.wrong::before { content: "\\2717\\00a0"; display: inline-block; }
+/* castle-fixes R6, R8 (G1a): on desktop the words are measured in their own serif, 44 of its characters, so the Hare's
+   riddle stands on five lines; the plate stays inside the left half. Injected styles: they apply only while the page CSP
+   keeps allowing inline <style> (no default-src or style-src in index.html); the castle pass reads .said's max-width. */
+html:not(.touch) #speech { max-width: calc(50vw - 48px); }
+html:not(.touch) #speech .said { display: block; max-width: 44ch; }
+/* castle-fixes R7 (G1's fallback): on a phone at 667 by 320 the plate (96 px, its foot 8 px up) reaches 3 px over the
+   prompt's place, so while a plate is up that place moves above it. The prompt is held empty under a plate (render below),
+   so a player sees no change; injected, like the rules above. */
+@media (max-height: 480px) {
+  html.touch #hud:has(#speech.on) #prompt { top: auto; bottom: calc(112px + var(--sab)); }
+}
 `;
 
 /** Adds PLATE_CSS to the page once (a page with no head, as in the tests' stub, is left alone). */

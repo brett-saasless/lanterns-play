@@ -33,10 +33,7 @@ export const PAL = {
 const SUN_DIR = new THREE.Vector3(...SUN_LIGHT);
 const SUN_SHOWN = new THREE.Vector3(...SUN_SEEN);
 const COURT_LIGHT = { sun: 2.6, sky: 0.75, exposure: 1.05, fog: 0.004 };
-// bat-pass2 (R27 just past the Rabbit's gate: 1.596 on main, 1.603 with the cloud, to clear 1.65): the wood's sun at its
-// near end 2.55 (was 2.4). Shadowed faces keep their light (the sky fill is unchanged), lit ones gain 5 percent there and
-// less with depth (1 percent at the Bat's glade); the court (w 0) and the cleared far end (woodGateLight) are untouched.
-const EDGE_LIGHT = { sun: 2.55, sky: 0.9, exposure: 1.08, fog: 0.006 };
+const EDGE_LIGHT = { sun: 2.4, sky: 0.9, exposure: 1.08, fog: 0.006 };
 const TONES = {
   sun: [0xfff1cf, 0xffd9a0, 0xc8d0d8], hemi: [0xbfe3ff, 0xfff0d0, 0xd4dce4], floor: [0x5a7a48, 0x4a6a3a, 0x6a6860],
   fog: [0xcfe6f2, 0xffe2b0, 0x87919a], top: [0x2f8fe8, 0x6faee6, 0x77818b], mid: [0x8ec5e8, 0xf3deb4, 0x87919a],

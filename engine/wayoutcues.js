@@ -49,20 +49,6 @@ export function createWayoutCues(kit) {
       burst('lowpass', 360, 0.6, t, 0.7, L * 0.6, 140, 0.12);
       tone('sine', 58, 52, t, 0.9, L, 0.25);
     },
-    // sea-1-dock R1, R2: the stack blown open, not the concrete - steel ringing as the
-    // containers buckle, timber and cask staves going with it, then the harbour's air through
-    // the gap. No slam into dirt (it is a wall, not a floor). 8 nodes.
-    breach(t, ev) {
-      const L = lv('breach');
-      if (ev && ev.skipped) {
-        tone('sine', 90, 50, t, 0.35, L * 0.45, 0.004);
-        burst('bandpass', 900, 1.0, t, 0.2, L * 0.25, 500, 0.004);
-        return;
-      }
-      tone('sine', 80, 34, t, 0.7, L, 0.004); // the body of the hit
-      burst('bandpass', 1400, 1.6, t, 0.5, L * 0.85, 1800, 0.002); // the steel ring
-      beats('highpass', 1800, 0.8, t + 0.08, [0, 0.07, 0.15, 0.24, 0.34], 0.08, L * 0.4, 0.003); // timber and staves
-    },
   };
 
   const cave = {

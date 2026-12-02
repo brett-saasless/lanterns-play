@@ -5,18 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>LANTERN YARD</title>
 <link rel="icon" href="data:,">
-<!-- Security A1 (sea-1-dock architect review, 2026-11-22): the page is published to a public
-     page now, not just run locally, so a substituted module needs a second control beyond the
-     importmap's own integrity check. script-src names only this origin, the pinned jsDelivr
-     three.js URL and the two inline scripts below by their own hash (recompute with
-     `openssl dgst -sha256 -binary | openssl base64 -A` on a change to either); the game makes no
-     runtime network call, so connect-src is 'none'; object-src and base-uri are 'none' too. -->
-<meta http-equiv="Content-Security-Policy" content="script-src 'self' https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js 'sha256-bMvHYL7C7lZbMEk3bnXVb5jSZuctm6Bzgu/5Hhsbx9k=' 'sha256-sL6h74FyngP3JE+HkOIlrCUwQv2lbbgPi8QnvWwMypw='; connect-src 'none'; object-src 'none'; base-uri 'none'">
 <!-- The pin and its hash move together: whoever changes the three version below regenerates
      the integrity value in the same change (curl -sL <url> | openssl dgst -sha384 -binary |
-     openssl base64 -A). Chrome, Safari 18+ and Firefox 138+ enforce the importmap's own
-     integrity check; an older browser may load the module without it, which is why the CSP
-     above is the second, independent control (not Chrome-only, see docs/features/cave/backlog.md). -->
+     openssl base64 -A). Chrome enforces it; Safari may load the module without the check
+     (accepted risk, see docs/features/cave/backlog.md). -->
 <script type="importmap">
 {
   "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" },
@@ -78,8 +70,7 @@
   #hitmark i:nth-child(4) { transform: rotate(315deg) translateY(-11px); }
   #hitmark.kill i { background: var(--flare); height: 13px; top: -6.5px; }
   #hitmark.kill i:nth-child(n) { width: 3px; }
-  #prompt { position: absolute; left: 50%; top: calc(50% + 90px); transform: translateX(-50%); font-size: 16px; text-align: center; white-space: nowrap;
-    text-shadow: 0 1px 2px #14110F, 0 0 8px rgba(20, 17, 15, 0.85); } /* art critique D7: bare chalk text over the dock's fog or lit sky failed AA; a dark shadow passes on any background */
+  #prompt { position: absolute; left: 50%; top: calc(50% + 90px); transform: translateX(-50%); font-size: 16px; text-align: center; white-space: nowrap; }
   #prompt:empty { display: none; }
   #prompt .prog { display: block; height: 2px; background: var(--amber); margin-top: 6px; width: 0; }
   #banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 44px; letter-spacing: 0.16em; text-transform: uppercase;
@@ -166,10 +157,6 @@
   .book .doc.label { padding-top: 32px; transform: rotate(-1.5deg); }
   .book .doc.note { border-style: dashed; }
   .book .doc.ticket { border-style: double; border-width: 3px; font-style: normal; font-family: var(--mono); font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; }
-  /* sea-1-dock R14: the tavern's clippings, set as newsprint - plate-paper ground, lamp-black
-     serif from the shipped card face (not the log's italic hand), a masthead rule under the top.
-     Body stays the leaf's own size (19px, 16px on touch): never under 16px on the phone. */
-  .book .doc.newsprint { background: #D9CFB8; color: #14110F; font-style: normal; font-family: Georgia, "Times New Roman", serif; border-top: 3px double #14110F; padding-top: 10px; }
   .book .doc:empty { display: none; }
   .book .foot { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-family: var(--label); }
   .book .foot .enter { margin-left: auto; }
@@ -198,8 +185,7 @@
     color: var(--chalk); opacity: 0; transition: opacity 0.3s; pointer-events: none; }
   #clue-logged.on { opacity: 0.85; }
   #notice-line { position: absolute; left: 50%; top: calc(50% + 124px); transform: translateX(-50%); max-width: 46ch; text-align: center;
-    font-family: var(--hand); font-style: italic; font-size: 17px; line-height: 24px; color: var(--chalk); opacity: 0; transition: opacity 0.3s; pointer-events: none;
-    text-shadow: 0 1px 2px #14110F, 0 0 8px rgba(20, 17, 15, 0.85); } /* art critique D7 */
+    font-family: var(--hand); font-style: italic; font-size: 17px; line-height: 24px; color: var(--chalk); opacity: 0; transition: opacity 0.3s; pointer-events: none; }
   #notice-line.on { opacity: 0.95; }
   /* Touch (layout C). Everything below is scoped to html.touch, #touch or #rotate: with no touch class the page is unchanged. */
   #touch { display: none; }
@@ -292,13 +278,6 @@
      card keep env(safe-area-inset-*) clear (the --sa* values; 0 where there is no notch), as the control rows do.
      Every card fits the screen with no scroll; buttons stay at least 44 px tall; body text stays 13 px or more. */
   html.touch { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
-  /* sea-1-dock-art D8 (owner: no fixed pixel floor - "clearly readable", judged on the Pixel, G3):
-     12 px as the starting size for every plate label, tray caption (Knot/Lay/Log) and the weapon
-     plate's word (#ammolab) - they measured 9-10 px before this. Letter-spacing brought in from
-     0.12em to 0.06em so no plate grows wider than it is now; the shipped chalk on the shipped
-     plate ground, colours unchanged. CSS only (Security A5): the CSP's inline-script hashes are
-     untouched by this rule. */
-  html.touch .label { font-size: 12px; letter-spacing: 0.06em; }
   @media (max-height: 480px) {
     /* HUD: health top-left under the wave plate, ammo top-right left of the E column over FIRE (swap and log sit further right still; the stick and FIRE own the bottom corners).
        --colr: from the right edge to 12 px left of the E column's line (#touch's --fire and --small in vh, never smaller than the dvh ones) */
@@ -363,13 +342,6 @@
     /* A safety net, not the layout: a card that still does not fit (an iPhone's toolbars take height) scrolls instead of being cut off */
     html.touch .card, html.touch .book, html.touch #clue-card { overflow-y: auto; }
   }
-  /* art critique D4: the prompt line and the notice line sat low enough (50% + 90px/124px) to run
-     into the health and weapon plates at short heights outside touch mode too (html.touch already
-     moves them up, above, but only for html.touch); the same move, not touch-gated. */
-  @media (max-height: 400px) {
-    #prompt { top: calc(50% + 40px); }
-    #notice-line { top: calc(50% + 66px); }
-  }
   /* An iPhone in Safari with its toolbars up (about 320 to 350 px tall): the leaves a little closer still */
   @media (max-height: 350px) {
     /* the E, swap and log column fits over FIRE: FIRE at its 110 px floor and 8 px between the stacked buttons */
@@ -377,9 +349,6 @@
     html.touch { --colr: calc(20px + var(--sar) + (110px + 44px) / 2 + 12px); }
     html.touch .book { row-gap: 8px; padding-top: 12px; padding-bottom: 12px; }
     html.touch .book .leaf { line-height: 21px; }
-    /* sea-1-dock's 7th room button pushed the title's two-column list past the shortest heights' card */
-    html.touch #title .btns { gap: 4px; }
-    html.touch #title button { min-height: 32px; }
   }
 </style>
 </head>
@@ -438,7 +407,7 @@
     </dl>
     <div class="settings" data-settings></div>
     <div class="label deploylabel">Deploy to</div>
-    <div class="btns"><button id="deploy-yard" disabled>Yard</button><button id="deploy-dock" disabled></button><button id="deploy-cave" disabled>Cave</button><button id="deploy-court" disabled></button><button id="deploy-tunnel" disabled></button><button id="deploy-road" disabled></button><button id="deploy-castle" disabled></button><span class="enter label keyhint">or press Enter</span></div>
+    <div class="btns"><button id="deploy-yard" disabled>Yard</button><button id="deploy-cave" disabled>Cave</button><button id="deploy-court" disabled></button><button id="deploy-tunnel" disabled></button><button id="deploy-road" disabled></button><button id="deploy-castle" disabled></button><span class="enter label keyhint">or press Enter</span></div>
     <p class="hint" id="titlehint">Lighting the yard</p>
   </div>
 </section>

@@ -18,7 +18,7 @@ import { createPlayer } from './player.js';
 import { createWeapon, cancelReload, carryWeapon, swapWeapon } from './weapon.js';
 import { restockPads } from './pickups.js';
 import { turnValve, refreshBlockers, noteWater, stepFlows, finishFlow } from './roses.js';
-import { addEntry, stepHints, createHints, speak } from './journal.js';
+import { addEntry, stepHints, createHints } from './journal.js';
 import { pullStake, pullable, stakesToBody, stakesDrop, addFreshStakes, crossbowOf } from './stakes.js';
 import { stepRenfield, seatFriendlies } from './courtiers.js';
 import { hybridKilled } from './hybrids.js';
@@ -494,12 +494,10 @@ export function focusOf(sim) {
   }
 
   const rabbit = gateCreature(sim, 1);
-  const supper = rabbit && !rabbit.fed && !rabbit.meal; // not yet served
-  if (supper) consider({ kind: 'rabbit', verb: 'speak', who: 'rabbit' }, rabbit.x, rabbit.z, cfg.interact.speakReach);
+  if (rabbit && !rabbit.fed) consider({ kind: 'rabbit', verb: 'speak', who: 'rabbit' }, rabbit.x, rabbit.z, cfg.interact.speakReach);
   if (rabbit && !w.log.includes('menu')) consider({ kind: 'menu', verb: 'read', key: 'menu' }, MAZE.rabbit.card.x, MAZE.rabbit.card.z);
-  if (supper) {
-    const choices = bowlChoices(w, rabbit);
-    consider({ kind: 'bowl', verb: choices[0] || 'serve', ready: choices.length > 0, choices }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
+  if (rabbit && !rabbit.fed) {
+    consider({ kind: 'bowl', verb: 'mix', ready: w.items.garlic > 0 && w.items.carrot > 0 }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
   }
   if (w.items.cup === 'empty') {
     const ax = pl.x + fx * 0.8;
@@ -620,64 +618,6 @@ export function stepScene(sim, input, dt, events) {
   return true;
 }
 
-// ---- the Rabbit's bowl (the owner, 2026-11-30, and 2026-12-01) -------------------------------
-// One press puts one thing in, at most one of each, and after each the warden chooses again: add
-// the other thing (if he holds it) or serve what is in the bowl (the owner, 2026-12-01: "after
-// each item i have the option to serve or add more. that way i have the opportunity to serve only
-// one item"). bowlChoices lists what he may do now, the first on E and the second, when there is
-// one, on Q (sim.js turns Q at a two-way bowl into this choice instead of a weapon swap); on touch
-// each choice is its own button (logic/touchmap.js bowlButtons) and names its verb. Holding both
-// with the bowl empty: E adds the carrot (the menu asks for the garden), Q the garlic. With
-// something in: E adds the other, Q serves. Nothing left to add: E serves. An empty bowl with
-// nothing to add is refused, as before. Served, the bowl slides to him and stays on the table
-// (props.js). The contents live on the Rabbit (hybrids.js e.bowl), so a checkpoint restore, which
-// seats him afresh, empties the bowl.
-
-/** What the warden may do at the bowl now, E's first: of 'addCarrot', 'addGarlic', 'serve'; [] when refused. */
-export function bowlChoices(w, rabbit) {
-  const b = rabbit.bowl || { garlic: 0, carrot: 0 };
-  const out = [];
-  if (w.items.carrot > 0 && !b.carrot) out.push('addCarrot');
-  if (w.items.garlic > 0 && !b.garlic) out.push('addGarlic');
-  if (b.garlic || b.carrot) out.push('serve');
-  return out; // never three: serve is offered only once something is in, and then one add at most remains
-}
-
-/** What E at the bowl does now: 'addCarrot', 'addGarlic', 'serve', or null (refused). */
-export function bowlVerb(w, rabbit) {
-  return bowlChoices(w, rabbit)[0] || null;
-}
-
-/**
- * The second choice at the bowl in focus (Q's), or null: sim.js reads it before a swap, so Q at
- * a two-way bowl chooses instead of changing weapon.
- */
-export function bowlAlt(sim) {
-  const f = sim.waves ? focusOf(sim) : null;
-  return f && f.kind === 'bowl' && f.ready && f.choices.length > 1 ? f.choices[1] : null;
-}
-
-/**
- * Serves the bowl. Garlic and carrot: the salad, exactly as before (rabbit.fed and the same
- * itemUse salad event; hybrids.js eats and dies). One alone: rabbit.meal, his first line now,
- * and hybrids.js stepSupper plays the rest to the warden's death.
- */
-function serveBowl(sim, rabbit, f, events) {
-  const b = rabbit.bowl;
-  if (b.garlic && b.carrot) {
-    rabbit.fed = true;
-    events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z });
-    return;
-  }
-  const meal = b.garlic ? 'garlic' : 'carrot';
-  rabbit.meal = meal;
-  rabbit.state = 'serve';
-  rabbit.tell = 0;
-  events.push({ type: 'itemUse', item: meal, at: 'bowl', x: f.x, z: f.z, served: true });
-  hush(sim);
-  speak(sim, 'rabbit', meal === 'garlic' ? 'rabbitGarlic' : 'rabbitThanks', events);
-}
-
 /** Acts on what E is looking at. Returns true when the warden spoke to Renfield. */
 function interact(sim, f, events, input) {
   const w = sim.waves;
@@ -713,20 +653,12 @@ function interact(sim, f, events, input) {
     }
     case 'bowl': {
       const rabbit = gateCreature(sim, 1);
-      if (!rabbit || rabbit.fed || rabbit.meal) return false;
-      // E (input.interact true) takes the first choice; Q (sim.js) or a touch button names one. A
-      // named choice that is no longer on offer (a stale tap) does nothing.
-      const choices = bowlChoices(w, rabbit);
-      const named = input && typeof input.interact === 'string' ? input.interact : null;
-      if (named && !choices.includes(named)) return false;
-      const verb = named || choices[0] || null;
-      if (verb === 'addCarrot' || verb === 'addGarlic') {
-        const item = verb === 'addCarrot' ? 'carrot' : 'garlic';
-        w.items[item] -= 1;
-        rabbit.bowl[item] = 1;
-        events.push({ type: 'itemUse', item, at: 'bowl', x: f.x, z: f.z, added: true });
-      } else if (verb === 'serve') {
-        serveBowl(sim, rabbit, f, events);
+      if (!rabbit) return false;
+      if (w.items.garlic > 0 && w.items.carrot > 0) {
+        w.items.garlic -= 1;
+        w.items.carrot -= 1;
+        rabbit.fed = true;
+        events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z });
       } else {
         events.push({ type: 'itemUse', item: 'salad', at: 'bowl', x: f.x, z: f.z, refused: true });
       }

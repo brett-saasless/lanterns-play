@@ -29,23 +29,6 @@ export const CARDS = f({
 });
 
 /**
- * The dock's two cards (docs/features/sea-1-dock/02-design.md, "Lines for the owner's approval",
- * APPROVED 2026-11-21): through the gap, and casting off. Kept apart from CARDS: tests/script.test.js
- * pins CARDS to exactly the castle's four keys (Object.keys(CARDS)), a correctness check for that
- * track, not a ceiling future tracks must thread new cards through.
- */
-export const DOCK_CARDS = f({
-  dockArrive: {
-    log: 'The wall is down and there is a harbour behind it. Nobody told me the yard had a harbour. Lanterns, masts, tar. A ship is taking hands.',
-    document: { kind: 'label', text: 'WANTED. Able hands for the ship PEQUOD of Nantucket. Three years. Apply on board.' },
-  },
-  dockClose: {
-    log: 'Signed. Kit in a chest. Gold on the mast and a brass lamp that burns nothing. We are under way.',
-    document: { kind: 'ticket', text: 'The 300th lay. Witnessed: Peleg.' },
-  },
-});
-
-/**
  * Speakers' display names (shown in small capitals above a line). The plot gardeners have no
  * entry, so their plate shows the line alone (wonderland-polish design, Conflicts 5).
  */
@@ -55,12 +38,6 @@ export const NAMES = f({
   // shows the line alone.
   armour: 'The Armour', hare: 'The March Hare', raven: 'The Raven',
 });
-
-/**
- * The dock's three speaker names (approved 2026-11-21). Kept apart from NAMES:
- * tests/journal.test.js pins script.NAMES to the shipped seven exactly.
- */
-export const DOCK_NAMES = f({ elijah: 'Elijah', ned: 'Ned Land', peleg: 'Captain Peleg', chandler: 'The Chandler' }); // (the knot board round, for the owner's review: the ship chandler beside his board)
 
 /** Renfield's lines, by key (the decisions record's text, unchanged). */
 export const LINES = f({
@@ -90,10 +67,6 @@ export const LINES = f({
   rabbitWarn3: { who: 'rabbit', text: 'My watch says it is time for you to leave. My watch is never wrong.' },
   rabbitWarn4: { who: 'rabbit', text: 'I am counting. I was always good at counting. I count teeth now.' },
   rabbitWarn5: { who: 'rabbit', text: 'Late. Late. Too late for you.' },
-  // The bowl served with one thing in it (the owner, 2026-11-30; for the owner's OK).
-  rabbitGarlic: { who: 'rabbit', text: 'Garlic? GARLIC? In my bowl, on my best china? Oh, you are late now. You are very, very late.' },
-  rabbitThanks: { who: 'rabbit', text: 'Carrot! Oh, how very kind. Thank you for dinner. Do sit still while I eat.' },
-  rabbitDessert: { who: 'rabbit', text: 'Delicious. And now, I think, dessert. I always save room for the guest.' },
   // The Hatter-at-Arms: two on entering, five taunts, one on his death.
   hatterGreet1: { who: 'hatter', text: 'No room. No room. Do you see a seat? Then there is no room.' },
   hatterGreet2: { who: 'hatter', text: 'You have come at the wrong time. It is always the wrong time here. I saw to that.' },
@@ -134,56 +107,6 @@ export const LINES = f({
   hare3: { who: 'hare', text: 'Do not mind the coffin. I have knocked and knocked. Nobody is ever at home.' },
   // Said after the warden's first fall into the crypt.
   hareRiddle: { who: 'hare', text: 'You came down the quick way. Everyone does. Ask the glass. It is the one honest thing in this house, and it says everything back to front. What it will not show you will not hold you.' },
-});
-
-/**
- * The dock's lines (docs/features/sea-1-dock/02-design.md, "Lines for the owner's approval",
- * APPROVED 2026-11-21, "with changes flagged at play-test"). Elijah's greeting, then his riddle
- * in order (Melville ch. 19 for the greeting and the close); Ned Land at the contest; Peleg at
- * the gangway's head. Kept apart from LINES: tests/journal.test.js pins Object.keys(LINES).length
- * to the court's and castle's shipped total, a correctness check for those tracks, not a ceiling.
- * dock.js (via journal.speak and talk.js) reads this table the same way; see also DOCK_SPEAKERS
- * in talk.js, which lists the keys Elijah's ladder may say.
- */
-export const DOCK_LINES = f({
-  elijahGreet1: { who: 'elijah', text: 'Shipmates, have ye shipped in that ship?' },
-  elijahGreet2: { who: 'elijah', text: 'Anything down there about your souls?' },
-  elijah1: { who: 'elijah', text: 'No papers yet? Then hear me. Three things Peleg asks of a green hand, and this wharf holds all three.' },
-  // the knot board round (the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"), for the owner's review: Elijah's pointer names the
-  // board and where it stands. It ended "Look where rope is sold."
-  elijah2: { who: 'elijah', text: 'First, the loop that will not slip and will not jam. It has held drowning men. Look on the chandler\'s board, by the Spouter-Inn\'s door.' },
-  elijah3: { who: 'elijah', text: 'Second, your share. The harpooneer takes the fat lay and the miser offers the thin one. Yours lies between.' },
-  elijah4: { who: 'elijah', text: 'Third, a book that has been where ye are going. It lies in a boat that goes nowhere, under the boards ye stand on.' },
-  elijah5: { who: 'elijah', text: 'Once ye have signed, there is gold wants nailing. A tower, a flame, a cock that crows. Find all three at once.' },
-  elijah6: { who: 'elijah', text: 'Mind what follows her. A ship that sails without sails and burns without fire. Morning to ye, shipmates. Morning.' },
-  ned1: { who: 'ned', text: 'Three barrels, three irons. Beat me and he ships with you, not me.' },
-  ned2: { who: 'ned', text: 'Fair throw.' },
-  ned3: { who: 'ned', text: 'Mine. Again, whenever you like.' },
-  ned4: { who: 'ned', text: 'Well thrown. He is yours. I will find another ship, and something bigger to stick.' },
-  nedWide: { who: 'ned', text: 'Wide! Blast the swell.' }, // (contest-ned, new copy for the owner's OK) his grunt as his round-3 iron goes into the sea
-  peleg1: { who: 'peleg', text: 'Want to ship, dost thou? Then show me a knot, a lay and a log, and thou art a whaleman.' },
-  peleg2: { who: 'peleg', text: 'Not yet. I am still wanting:' },
-  pelegKnot: { who: 'peleg', text: 'That will slip or it will jam. Bring me the one that does neither.' },
-  pelegLayFat: { who: 'peleg', text: 'The ninetieth? That is a harpooneer\'s lay. Put it back.' },
-  pelegLayThin: { who: 'peleg', text: 'The seven hundred and seventy-seventh. That is Bildad\'s joke. Put it back.' },
-  peleg3: { who: 'peleg', text: 'Bowline, three hundredth lay, and a log with salt in it. Sign there. Thy kit goes in the chest.' },
-  // the knot board fix round (the owner, 14:40 PST: "teh captain never acknowledges that i have it"), for the owner's review: Peleg owns each right proof
-  // in a word, and names on his plate what he still wants (peleg2 left his want to a notice and is no longer said)
-  pelegKnotOk: { who: 'peleg', text: 'A bowline. Good.' },
-  pelegLayOk: { who: 'peleg', text: 'The three hundredth lay. Fair enough.' },
-  pelegLogOk: { who: 'peleg', text: 'A log with salt in it. Good.' },
-  pelegWantKnot: { who: 'peleg', text: 'Not yet. Still wanting the knot.' },
-  pelegWantLay: { who: 'peleg', text: 'Not yet. Still wanting the lay.' },
-  pelegWantLog: { who: 'peleg', text: 'Not yet. Still wanting the log.' },
-  pelegWantKnotLay: { who: 'peleg', text: 'Not yet. Still wanting the knot and the lay.' },
-  pelegWantKnotLog: { who: 'peleg', text: 'Not yet. Still wanting the knot and the log.' },
-  pelegWantLayLog: { who: 'peleg', text: 'Not yet. Still wanting the lay and the log.' },
-  pelegWantAll: { who: 'peleg', text: 'Not yet. Still wanting the knot, the lay and the log.' },
-  pelegAfter: { who: 'peleg', text: 'Thou art signed. Mind thy work till we sail.' }, // said to a warden already signed on (signing on never repeats)
-  // the knot board round, for the owner's review: the ship chandler beside his board (dock.js speakChandler: the first once, then the second each time).
-  // He points at the board and at the bowline's work without naming it. (No "lad": the dock never names the warden's sex, tests/dock.test.js.)
-  chandler1: { who: 'chandler', text: 'Peleg\'ll want a knot that holds a man and never jams. Take your pick off my board, green hand.' },
-  chandler2: { who: 'chandler', text: 'Every knot on that board has its trade. Only one ties a loop you could lower a drowning man in, and untie after.' },
 });
 
 /**
@@ -255,50 +178,15 @@ export const ENTRIES = f({
   plainLock: { kind: 'plain', text: 'The padlock on the window nearest the door takes no key. Salt eats it. Two good blasts, close.' },
   plainNails: { kind: 'plain', text: 'The far curtain is nailed down at the hem. Three nails, low on the skirting. A stake to each.' },
   plainCord: { kind: 'plain', text: 'The middle cord will not give while a side curtain is shut. Both sides open, then pull it, and keep pulling.' },
-
-  // The dock's log entries (approved 2026-11-21). The two cards' halves are entries too, as the
-  // other rooms'. Elijah's riddle helps every puzzle in the chapter (R4): a clue. The monster and
-  // scare entries are the chapter's payoff, read for what they are: clues too (they are what the
-  // play-test's "no unreadable clue" promise is about). The proofs entry is flavour once signed on.
-  dockArrive: { kind: 'note', text: DOCK_CARDS.dockArrive.log },
-  dockClose: { kind: 'note', text: DOCK_CARDS.dockClose.log },
-  dockRiddle: { kind: 'clue', text: 'Elijah\'s riddle: three things Peleg wants (a loop that will not slip or jam; a share between the fat and the thin; a book where ye are going, under the boards). Gold wants nailing: a tower, a flame, a cock, all three at once. Mind what follows her: a ship that sails without sails and burns without fire.' },
-  // The four tavern clippings, each written to the log as it is read (R7); DOCK_CLIPPINGS below carries the same wording for the newsprint card.
-  clipping1: { kind: 'note', text: '20 July 1866. The steamer Governor Higginson met a moving mass five miles off the east coast of Australia. Two columns of water rose from it, a hundred and fifty feet into the air.' },
-  clipping2: { kind: 'note', text: '23 July 1866. The Cristobal Colon reports the same in the Pacific, seven hundred leagues away, three days later. No whale known to science covers such a distance in such a time.' },
-  clipping3: { kind: 'note', text: 'A long object, spindle-shaped, occasionally phosphorescent, and infinitely larger and more rapid in its movements than a whale. So the captains agree. The learned societies do not.' },
-  clipping4: { kind: 'note', text: 'To the Editor. Sir, I struck it fair with a two-flued iron off the Banks. The iron rang, as on a boiler. It did not sound like a fish. I am forty years a whaleman.' },
-  dockMonster: { kind: 'clue', text: 'Four papers. Faster than any whale, and it shines, and an iron rings on it. Not a fish. Something made.' },
-  dockScare: { kind: 'note', text: 'Something came up under the pier. Steel, in plates, lit from below with a light that was not a flame. Then it was not there.' },
-  dockProofs: { kind: 'note', text: 'A bowline, the 300th lay, a wet log. Peleg calls that a whaleman.' },
-  // The dock's hint ladder (Numbers: proofs after 240 s, the glass at 90, 150, 210 s).
-  plainDockKnot: { kind: 'plain', text: 'The chandler\'s board. The loop that neither slips nor jams is the bowline.' },
-  plainDockLay: { kind: 'plain', text: 'The tickets are on the inn\'s bar. The middle share is yours.' },
-  plainDockLogNoHarpoon: { kind: 'plain', text: 'The boat under the pier wants a harpoon. Ned Land is throwing for one at the pier\'s end.' },
-  plainDockLog: { kind: 'plain', text: 'The boat under the pier is out of reach by hand, not by harpoon.' },
-  plainDockGlass1: { kind: 'plain', text: 'Each mark on the coin wants its own thing ashore or aboard.' },
-  plainDockGlass2: { kind: 'plain', text: 'Tower on the lighthouse, cock on the weathervane. Then walk the collar round.' },
-  plainDockGlass3: { kind: 'plain', text: 'Walk the collar until the flame sits on the try-works fire.' },
 });
 
 /** The interact prompt's verbs (the key is shown beside the verb). set: a hat on a peg (R19). */
 export const PROMPTS = f({
-  turn: 'Turn', take: 'Take', read: 'Read', speak: 'Speak',
-  // The Rabbit's bowl, one thing at a time, then served (the owner, 2026-11-30; was Mix).
-  addCarrot: 'Add carrot', addGarlic: 'Add garlic', serve: 'Serve',
+  turn: 'Turn', take: 'Take', read: 'Read', speak: 'Speak', mix: 'Mix',
   fill: 'Fill', douse: 'Douse', pull: 'Pull', climb: 'Climb', set: 'Set',
   // The castle's two (Leap on the board; Hold up the garlic).
   leap: 'Leap', holdUp: 'Hold up',
   takeLantern: 'Take the lantern', // the hand lantern on its nail in the hall
-});
-
-/**
- * The dock's verbs (approved 2026-11-21). Take, Read and Speak are shipped already. Kept apart
- * from PROMPTS: tests/journal.test.js pins Object.values(PROMPTS) to the shipped list exactly.
- */
-export const DOCK_PROMPTS = f({
-  throw: 'Throw', haul: 'Haul', raiseGlass: 'Raise the glass', lowerGlass: 'Lower the glass',
-  nailIt: 'Nail it', sign: 'Sign', putBack: 'Put back',
 });
 
 /**
@@ -342,39 +230,6 @@ export const NOTICES = f({
   lantern: 'A hand lantern, oil still in it.', // the castle's (the owner's pick)
   hatsFall: 'The hats tumble off the pegs. The card is very clear about prices.',
   hatsSolved: 'Five hats, five pegs, and the gate gives a little cough and swings open.',
-});
-
-/**
- * The dock's static notices (approved 2026-11-21). Kept apart from NOTICES: tests/ui.test.js
- * walks every NOTICES key in order and checks the line left showing afterward, so growing that
- * table changes what is "last" there. The ones with a variable part (score, the knot or lay
- * ticket's own name, the clipping count) are built from DOCK_NOTICE_TEMPLATES below instead, and
- * shown with notice({ text }) rather than a key lookup.
- */
-export const DOCK_NOTICES = f({
-  contestIron: 'A contest iron. Heavier than it looks.',
-  // (the bare hands, 2026-11-30, for the owner's OK: won, the harpoon goes on the warden's back and the hands come up; it was
-  // "Queequeg's harpoon. Fire throws it. The line brings it home.")
-  dockHarpoon: 'Queequeg\'s harpoon, on your back. Q draws it (on touch, the pistol button). Fire throws it.',
-  boatFar: 'A whaleboat on its painter. Too far to reach by hand.',
-  dockLog: 'A whaling log. The last page is still wet.',
-  riddleLogged: 'Elijah\'s riddle, added to your log.',
-  stowed: 'Kit stowed in the sea chest.',
-  dockDunk: 'Cold harbour water. Swim for a ladder.', // (dock-swim, for the owner's OK: it was 'Cold. Hands haul you out by the collar.')
-  doubloonFound: 'A gold doubloon. Three peaks: a tower, a flame, a crowing cock.',
-  nedThrows: 'Ned Land throws first.', // (contest-ned, new copy for the owner's OK) rounds 2 and 3 open on Ned's turn
-  yourThrow: 'Your throw.', // (contest-ned, new copy for the owner's OK) the warden's turn opens, a beat after Ned's iron lands
-});
-
-/**
- * The dock's three templated notices (approved 2026-11-21, the parenthesised part is the
- * variable one): the contest tally, a knot's or lay ticket's own name, and the clipping count.
- */
-export const DOCK_NOTICE_TEMPLATES = f({
-  score: (ned, warden) => `Ned Land (${ned}). You (${warden}).`,
-  knot: (name) => `${name}, tied in tarred line.`,
-  lay: (name) => `A lay ticket. The ${name} lay.`,
-  clipping: (count) => `A newspaper clipping. ${count} of four.`,
 });
 
 /** Ammunition plate labels for the two new weapons, from their approved names (Conflicts 5). */
@@ -429,18 +284,6 @@ export const CASTLE_PLACE_SUBS = f({
 /** The place plate on the walk from the Caterpillar's gate to the road (the owner's review, 2026-11-19). */
 export const WALK_PLACE = 'The Wood Path';
 
-/**
- * The controls cards' every-level words (fist-sway, 2026-11-30): key 7 draws the bare hands in every room, and the
- * notes on E and Tab name the rooms that have them (the warden's log and the E verbs: the court, the castle and the
- * dock). Q swaps in every room since the hands, so it carries no note. main.js sets these by textContent only; they
- * replace the castle's own note (CASTLE_COPY.controls, kept as approved), which was true before the dock and the hands.
- */
-export const CONTROLS_COPY = f({
-  fistKey: '7',
-  fist: 'Fists',
-  scope: '(Rose Court, Castle, Dock)',
-});
-
 /** The title's Castle button and subline (the two sentences of the forest-to-castle entry), and the controls notes. */
 export const CASTLE_COPY = f({
   button: 'Castle',
@@ -451,37 +294,4 @@ export const CASTLE_COPY = f({
   controls: '(Rose Court, Castle)',
   // Issue #20 (DRAFT, for the owner's approval): the banner after the triumph, before the closing card.
   theEnd: 'The End',
-});
-
-/** The dock's place banners by zone id (dockmap.js BANNER_OF carries the mapping; approved 2026-11-21). */
-export const DOCK_PLACES = f({ quay: 'The Wharf', pier: 'The Wharf', tavern: 'The Spouter-Inn', underPier: 'Under the Pier', deck: 'The Pequod' });
-
-/** The title's Dock button and subline, and the load-failure hint on the shipped "Yard secured" card. */
-export const DOCK_COPY = f({
-  button: 'Dock',
-  subline: 'A harbour before dawn. A ship is taking hands.',
-  loadFailure: 'The dock could not be loaded.',
-});
-
-/** The knot board's six pegs, their shown names (dockmap.js KNOTS carries the keys, in this order). */
-export const DOCK_KNOT_NAMES = f(['Bowline', 'Sheet bend', 'Reef knot', 'Granny', 'Clove hitch', 'Figure of eight']); // (fix round 2: the reef and the granny side by side, with dockmap.js KNOTS)
-
-/** The three lay tickets' shown names (dockmap.js LAY_TICKETS carries the keys, in this order; Melville ch. 16). */
-export const DOCK_LAY_NAMES = f(['90th', '300th', '777th']);
-
-/** The four tavern clippings' newsprint bodies, in reading order (approved 2026-11-21; after Verne, part 1, ch. 1, but clipping4). */
-export const DOCK_CLIPPINGS = f({
-  clipping1: '20 July 1866. The steamer Governor Higginson met a moving mass five miles off the east coast of Australia. Two columns of water rose from it, a hundred and fifty feet into the air.',
-  clipping2: '23 July 1866. The Cristobal Colon reports the same in the Pacific, seven hundred leagues away, three days later. No whale known to science covers such a distance in such a time.',
-  clipping3: 'A long object, spindle-shaped, occasionally phosphorescent, and infinitely larger and more rapid in its movements than a whale. So the captains agree. The learned societies do not.',
-  clipping4: 'To the Editor. Sir, I struck it fair with a two-flued iron off the Banks. The iron rang, as on a boiler. It did not sound like a fish. I am forty years a whaleman.',
-});
-
-/** The poster by the tavern door, the painted signs, and the doubloon's own legend (Melville ch. 99). */
-export const DOCK_WORLD_TEXT = f({
-  poster: 'THIS EVENING. Professor P. Aronnax, of the Paris Museum, on the Mysteries of the Great Submarine Grounds, and the Sea Monster. Admission 25 cents.',
-  signSpouterInn: 'Peter Coffin',
-  signChandler: 'Ship Chandler',
-  signShip: 'PEQUOD',
-  doubloonLegend: 'REPUBLICA DEL ECUADOR: QUITO',
 });

@@ -16,14 +16,11 @@ import { createSpatial } from './spatial.js';
 import { createCourtCues, isBow, placeOf, STAGES } from './courtcues.js';
 import { createKeepCues, KEEP_STAGES } from './keepcues.js';
 import { createRoadCues } from './roadcues.js'; // issue #29: the road up from the wood
-import { createDockCues } from './dockcues.js'; // sea-1-dock: a fifth room
-import { createFiddle } from './fiddle.js'; // the tavern-fiddler round: the Spouter-Inn's fiddler, one voice in the dock's bed
 import { createWayoutCues } from './wayoutcues.js'; // issue #29: the crater's and the vault's cut scenes
 import { onRoad } from '../logic/road.js';
 import { inTunnel, blendAt, nearest as walkNearest } from '../logic/tunnelwalk.js';
 import { COURT } from '../logic/courtmap.js';
 import { CLOCKS as CLOCK_SPOTS, zoneAt as keepZoneAt } from '../logic/keepmap.js';
-import { zoneAt as dockZoneAt } from '../logic/dockmap.js'; // sea-1-dock-art R8: the bed's zone
 import { tickGain } from '../logic/clocks.js';
 import { weatherNow } from '../logic/weather.js';
 import { newHiss, hissLevel } from '../logic/hiss.js'; // the snakes in the pit, by where the warden is
@@ -54,7 +51,6 @@ let dripIn = null;
 let dripTimer = null;
 let courtBed = null;
 let castleBed = null;
-let dockBed = null;
 let caveImpulse = null;
 let castleImpulse = null; // built at unlock, beside the cave's
 let callTimer = null;
@@ -100,8 +96,6 @@ const spatial = createSpatial(kit, attenuation);
 const court = createCourtCues(kit);
 const keep = createKeepCues(kit);
 const road = createRoadCues(kit); // issue #29
-const dockVoice = createDockCues(kit); // sea-1-dock
-const fiddle = createFiddle(kit); // the tavern-fiddler round
 const wayout = createWayoutCues(kit); // issue #29
 
 // Per-cue routing, set by play() just before a recipe runs.
@@ -254,18 +248,6 @@ function startCastleBed() {
   } catch { /* silent */ }
 }
 
-// sea-1-dock-art R8: water, rigging, gulls, the bell buoy outdoors, and in the tavern the murmur,
-// fire, clock and sign - dockVoice.bed.start, scaled by zone and hush (dockart.js bedGains).
-function startDockBed() {
-  try {
-    dockBed = ctx.createGain();
-    dockBed.gain.value = room === 'dock' ? 1 : 0;
-    dockBed.connect(ambient);
-    dockVoice.bed.start(dockBed);
-    fiddle.start(dockBed); // the tavern-fiddler round: under the bed's gate, so the room, the volume and mute all apply
-  } catch { /* silent */ }
-}
-
 // A room's closeness: seconds of decaying, lowpassed noise, 60 dB down at the end. The cave's is
 // 0.6 s near 1.8 kHz, generated once at unlock; the castle's is 2.8 s near 2.4 kHz, generated
 // the first time the castle is entered.
@@ -387,7 +369,6 @@ function applyRoom() {
   caveBed.gain.setTargetAtTime(room === 'cave' ? 1 : 0, t, 0.25);
   if (courtBed) courtBed.gain.setTargetAtTime(room === 'court' ? 1 : 0, t, 0.25);
   if (castleBed) castleBed.gain.setTargetAtTime(room === 'castle' ? 1 : 0, t, 0.25);
-  if (dockBed) dockBed.gain.setTargetAtTime(room === 'dock' ? 1 : 0, t, 0.25);
   // Room character: the yard is dry with a touch more top; the cave is close, with a lowered top.
   applyTone(t);
   ambient.gain.cancelScheduledValues(t);
@@ -426,7 +407,6 @@ export function unlock() {
       kit.tell = tellOf;
       startCourtBed();
       startCastleBed();
-      startDockBed();
       startTicks();
       kit.bus.steps = stepsBus;
       kit.bus.monsters = monsters;
@@ -528,9 +508,7 @@ function releaseWorld() {
  * scare flag and the counts.
  */
 export function setRoom(name, cfg) {
-  // (the contest feedback round: 'dock' was missing here, so the dock ran on the yard's table - none of its own cues, the
-  // harpoon's among them, nor its bed, was ever heard in play; ROOM_CUES and the bed's gain have always keyed on 'dock')
-  room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' ? 'castle' : name === 'dock' ? 'dock' : 'yard';
+  room = name === 'cave' ? 'cave' : name === 'court' ? 'court' : name === 'castle' ? 'castle' : 'yard';
   chamber = 0;
   stage = 0;
   reading = false;
@@ -1351,11 +1329,7 @@ const CASTLE_CUES = {
   },
 };
 
-// Dock cues: the court's table for what the rooms share (the same generic words and feet), then
-// dockcues.js for every event the chapter adds.
-const DOCK_CUES = { ...COURT_CUES, ...dockVoice.cues };
-
-const ROOM_CUES = { yard: CUES, cave: CAVE_CUES, court: COURT_CUES, castle: CASTLE_CUES, dock: DOCK_CUES };
+const ROOM_CUES = { yard: CUES, cave: CAVE_CUES, court: COURT_CUES, castle: CASTLE_CUES };
 // Events whose `id` names a thing in the world (a stake, a pin, a glob), not a creature: they
 // play where they happened, never on a creature's strip.
 const BY_PLACE = { globLand: 1, stakeLodge: 1, stakePull: 1, stakeBreak: 1, pinThrow: 1, pinStick: 1 };
@@ -1612,12 +1586,6 @@ export function update(sim, at) {
     if (room === 'castle') followRoad(sim); // issue #29
     if (room === 'castle') followHiss(sim); // the snakes in the pit
     if (room === 'court' && courtBed) court.bed.setRain(weatherNow(sim, _sky).rain, ctx.currentTime); // #28
-    if (room === 'dock' && dockBed && at) {
-      dockVoice.bed.setZone(dockZoneAt(at.x, at.z) || 'quay');
-      dockVoice.bed.setHush((sim && sim.waves && sim.waves.hush) || 0);
-      dockVoice.bed.update(ctx.currentTime, at); // (the tavern-sound round: and the listener, so the tick sits at the wall clock) sea-2 R5: gulls, the bell buoy and the clock are events on the AudioContext clock (Security A7)
-      fiddle.update(ctx.currentTime, at, (sim && sim.waves && sim.waves.hush) || 0); // the tavern-fiddler round: his tunes, by where the warden stands
-    }
     spatial.update(sim, at);
     for (let i = hums.length - 1; i >= 0; i--) {
       const h = hums[i];
@@ -1656,8 +1624,6 @@ export function stats() {
     muted,
     paused,
     hiss: { level: hissMem.level, walked: hissMem.walked, gain: keep.bed.hissGain() }, // the snakes, as they stand
-    fiddle: fiddle.probe(), // the tavern-fiddler round: his level where the warden stands, and the song's time
-    tavernBed: dockVoice.bed.probe ? dockVoice.bed.probe() : null, // the tavern-sound round: the murmur's nodes and syllables, the clock's ticks
   };
 }
 
