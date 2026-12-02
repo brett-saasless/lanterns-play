@@ -103,9 +103,22 @@ export function createDockCues(kit) {
       burst('lowpass', 1400, 0.7, t, 0.38, 0.5, 260); // the wash, falling
       burst('highpass', 2600, 0.8, t + 0.03, 0.22, 0.22); // the spray
     },
-    harpoonRing(t) {
-      tone('sine', 1600, 1200, t, 0.3, 0.6);
-      burst('bandpass', 2600, 4, t, 0.2, 0.45);
+    // nautilus-solid (the owner, 2026-12-01: "the harboon should clang off of it"): iron on riveted steel plate. It replaces
+    // harpoonRing (a 1600 to 1200 Hz sine glide over a 2.6 kHz noise band, 0.3 s), which only the old 'monster' hit sounded and
+    // which read as a ping or a zing, not a strike; so the clang is its own cue: a hard click of
+    // contact, then a struck plate's inharmonic modes (1 : 2.68 : 5.2, so no pitched note), the low one ringing longest, and
+    // the hull's dull boom under them. A later touch as the iron falls off her (`again`) is a light click and a short tink.
+    harpoonClang(t, ev) {
+      if (ev && ev.again) {
+        burst('highpass', 3200, 1.2, t, 0.03, 0.15);
+        tone('triangle', 1250, 1180, t, 0.12, 0.16, 0.002);
+        return;
+      }
+      burst('highpass', 3600, 1.0, t, 0.025, 0.5); // the strike: iron on plate
+      tone('triangle', 520, 505, t, 0.9, 0.42, 0.002); // the plate's lowest mode, the long ring
+      tone('sine', 1393, 1380, t, 0.55, 0.3, 0.002); // its second (2.68 times)
+      tone('sine', 2704, 2690, t, 0.3, 0.2, 0.002); // its third (5.2 times)
+      tone('sine', 82, 64, t, 0.35, 0.35, 0.004); // the hull's deep boom behind it
     },
     harpoonHaul(t) {
       burst('lowpass', 250, 0.9, t, 0.2, 0.25);

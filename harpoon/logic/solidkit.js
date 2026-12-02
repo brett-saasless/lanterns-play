@@ -89,6 +89,7 @@ export function leafRun(pose, length, halfT, slack, y0, y1, extra, out = []) {
  * struck from within).
  */
 export function segmentHitsBox(a, b, box) {
+  if (box.frame) return segmentHitsTurned(a, b, box);
   let t0 = 0; let t1 = 1; let axis = null; let sign = 0;
   for (const k of ['x', 'y', 'z']) {
     const K = k.toUpperCase(); const lo = box[`min${K}`]; const hi = box[`max${K}`]; const d = b[k] - a[k];
@@ -114,4 +115,61 @@ export function firstBoxHit(a, b, boxes) {
   if (!best) return null;
   best.at = { x: a.x + (b.x - a.x) * best.t, y: a.y + (b.y - a.y) * best.t, z: a.z + (b.z - a.z) * best.t };
   return best;
+}
+
+// ---- turned boxes (nautilus-solid; the owner, 2026-12-01: "the nautilis is solid and has colissions. the harboon should clang
+// off of it and not penetrate and stick into it"). Something that lies at any heading and pitches as it moves (the Nautilus,
+// 22 m long, turned to the warden's look and rising bow first at 26 degrees) is a few boxes in its own frame, not a stair of
+// world boxes: a box's struck face then has the hull's true normal, so an iron reflects off it the way it should. Each is
+// still made by `aabb` (its world envelope: minX..maxZ, so anything that reads boxes sees where it is), and carries `frame`
+// (its origin and its three unit axes in the world) and `local` (the box in that frame, also an `aabb`). segmentHitsBox
+// reads it in its frame; turnedRun cuts the band of it a walker or a swimmer meets into world boxes, as leafRun does a leaf.
+
+/**
+ * A box turned in the world: the local box x0..x1, y0..y1, z0..z1 in the frame at `o` with unit axes ex, ey, ez (each
+ * { x, y, z }, at right angles). Its world envelope is made by `aabb`; `extra` ({ kind, ... }) rides on it.
+ */
+export function turnedBox(o, ex, ey, ez, x0, x1, y0, y1, z0, z1, extra = { kind: 'turned' }) {
+  let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+  for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+    const p = turnedPoint(o, ex, ey, ez, x, y, z);
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+  }
+  const { kind, ...env } = aabb(minX, maxX, minZ, maxZ, maxY, extra.kind, minY);
+  return { ...extra, ...env, frame: { o: { ...o }, ex: { ...ex }, ey: { ...ey }, ez: { ...ez } }, local: aabb(x0, x1, z0, z1, y1, extra.kind, y0) };
+}
+
+/** The world point of (x, y, z) in the frame at o with axes ex, ey, ez. */
+export function turnedPoint(o, ex, ey, ez, x, y, z) {
+  return { x: o.x + ex.x * x + ey.x * y + ez.x * z, y: o.y + ex.y * x + ey.y * y + ez.y * z, z: o.z + ex.z * x + ey.z * y + ez.z * z };
+}
+
+/** segmentHitsBox for a turned box: the segment read in its frame, the slab test there, the face's normal turned back to the world. */
+function segmentHitsTurned(a, b, box) {
+  const { o, ex, ey, ez } = box.frame;
+  const inFrame = (p) => { const dx = p.x - o.x; const dy = p.y - o.y; const dz = p.z - o.z; return { x: dx * ex.x + dy * ex.y + dz * ex.z, y: dx * ey.x + dy * ey.y + dz * ey.z, z: dx * ez.x + dy * ez.y + dz * ez.z }; };
+  const h = segmentHitsBox(inFrame(a), inFrame(b), box.local);
+  if (!h) return null;
+  return { t: h.t, nx: ex.x * h.nx + ey.x * h.ny + ez.x * h.nz, ny: ex.y * h.nx + ey.y * h.ny + ez.y * h.nz, nz: ex.z * h.nx + ey.z * h.ny + ez.z * h.nz };
+}
+
+/**
+ * The part of a turned box between world heights y0 and y1, as a run of world boxes (each `aabb`, kind `kind`): its length
+ * (local x) cut every `step` metres or less, and each piece that reaches into the band stood as the world box round its
+ * corners, y0 to y1. What a swimmer at the sea's surface meets of a hull that lies at a heading. Pushed onto `out`.
+ */
+export function turnedRun(box, y0, y1, step, kind, out = []) {
+  const { o, ex, ey, ez } = box.frame; const L = box.local;
+  const n = Math.max(1, Math.ceil((L.maxX - L.minX) / step));
+  for (let i = 0; i < n; i++) {
+    const xa = L.minX + ((L.maxX - L.minX) * i) / n; const xb = L.minX + ((L.maxX - L.minX) * (i + 1)) / n;
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+    for (const x of [xa, xb]) for (const y of [L.minY, L.maxY]) for (const z of [L.minZ, L.maxZ]) {
+      const p = turnedPoint(o, ex, ey, ez, x, y, z);
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    }
+    if (maxY < y0 || minY > y1) continue;
+    out.push(aabb(minX, maxX, minZ, maxZ, y1, kind, y0));
+  }
+  return out;
 }

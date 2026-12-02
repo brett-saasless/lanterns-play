@@ -86,7 +86,7 @@ const DEAD_ENDS = [
   { band: 2, row: 8, col: 0, holds: 'garlic' },
   { band: 3, row: 9, col: 0, holds: 'stakes' },
   { band: 3, row: 13, col: 0, holds: 'empty' },
-  { band: 3, row: 13, col: 3, holds: 'shaft' },
+  { band: 3, row: 13, col: 3, holds: 'bare' }, // the sun shaft fell here until 2026-12-01 (it is in the Bat's glade now): nothing here; not 'empty', which is the grin's
   { band: 4, row: 15, col: 5, holds: 'cup' },
   { band: 4, row: 18, col: 5, holds: 'health' },
 ];
@@ -141,7 +141,11 @@ const HATTER = {
 const BAT = {
   home: { x: -12, z: -127.5 },
   lanterns: [{ x: -14.5, z: -126, y: 3.2, chainY: 4.4 }, { x: -9.5, z: -126, y: 3.2, chainY: 4.4 }, { x: -12, z: -131, y: 3.2, chainY: 4.4 }],
-  shaft: { x: deadAt('shaft', 3).x, z: deadAt('shaft', 3).z },
+  // The sun shaft's pool (the owner, 2026-12-01: in the same opening as the hanging lights, so the warden can stand
+  // in the light): the glade's north-west quarter, between the west lantern and the north one, its whole pool
+  // (COURT_CONFIG.bat.shaftRadius) on the glade's open floor, clear of the way from the glade's mouth to its gate and
+  // 4 m from where the Bat sleeps (so it is not lit at rest). logic/sunshaft.js draws the beam up from it.
+  shaft: { x: -14.6, z: -130.6 },
 };
 const CATERPILLAR = {
   home: { x: 6.5, z: -167 },
@@ -536,7 +540,7 @@ let MARKS = null;
  *   every 2.5 m along the way through, from the band's opening to just short of its gate.
  * toadstools: per dead end holding a health pad or a salt cache, pale toadstools about every
  *   6 m from the way through to it (fewer and further apart). Nothing leads to the pit, the
- *   empty dead end, the shaft, or a find (garlic, carrot, stakes, the cup).
+ *   empty dead end, the bare one (it held the old sun shaft), or a find (garlic, carrot, stakes, the cup).
  * Each trail is { band, holds, end: { x, z }, marks: [{ x, z, n, seed }] }; holds is 'gate' for
  * a petal trail.
  */

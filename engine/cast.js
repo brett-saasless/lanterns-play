@@ -406,7 +406,11 @@ function guardHat(spec) {
   return parts;
 }
 
-function halberdGeometry(seed) {
+/**
+ * The guards' claw halberd, butt at the origin, head up +Y, claws reaching along -Z. Exported so
+ * props.js lays the very same halberd on the grass where a guard fell (the one that is picked up).
+ */
+export function halberdGeometry(seed) {
   const collar = (y, r) => S.tint(new THREE.TorusGeometry(r, 0.016, 5, 10).rotateX(Math.PI / 2).translate(0, y, 0), GOLD, 0.2, y);
   return S.merge([
     S.skin([{ at: [0, 0, 0], r: 0.03 }, { at: [0.012, 1.0, 0], r: 0.027 }, { at: [-0.008, 2.1, 0.004], r: 0.026 }, { at: [0, 3.0, 0], r: 0.025 }],
@@ -601,9 +605,12 @@ function buildGuard(e, cfg, ctx) {
     v.setMat('dead');
     for (let i = 0; i < 12; i++) L.tone(i, 0xffffff); // the colour goes out of him
     if (v.drips) v.drips.mesh.visible = false;
+    hal.visible = false; // the dropped one (props.js) is the only halberd he leaves
     hd.pose({ jaw: 0.25, blink: 0 });
   };
-  // He goes over backwards all of a piece, as a toy does, and the halberd lies down beside him.
+  // He goes over backwards all of a piece, as a toy does. His halberd leaves his hands as he falls:
+  // the one on the grass is props.js's (sim.waves.dropped), toppling at the spot it can be taken from,
+  // so a fallen guard leaves exactly one halberd and it goes when the warden takes it.
   v.updateDeath = (dt) => {
     if (v.gone) return true;
     if (v.deathT > 1.4) return false; // lies where he fell, for the stake to be pulled from

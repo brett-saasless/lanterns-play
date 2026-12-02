@@ -498,8 +498,8 @@ export function focusOf(sim) {
   if (supper) consider({ kind: 'rabbit', verb: 'speak', who: 'rabbit' }, rabbit.x, rabbit.z, cfg.interact.speakReach);
   if (rabbit && !w.log.includes('menu')) consider({ kind: 'menu', verb: 'read', key: 'menu' }, MAZE.rabbit.card.x, MAZE.rabbit.card.z);
   if (supper) {
-    const verb = bowlVerb(w, rabbit);
-    consider({ kind: 'bowl', verb: verb || 'serve', ready: !!verb }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
+    const choices = bowlChoices(w, rabbit);
+    consider({ kind: 'bowl', verb: choices[0] || 'serve', ready: choices.length > 0, choices }, MAZE.rabbit.bowl.x, MAZE.rabbit.bowl.z);
   }
   if (w.items.cup === 'empty') {
     const ax = pl.x + fx * 0.8;
@@ -620,20 +620,41 @@ export function stepScene(sim, input, dt, events) {
   return true;
 }
 
-// ---- the Rabbit's bowl (the owner, 2026-11-30) -----------------------------------------------
-// One E puts one thing in: a carrot first when the warden holds both (the menu asks for the
-// garden), then the garlic; at most one of each. With nothing left to add, E serves a bowl that
-// has anything in it; an empty bowl with nothing to add is refused, as before. Served, the bowl
-// slides to him and stays on the table (props.js). The contents live on the Rabbit
-// (hybrids.js e.bowl), so a checkpoint restore, which seats him afresh, empties the bowl.
+// ---- the Rabbit's bowl (the owner, 2026-11-30, and 2026-12-01) -------------------------------
+// One press puts one thing in, at most one of each, and after each the warden chooses again: add
+// the other thing (if he holds it) or serve what is in the bowl (the owner, 2026-12-01: "after
+// each item i have the option to serve or add more. that way i have the opportunity to serve only
+// one item"). bowlChoices lists what he may do now, the first on E and the second, when there is
+// one, on Q (sim.js turns Q at a two-way bowl into this choice instead of a weapon swap); on touch
+// each choice is its own button (logic/touchmap.js bowlButtons) and names its verb. Holding both
+// with the bowl empty: E adds the carrot (the menu asks for the garden), Q the garlic. With
+// something in: E adds the other, Q serves. Nothing left to add: E serves. An empty bowl with
+// nothing to add is refused, as before. Served, the bowl slides to him and stays on the table
+// (props.js). The contents live on the Rabbit (hybrids.js e.bowl), so a checkpoint restore, which
+// seats him afresh, empties the bowl.
+
+/** What the warden may do at the bowl now, E's first: of 'addCarrot', 'addGarlic', 'serve'; [] when refused. */
+export function bowlChoices(w, rabbit) {
+  const b = rabbit.bowl || { garlic: 0, carrot: 0 };
+  const out = [];
+  if (w.items.carrot > 0 && !b.carrot) out.push('addCarrot');
+  if (w.items.garlic > 0 && !b.garlic) out.push('addGarlic');
+  if (b.garlic || b.carrot) out.push('serve');
+  return out; // never three: serve is offered only once something is in, and then one add at most remains
+}
 
 /** What E at the bowl does now: 'addCarrot', 'addGarlic', 'serve', or null (refused). */
 export function bowlVerb(w, rabbit) {
-  const b = rabbit.bowl || { garlic: 0, carrot: 0 };
-  if (w.items.carrot > 0 && !b.carrot) return 'addCarrot';
-  if (w.items.garlic > 0 && !b.garlic) return 'addGarlic';
-  if (b.garlic || b.carrot) return 'serve';
-  return null;
+  return bowlChoices(w, rabbit)[0] || null;
+}
+
+/**
+ * The second choice at the bowl in focus (Q's), or null: sim.js reads it before a swap, so Q at
+ * a two-way bowl chooses instead of changing weapon.
+ */
+export function bowlAlt(sim) {
+  const f = sim.waves ? focusOf(sim) : null;
+  return f && f.kind === 'bowl' && f.ready && f.choices.length > 1 ? f.choices[1] : null;
 }
 
 /**
@@ -693,7 +714,12 @@ function interact(sim, f, events, input) {
     case 'bowl': {
       const rabbit = gateCreature(sim, 1);
       if (!rabbit || rabbit.fed || rabbit.meal) return false;
-      const verb = bowlVerb(w, rabbit);
+      // E (input.interact true) takes the first choice; Q (sim.js) or a touch button names one. A
+      // named choice that is no longer on offer (a stale tap) does nothing.
+      const choices = bowlChoices(w, rabbit);
+      const named = input && typeof input.interact === 'string' ? input.interact : null;
+      if (named && !choices.includes(named)) return false;
+      const verb = named || choices[0] || null;
       if (verb === 'addCarrot' || verb === 'addGarlic') {
         const item = verb === 'addCarrot' ? 'carrot' : 'garlic';
         w.items[item] -= 1;

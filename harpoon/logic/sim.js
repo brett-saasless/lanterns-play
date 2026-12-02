@@ -15,7 +15,7 @@ import { stepEnemy, damageEnemy, stepBolts, separate, blockersFor, hurtPlayer } 
 import { climbs, climbFloor, climbSurface, climbMove, onLadder, fallHurt, frameStart, settle, yardFloor } from './climb.js';
 import { createWaves, stepWaves, hostilesLeft } from './waves.js';
 import { createChambers, stepChambers, chamberBoxes } from './chambers.js';
-import { createTrail, stepTrail, trailBoxes, startTrail, stepScene } from './trail.js';
+import { createTrail, stepTrail, trailBoxes, startTrail, stepScene, bowlAlt } from './trail.js';
 import { floorAt, MAZE } from './courtmap.js';
 import { createKeep, stepKeep, keepBoxes, startKeep, keepFloor, keepGround, stepKeepScene, pauseKeep, keepSurface } from './keep.js';
 import { createDock, stepDock, dockBoxes, dockFloor, dockGround, stepDockScene, fireHarpoon, dockMove, dockGait, dockSurface } from './dock.js'; // sea-1-dock: a fifth room
@@ -59,7 +59,8 @@ const ENCOUNTERS = {
   // #29: the yard's and the cave's way out open in a cut scene (wayout.js stepWayoutScene, the same freeze, A4).
   waves: { create: createWaves, step: stepWaves, boxes: (cfg) => cfg.boxes, floor: climbFloor, surface: climbSurface, scene: stepWayoutScene },
   chambers: { create: createChambers, step: stepChambers, boxes: chamberBoxes, scene: stepWayoutScene },
-  trail: { create: createTrail, step: stepTrail, boxes: trailBoxes, start: startTrail },
+  // alt(sim): the second choice Q makes where the room offers one (the Rabbit's bowl), else null.
+  trail: { create: createTrail, step: stepTrail, boxes: trailBoxes, start: startTrail, alt: bowlAlt },
   keep: {
     create: createKeep, step: stepKeep, boxes: keepBoxes, start: startKeep,
     floor: keepFloor, ground: keepGround, scene: stepKeepScene, pause: pauseKeep, surface: keepSurface,
@@ -619,6 +620,10 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
   // The bare hands are always carried (weapon.js carryFist): a restore, a carry or a room's own hand-over
   // that seated a list without them gets them back here, before any swap is read.
   carryFist(sim);
+  // Q at a two-way choice (the Rose Court's bowl: Add garlic, or Serve) makes that choice instead of
+  // changing weapon; the encounter's interact reads it as a named press. A number key still swaps.
+  const alt = input.swap === true && encounterOf(cfg).alt ? encounterOf(cfg).alt(sim) : null;
+  if (alt) input = { ...input, swap: false, interact: alt };
   // (key 6 with the castle's lantern already up puts it away: lantern.js lanternSwap)
   if (input.swap && sim.holster && !swapHeld(sim)) {
     const from = sim.weapon.name;

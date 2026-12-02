@@ -128,6 +128,7 @@ export const CATALOGUE = f({
   strike: e('monster', 'source', 'strike', 0.6),
   pinThrow: e('monster', 'source', 'strike', 0.5),
   solid: e('monster', 'source', 'tell', 0.35),
+  refuge: e('monster', 'source', 'tell', 0.25), // bat-pass2: the warden reached the sun shaft; the Bat balks, its swoop broken off
   smokeTick: e('monster', 'source', 'tell', 0.3),
   eats: e('monster', 'source', 'tell', 0.3),
   grin: e('monster', 'source', 'strike', 0.9),
@@ -245,7 +246,7 @@ export const CATALOGUE = f({
   nailed: e('world', 'centre', 'world', 0.5),
   harpoonThrow: e('warden', 'centre', 'self', 0.5),
   harpoonStick: e('world', 'source', 'world', 0.4),
-  harpoonRing: e('world', 'source', 'world', 0.6),
+  harpoonClang: e('world', 'source', 'world', 0.6), // nautilus-solid: an iron glancing off the Nautilus's steel hull (dockcues.js), placed at the hit. It replaces harpoonRing, which only the old 'monster' hit sounded
   harpoonHaul: e('world', 'source', 'world', 0.25),
   dunk: e('warden', 'centre', 'self', 0.6),
   // The Nautilus (R8; sea-3 log-nautilus, the owner: "impressive more so than the jumpscare"): a slow reveal, so no

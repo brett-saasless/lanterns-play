@@ -18,7 +18,7 @@ import * as THREE from 'three';
 import { skin, merge, tint, count, materials } from './sculpt.js';
 import { BAR, dockTier } from './dockart.js';
 import { barrelAt, nedFlightAt } from '../logic/contest.js';
-import { NED_IRON, STAND } from '../logic/dock.js';
+import { NED_IRON, STAND, CLANG } from '../logic/dock.js';
 import { SEA_Y, LOG_BOAT } from '../logic/dockmap.js';
 import { logBookGeometry, logBookMaterial, createRope, LOG_TIE, LOG_BOOK } from './logbook.js'; // (sea-3 fix-b) the leather-bound log and the whale line, drawn there
 
@@ -55,7 +55,7 @@ const smooth = (k) => { const t = Math.max(0, Math.min(1, k)); return t * t * (3
 /** Frees what a view built for itself; the kit's shared materials are left alone (keepcast.js freeTree's shape; security A1 a). */
 function freeTree(root, keep) {
   root.traverse((m) => {
-    if (!m.isMesh && !m.isLine) return;
+    if (!m.isMesh && !m.isLine && !m.isPoints) return; // (nautilus-solid: and the clang's spark heads)
     if (m.geometry) m.geometry.dispose();
     const mat = m.material;
     if (mat && !keep.has(mat)) mat.dispose();
@@ -364,6 +364,79 @@ export function launchPose(f, B, L = 1.9) {
 }
 
 /**
+ * nautilus-solid (the owner, 2026-12-01: "the harboon should clang off of it"): an iron glancing off the Nautilus turns end
+ * over end about its pivot, CLANG.spin turns a second from the clang, about the level line across its flight. Mutates p's
+ * direction (dx, dy, dz). Pure.
+ */
+export function tumble(p, age) {
+  let ax = -p.dz; let az = p.dx; const al = Math.hypot(ax, az); // across its flight, level (up x dir)
+  if (al < 1e-6) { ax = 1; az = 0; } else { ax /= al; az /= al; }
+  const a = 2 * Math.PI * CLANG.spin * age; const c = Math.cos(a); const s = Math.sin(a);
+  const cx = -az * p.dy; const cy = az * p.dx - ax * p.dz; const cz = ax * p.dy; // axis x dir (the axis has no y)
+  const dx = p.dx * c + cx * s; const dy = p.dy * c + cy * s; const dz = p.dz * c + cz * s; const n = Math.hypot(dx, dy, dz) || 1;
+  p.dx = dx / n; p.dy = dy / n; p.dz = dz / n;
+  return p;
+}
+
+/**
+ * nautilus-solid: where spark i of a clang is `age` seconds after it (h.clang: the point, the face's normal): it leaves the
+ * point in a cone about the normal, fanned round it by the golden angle, at 4 to 7 m/s, and falls under 9.8 m/s/s. Pure.
+ */
+export function sparkAt(c, i, age) {
+  const n = { x: c.nx, y: c.ny, z: c.nz };
+  const u = Math.abs(n.y) < 0.9 ? { x: -n.z, y: 0, z: n.x } : { x: 1, y: 0, z: 0 }; const ul = Math.hypot(u.x, u.y, u.z) || 1; u.x /= ul; u.y /= ul; u.z /= ul;
+  const v = { x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x };
+  const frac = (q) => q - Math.floor(q);
+  const phi = i * 2.39996; const rho = 0.5 + 0.9 * frac(i * 0.618); const sp = 4 + 3 * frac(i * 0.371 + 0.2);
+  let dx = n.x + rho * (u.x * Math.cos(phi) + v.x * Math.sin(phi)); let dy = n.y + rho * (u.y * Math.cos(phi) + v.y * Math.sin(phi)) + 0.3; let dz = n.z + rho * (u.z * Math.cos(phi) + v.z * Math.sin(phi));
+  const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+  return { x: c.x + dx * sp * age, y: c.y + dy * sp * age - 4.9 * age * age, z: c.z + dz * sp * age };
+}
+export const SPARK_TAIL = 0.06;
+export const SPARK_PX = 3; // each spark's hot head, CSS pixels across // seconds of its path each spark draws behind its head: a short hot streak
+
+/** A 32 px soft white disc for the spark heads (radial falloff), or null where there is no canvas (the tests' node). */
+function sparkDisc() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas'); c.width = 32; c.height = 32; const g = c.getContext('2d');
+  const r = g.createRadialGradient(16, 16, 0, 16, 16, 16); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.45, 'rgba(255,255,255,0.85)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+}
+
+/** The clang's sparks: CLANG.sparks streaks (one LineSegments) with a hot head on each (one Points, a few screen pixels across, so they read at 10 to 20 m), both the file's own unlit additive materials, shown for CLANG.spark seconds. No light. */
+function createSparks() {
+  const N = CLANG.sparks;
+  const pos = new Float32Array(N * 6); const col = new Float32Array(N * 6);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+  const lines = new THREE.LineSegments(geo, mat); lines.name = 'dock:iron-sparks'; lines.frustumCulled = false; lines.visible = false;
+  const hpos = new Float32Array(N * 3); const hcol = new Float32Array(N * 3); const hgeo = new THREE.BufferGeometry();
+  hgeo.setAttribute('position', new THREE.BufferAttribute(hpos, 3)); hgeo.setAttribute('color', new THREE.BufferAttribute(hcol, 3));
+  const px = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+  const hmat = new THREE.PointsMaterial({ size: SPARK_PX * px, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+  const disc = sparkDisc(); if (disc) { hmat.map = disc; hmat.alphaTest = 0.05; } // (the critic: square grey heads read as confetti) a soft round head, hot to the end
+  const heads = new THREE.Points(hgeo, hmat); heads.name = 'dock:iron-spark-heads'; heads.frustumCulled = false; lines.add(heads);
+  function update(c, now) {
+    const age = c ? now - c.time : Infinity;
+    if (!(age >= 0 && age < CLANG.spark)) { lines.visible = false; return 0; }
+    const fade = (1 - age / CLANG.spark) ** 2;
+    for (let i = 0; i < N; i++) {
+      const a = sparkAt(c, i, age); const b = sparkAt(c, i, Math.max(0, age - SPARK_TAIL));
+      pos.set([a.x, a.y, a.z, b.x, b.y, b.z], i * 6);
+      col.set([1.0 * fade, 0.82 * fade, 0.5 * fade, 0.6 * fade, 0.25 * fade, 0.08 * fade], i * 6); // white-gold head, a red tail
+      const hot = 1 - age / CLANG.spark; hpos.set([a.x, a.y, a.z], i * 3); hcol.set([1.0 * hot, 0.88 * hot, 0.55 * hot], i * 3); // the head stays hot, dimming straight down, not squared
+    }
+    geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true;
+    hgeo.attributes.position.needsUpdate = true; hgeo.attributes.color.needsUpdate = true;
+    lines.visible = true;
+    return N;
+  }
+  return { lines, update };
+}
+
+/**
  * The iron in the world: group to add to the dock. update(sim, eye) poses it from sim.waves.harpoon:
  * in flight along its velocity, standing where it stuck, hauled home along the line over the haul's own
  * clock. `eye` is { x, y, z } of the warden's hand. Hidden while the iron is at the mark (it is in the hand).
@@ -392,6 +465,7 @@ export function createIron({ tier = null } = {}) {
   const book = new THREE.Mesh(bookGeo, bookMat); book.name = 'dock:log'; book.frustumCulled = false; book.castShadow = false;
   const logGroup = new THREE.Group(); logGroup.name = 'dock:log-book'; logGroup.add(book);
   let haulSeen = null; let hadLog = null; let inHand = -1; let logNums = { logState: 0, logX: 0, logY: 0, logZ: 0, sag: 0 };
+  const sparks = createSparks(); group.add(sparks.lines); // nautilus-solid: the clang's sparks, unlit (no light)
 
   function pose(x, y, z, dx, dy, dz) {
     iron.position.set(x, y, z);
@@ -494,6 +568,7 @@ export function createIron({ tier = null } = {}) {
     } else if (h.flight) {
       const f = h.flight;
       const B = viewBasis(sim, eye); const p = launchPose(f, B); // (r2, F4a) it leaves from where the hand's iron was, side-on, and joins the logic's line
+      if (f.clangs && h.clang) tumble(p, Math.max(0, (sim.time || 0) - h.clang.time)); // nautilus-solid: glanced off her, it turns end over end as it falls
       pose(p.x, p.y, p.z, p.dx, p.dy, p.dz);
       const m = WHIP; // the line is made fast at the whipping, and pays out after the iron from the warden's hand
       const hand = handPoint(B);
@@ -526,12 +601,13 @@ export function createIron({ tier = null } = {}) {
     // (fix-b) the line runs on from the iron to the log while the log is in the boat or on the line: slack, then taut as the haul draws it
     if (line.visible && h.stands && h.stands.target === 'boat' && logGroup.visible && (logNums.logState === 1 || logNums.logState === 2)) tieToLog(TIE_SLACK * (logNums.sag / SLACK));
     iron.visible = true; if (logGroup.visible && logNums.logState === 3 && nums.state === 0) lineOnBookInHand(sim, eye); // (r2) the line stays on the book in hand
+    nums.sparks = sparks.update(h.clang, sim.time || 0);
   }
 
   return {
     group, logGroup, update, setReducedFlash() { /* no light, no flash */ },
     // sea-3 R24: the world iron's and the hand iron's triangles and draws (the shipped line apart), against BAR.iron; (log-nautilus) the log's state, place and the line's sag
-    probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironDrawnX: nums.drawnX ?? null, ironDrawnY: nums.drawnY ?? null, ironDrawnZ: nums.drawnZ ?? null, lineHandX: nums.handX ?? null, lineHandY: nums.handY ?? null, lineHandZ: nums.handZ ?? null, ironSag: nums.sag || 0, ironHaulK: nums.k || 0, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop, ...logNums, logTris: bookGeo.attributes.position.count / 3 }),
+    probe: () => ({ ironState: nums.state, ironX: nums.x, ironY: nums.y, ironZ: nums.z, ironDrawnX: nums.drawnX ?? null, ironDrawnY: nums.drawnY ?? null, ironDrawnZ: nums.drawnZ ?? null, lineHandX: nums.handX ?? null, lineHandY: nums.handY ?? null, lineHandZ: nums.handZ ?? null, ironSag: nums.sag || 0, ironHaulK: nums.k || 0, ironSparks: nums.sparks || 0, ironTris: mine.triangles, ironMeshes: mine.meshes, handTris: HAND.triangles || 0, handMeshes: HAND.meshes || 0, ironFloor: phone ? BAR.iron.trisPhone : BAR.iron.trisDesktop, ...logNums, logTris: bookGeo.attributes.position.count / 3 }),
     dispose() { freeTree(group, kitKeep()); freeTree(logGroup, kitKeep()); },
   };
 }

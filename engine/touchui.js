@@ -1,6 +1,6 @@
 // The touch overlay (layout C): builds the on-screen controls in `root` and drives controls.touch.
 // Thin DOM glue only: the stick maths and which buttons show live in logic/touchmap.js.
-import { visibleControls, stickFromPoint, swipedEnough, lookHintState } from '../logic/touchmap.js';
+import { visibleControls, stickFromPoint, swipedEnough, lookHintState, BOWL_BUTTONS } from '../logic/touchmap.js';
 import { ICONS, USE_PICTURES } from './touchicons.js';
 
 const HINT_FADE_MS = 400; // the hint's fade out after the first swipe (index.html .lookhint transition)
@@ -16,7 +16,17 @@ const PARTS = [
   ['pause', 'II'],
   ['log', ''],
   ['skip', 'SKIP'],
+  ['carrot', ''], // the Rabbit's bowl: one picture button per choice, in E's row (logic/touchmap.js bowlButtons)
+  ['garlic', ''],
+  ['serve', ''],
 ];
+const BOWL_VERB = Object.fromEntries(Object.entries(BOWL_BUTTONS).map(([verb, name]) => [name, verb]));
+// The bowl's buttons: E's size and look, in E's row (#touch's own --ctx, --fire, --gap and safe-area sizes, index.html),
+// the last shown in E's place and the others stepping left of it by --slot. Set here, so index.html (pinned) is untouched.
+const BOWL_STYLE = 'right: calc(20px + var(--sar) + (var(--fire) - var(--ctx)) / 2 + var(--slot, 0) * (var(--ctx) + var(--gap)));'
+  + ' bottom: calc(16px + var(--sab) + var(--fire) + 12px); width: var(--ctx); height: var(--ctx);'
+  + ' border-style: dashed; border-color: #c9a25c; background: rgba(201, 162, 92, 0.2);';
+const BOWL_PICTURE = 'width: 66%; height: 66%;';
 
 // lookSwiped: the player has swiped to look before (main.js keeps it with the settings); hooks.lookSwiped() records the first swipe.
 export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
@@ -32,6 +42,10 @@ export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
     el.dataset.touch = name;
     if (label) el.textContent = label;
     if (ICONS[name]) { el.innerHTML = ICONS[name]; el.ariaLabel = name; } // a picture, not a word
+    if (Object.hasOwn(BOWL_VERB, name)) {
+      el.style.cssText = BOWL_STYLE;
+      if (el.firstChild && el.firstChild.style) el.firstChild.style.cssText = BOWL_PICTURE;
+    }
     if (name === 'stick') el.appendChild(document.createElement('i'));
     root.appendChild(el);
     els[name] = el;
@@ -138,6 +152,7 @@ export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
     down: () => { touch.press('interact'); hooks.holdE(true); },
     up: () => hooks.holdE(false),
   });
+  for (const name of Object.keys(BOWL_VERB)) bind(els[name], { down: () => touch.press('interact', BOWL_VERB[name]) });
   bind(els.pause, { down: () => hooks.pause() });
   bind(els.log, { down: () => hooks.toggleLog() });
 
@@ -181,6 +196,9 @@ export function createTouchUi({ root, controls, hooks, lookSwiped = false }) {
       if (off && !els[name].hidden) releaseAllOn(els[name]); // a control that hides lets go of its finger
       els[name].hidden = off;
     }
+    // The bowl's buttons fill E's row from E's own slot leftwards, the last shown in E's place (index.html --slot).
+    const bowl = Object.keys(BOWL_VERB).filter((n) => show[n]);
+    bowl.forEach((n, i) => els[n].style.setProperty('--slot', String(bowl.length - 1 - i)));
     // E's picture: whichever logic/touchmap.js useIcon names (a hand; a foot for the Knight's Walk leap; spectacles at
     // anything to read; a speech bubble at anyone to speak to), drawn from touchicons.js USE_PICTURES, a name it lacks as the hand; swapped only on a change
     const icon = Object.hasOwn(USE_PICTURES, ctx.useIcon) ? ctx.useIcon : 'hand';

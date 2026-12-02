@@ -146,6 +146,7 @@ function makeAct() { return { move: '', tellT: -1, tellDur: 0.4, strikeT: -1 }; 
 function actEvent(a, ev, tellFor) {
   if (ev.type === 'strikeTell') { a.move = ev.move || a.move; a.tellT = 0; a.tellDur = tellFor(a.move); a.strikeT = -1; return true; }
   if (ev.type === 'strike') { a.move = ev.move || a.move; a.strikeT = 0; a.tellT = -1; return true; }
+  if (ev.type === 'refuge') { a.tellT = -1; return true; } // bat-pass2: the warden reached the sun shaft; the Bat's wind-up is dropped
   return false;
 }
 function actStep(a, dt, strikeLen) {

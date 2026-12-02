@@ -20,6 +20,7 @@ import { TAGS, READS } from '../logic/script.js';
 import * as S from './sculpt.js';
 import { daylight, mats, G, part, limb, bake, PAL, FOUNTAIN } from './court.js';
 import { groundTone } from './forest.js';
+import { halberdGeometry } from './cast.js';
 import { LANTERN_LIGHT, poolAt } from '../logic/courtlook.js';
 
 const SMOKE = 40; // puffs over the Caterpillar's glade (the frame budget's cap)
@@ -32,6 +33,10 @@ const BED_TIME = 2; // seconds for a bed to flush red from the roots up (cfg.bed
 const FLOW_TIME = 1.5; // seconds for the water to run down a rill (cfg.valveFlow)
 const HAT_LIFT = 0.16; // each hat sits on a short block, so its tag hangs clear of the shelf
 const HALBERDS = 4; // dropped halberds drawn (the court has two guards)
+const HAL_ROLL = 0.9; // radians the laid halberd is rolled about its pole, so its claws reach up and out, not into the grass
+const HAL_PROP = 0.03; // the head end propped on its claws: the pole tipped up this much from the butt
+const HAL_BACK = 2.1; // metres from the butt to the pickup spot: the head lies just past the spot, the shaft through it
+const HAL_FALL = 0.75; // seconds to topple, with the guard's own fall (cast.js updateDeath)
 const NO_FLOWS = Object.freeze([0, 0, 0, 0]);
 const NO_PEGS = Object.freeze([null, null, null, null, null]);
 const FEEDER = FEEDS.map((_, bed) => FEEDS.indexOf(bed)); // the valve whose rill feeds each bed
@@ -548,23 +553,15 @@ export function createProps(scene, cfg) {
   let smokeLift = 0;
 
   // ---- halberds lying where guards fell (sim.waves.dropped), until one is taken ----------------
+  // The guards' own claw halberd (cast.js halberdGeometry), laid on its side: the pole along +X
+  // from its butt at the origin, the claws reaching up and out, the head end propped on them.
+  // It is the only halberd a fallen guard leaves (cast.js hides the one in his hands as he dies):
+  // it topples at the pickup spot as he goes over, and goes when the warden takes it.
   const halberdMesh = (() => {
-    const ash = 0x5a4632;
-    const steel = 0x9aa3ab;
-    // Lying along +X, the head at the far end, the blade flat on the grass.
-    const blade = new THREE.Shape();
-    blade.moveTo(0, 0.02); blade.lineTo(0.3, 0.02); blade.quadraticCurveTo(0.36, 0.2, 0.26, 0.3); blade.quadraticCurveTo(0.14, 0.2, 0.02, 0.24); blade.lineTo(0, 0.02);
-    const hook = new THREE.Shape();
-    hook.moveTo(0.06, -0.02); hook.lineTo(0.22, -0.02); hook.lineTo(0.2, -0.17); hook.quadraticCurveTo(0.14, -0.08, 0.06, -0.06); hook.lineTo(0.06, -0.02);
-    const flatOf = (shape) => S.tint(new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0.78, 0.022, 0), steel, 0.2, 2);
-    return inst(s0.group, S.merge([
-      part(G.cyl(0.02, 0.023, 2.1, 6), ash, { at: [0, 0.028, 0], rot: [0, 0, Math.PI / 2], vary: 0.3 }),
-      part(G.cyl(0.026, 0.026, 0.34, 6), steel, { at: [0.95, 0.028, 0], rot: [0, 0, Math.PI / 2], vary: 0.15 }), // the socket
-      part(G.cone(0.03, 0.36, 4), steel, { at: [1.28, 0.028, 0], rot: [0, 0, -Math.PI / 2], scale: [1, 1, 0.5], vary: 0.15 }), // the top spike
-      part(G.cyl(0.028, 0.02, 0.08, 6), steel, { at: [-1.07, 0.028, 0], rot: [0, 0, Math.PI / 2], vary: 0.15 }), // the butt cap
-      flatOf(blade), flatOf(hook),
-    ]), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.5, side: THREE.DoubleSide }), HALBERDS, true);
+    const geo = halberdGeometry(7).rotateZ(-Math.PI / 2).rotateX(HAL_ROLL).rotateZ(HAL_PROP).translate(0, 0.03, 0);
+    return inst(s0.group, geo, S.materials().gloss, HALBERDS, true);
   })();
+  const halberdFall = new Map(); // guard id -> seconds since its halberdDrop (the topple is playing)
 
   // ---- the Hatter's display (R19): a deal stand and its shelf, a rail of five turned pegs, the
   // card, and five hats of plainly different shapes, each with its price tag on the brim ---------
@@ -861,13 +858,25 @@ export function createProps(scene, cfg) {
     // The cup stays on its stone until it is taken.
     cup.visible = !lootTaken('cup');
 
-    // Dropped halberds: where each guard fell, turned its own way, until taken.
+    // Dropped halberds: where each guard fell, turned its own way, until taken. A fresh drop
+    // stands at the spot and topples over HAL_FALL, its butt skidding back so it lands with the
+    // shaft through the spot (the pickup's centre) and the claws just beyond it.
     let nh = 0;
     for (const d of w.dropped || []) {
       if (d.taken || nh >= HALBERDS) continue;
-      put(halberdMesh, nh++, d.x, 0, d.z, 1, 1, 1, ((d.id || 0) * 2.399 + 0.7) % 6.283);
+      const yaw = ((d.id || 0) * 2.399 + 0.7) % 6.283;
+      let f = 1;
+      if (halberdFall.has(d.id)) {
+        const t = halberdFall.get(d.id) + dt;
+        halberdFall.set(d.id, t);
+        f = Math.min(1, (t / HAL_FALL) ** 2);
+        if (t > HAL_FALL) halberdFall.delete(d.id);
+      }
+      const back = HAL_BACK * f;
+      put(halberdMesh, nh++, d.x - Math.cos(yaw) * back, 0, d.z + Math.sin(yaw) * back, 1, 1, 1, yaw, 0, (Math.PI / 2) * (1 - f));
     }
     for (let i = nh; i < HALBERDS; i++) put(halberdMesh, i, 0, -30, 0, 0.001);
+    halberdMesh.count = nh; // only the halberds lying there are drawn
     halberdMesh.instanceMatrix.needsUpdate = true;
 
     // The hats: on the shelf or on the peg the state names; a set hat hops across, a fallen
@@ -991,6 +1000,7 @@ export function createProps(scene, cfg) {
         break;
       }
       case 'halberdDrop':
+        halberdFall.set(ev.id, 0);
         burst(ev.x, 0.06, ev.z, 4, 0x6a8a4a, 0.9, 0.018);
         break;
       case 'hatsFall':
@@ -1016,6 +1026,7 @@ export function createProps(scene, cfg) {
     for (let i = 0; i < 4; i++) valveShake[i] = 0;
     for (const l of lamps) Object.assign(l, { state: 'hung', left: 0, v: 0, sway: 0, at: l.y });
     for (const h of hats) Object.assign(h, { rock: 0, tumble: 0 });
+    halberdFall.clear();
   }
 
   /**

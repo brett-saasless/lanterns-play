@@ -11,6 +11,7 @@ import { buildCave } from './cave.js';
 import { buildCourt } from './court.js';
 import { warmBusts } from './busts.js';
 import { buildForest } from './forest.js';
+import { mazeWoodOn } from '../logic/mazewood.js'; // the maze wood prototype's switch: the title's Maze start turns it on
 import { createCrater, createShaft } from './passages.js'; // issue #29: the ways on between the levels
 import { createRockfall } from './rockfall.js'; // the Cantor's song: the stalactites it brings down
 import { dockTier } from './dockart.js'; // sea-2 R4: the one tier rule the dock and the yard's breach share
@@ -134,6 +135,11 @@ function boxUV(geo, w, h, d, unit) {
   }
   uv.needsUpdate = true;
   return geo;
+}
+
+/** The maze wood prototype's switch as forest.js reads it (window.__mazeWood; off when absent or unreadable). */
+function woodFlag() {
+  try { return mazeWoodOn(globalThis.__mazeWood); } catch { return false; }
 }
 
 /** sea-2: this device's art tier (dockart.js dockTier): a coarse pointer or a short side under 600 px is the phone tier; the smoke's override wins. */
@@ -317,9 +323,14 @@ export function buildWorld(canvas) {
   // room drawn by two builders: the garden and the castle (court.js) and the maze (forest.js).
   const cave = buildCave(scene, CAVE_CONFIG);
   const court = buildCourt(scene, COURT_CONFIG);
-  const forest = buildForest(scene, COURT_CONFIG);
+  let forest = buildForest(scene, COURT_CONFIG);
   court.hide();
   forest.hide();
+  // The maze wood prototype's two woods (window.__mazeWood, read by forest.js as it builds): the one built at
+  // boot, and the other built the first time a start asks for it (setMazeWood). Only the wood in use is in the
+  // scene, so its one gate-lantern light is the only one there: no light is added.
+  let woodOn = woodFlag();
+  const woods = new Map([[woodOn, forest]]);
   const crater = createCrater(yard, [ground.material, stripeMat]); // #29: the yard's way down, once the last surge is held (the floor and its stripes cut where it opens)
   const shaft = createShaft(cave.group, cave); // #29: the Nave's way up, once the Cantor falls
   const rockfall = createRockfall(cave, CAVE_CONFIG); // the stalactites the Cantor's song brings down
@@ -437,6 +448,31 @@ export function buildWorld(canvas) {
       renderer.setClearColor(PALETTE.teal);
       renderer.shadowMap.enabled = false; // the yard stays shadow-free
     }
+  }
+
+  /**
+   * The title's Maze start (the owner, 2026-12-01): the prototype's switch, set before the Rose Court is
+   * entered. Sets window.__mazeWood to `on` and, if the wood on show was built the other way, swaps in the
+   * wood built with it (building it now, once, by forest.js's own path with the switch already set). Returns
+   * whether the wood in use now has the prototype.
+   */
+  function setMazeWood(on) {
+    const want = !!on;
+    globalThis.__mazeWood = want;
+    if (woodOn === want) return !!forest.group.userData.mazeWood === want;
+    let next = woods.get(want);
+    if (!next) {
+      next = buildForest(scene, COURT_CONFIG); // forest.js reads the switch set above
+      woods.set(want, next);
+    }
+    const parent = forest.group.parent;
+    forest.group.visible = false;
+    if (parent) parent.remove(forest.group);
+    if (parent && next.group.parent !== parent) parent.add(next.group);
+    forest = next;
+    woodOn = want;
+    forest.group.visible = room === 'court';
+    return !!forest.group.userData.mazeWood === want;
   }
 
   /** Per-frame room animation (the yard has none). dt: frame dt on the title, sim dt in play. */
@@ -597,8 +633,9 @@ export function buildWorld(canvas) {
       }
       return p;
     },
-    renderer, scene, camera, resize, setRoom, setReducedFlash, update, titleCamera, cave, loadCastle, loadDock, prerender, sceneCamera, free, drawables, warmExtras, warmHeads,
+    renderer, scene, camera, resize, setRoom, setReducedFlash, update, titleCamera, cave, loadCastle, loadDock, prerender, sceneCamera, free, drawables, warmExtras, warmHeads, setMazeWood,
     get room() { return room; },
+    get mazeWood() { return !!forest.group.userData.mazeWood; }, // whether the Rose Court's wood in use has the prototype
     get castleReady() { return !!castle; },
     get mirrorReady() { return !!mirror; },
   };

@@ -64,7 +64,7 @@ export function stepFlight(h, cfg, dt) {
   f.x += f.vx * dt;
   f.y += f.vy * dt;
   f.z += f.vz * dt;
-  f.vy -= spec.gravity * dt;
+  f.vy -= (f.g || spec.gravity) * dt; // nautilus-solid: an iron that clanged off the Nautilus falls as dead iron (dock.js CLANG.g)
   return { x: f.x, y: f.y, z: f.z };
 }
 

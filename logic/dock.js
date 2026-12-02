@@ -19,6 +19,8 @@ import {
 import { leafAngle } from './solidkit.js';
 import { swingStep } from './solidkit.js';
 import { aabb, firstBoxHit } from './solidkit.js'; // harpoon-collide: the one kit's swept segment, and its boxes
+import { turnedBox, turnedRun } from './solidkit.js'; // nautilus-solid: the Nautilus's hull as boxes in her own frame
+import { REVEAL, revealPose, revealScale } from './nautiluspose.js'; // nautilus-solid: her drawn pose (the one place nautilus.js poses her from, through dockart.js), so her boxes cannot drift from her drawing
 import { FC_Y, FC_BREAK_Z, tavernLeafPose, cabinLeafPose, TAVERN_BARKEEP } from './dockmap.js'; // harpoon-collide: what a flying iron strikes
 import { DOCK_NOTICE_TEMPLATES, DOCK_KNOT_NAMES, DOCK_LAY_NAMES } from './script.js';
 import { createHarpoon, aim as aimHarpoon, throwIron, stepFlight, land as landHarpoon, startHaul, stepHaul, standIn } from './harpoon.js';
@@ -154,7 +156,7 @@ export function dockGround(sim) {
 
 /** Live collision: the plan's walls, rails and named props - all always solid; nothing swaps by floor on the dock (the stage under the pier and the deck are reached by their own ramps, not a door) - and the Spouter-Inn's two door leaves at the angle they stand at this frame (the dock round: solid shut, swinging and open, as the castle's are). */
 export function dockBoxes(cfg, w) {
-  if (w && w.tier === 'sea') return [...cfg.boxes.filter((b) => SEA_KINDS.includes(b.kind)), ...SEA_SOLIDS]; // dock-swim: at the water's level
+  if (w && w.tier === 'sea') return [...cfg.boxes.filter((b) => SEA_KINDS.includes(b.kind)), ...SEA_SOLIDS, ...nautilusSwimBoxes(cfg, w)]; // dock-swim: at the water's level (nautilus-solid: and her hull while she is up)
   const poop = !!w && w.tier === 'poop';
   const landing = !!w && w.tier === 'landing'; // dock-swim (dockmap.js LANDING_PILES)
   const out = cfg.boxes.filter((b) => (poop ? !(typeof b.kind === 'string' && b.kind.startsWith('cabin')) : !POOP_ONLY.includes(b.kind)) && !(landing && pierTopOnly(b)));
@@ -663,7 +665,7 @@ function pelegEtAl(sim) {
   return list;
 }
 
-/** One frame of an in-flight iron: tests against the live contest round's barrel, the log boat, or the scare's monster. */
+/** One frame of an in-flight iron: tests against the live contest round's barrel, the log boat, and every solid (the Nautilus's hull among them while she is up). */
 function stepHarpoonFlight(sim, dt, events) {
   const { cfg, waves: w } = sim;
   if (stepHeldIron(sim, dt)) return; // (H2a) still in the hand: the draw-back and the thrust
@@ -683,6 +685,7 @@ function stepHarpoonFlight(sim, dt, events) {
     const solid = from ? firstBoxHit(from, p, ironSolids(cfg, w)) : null;
     const caskT = d <= cfg.contest.hitRadius && from ? Math.hypot(q.x - from.x, q.y - from.y, q.z - from.z) / (Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) || 1) : Infinity;
     if (solid && solid.t < caskT) {
+      if (isNautilus(solid.box)) { clangOff(sim, from, p, solid, events); return; } // nautilus-solid: never reached (the contest is over before the log can raise her), but the rule is the same: it clangs off
       if (solid.box.kind === 'deckBody') { landHarpoon(w.harpoon, solid.at, 'ground'); finishWardenThrow(sim, false, events, solid.at); return; }
       const at = standInSolid(sim, from, p, solid, events);
       finishWardenThrow(sim, false, events, at, 'solid');
@@ -706,15 +709,8 @@ function stepHarpoonFlight(sim, dt, events) {
     events.push({ type: 'harpoonStick' });
     return;
   }
-  if (w.scare.armed && !w.scare.played && w.scare.surfaceT > 0) {
-    const burst = w.scare; // the reveal point, fixed when the reveal begins (stepScare): where it is drawn
-    if (Math.hypot(p.x - burst.x, p.z - burst.z) <= 2.5) {
-      landHarpoon(w.harpoon, p, 'monster');
-      events.push({ type: 'harpoonRing' });
-      startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
-      return;
-    }
-  }
+  // nautilus-solid: the Nautilus is no longer a 2.5 m ring about her middle that took the iron in ('monster'); her hull is
+  // boxes among the solids (ironSolids, nautilusBoxes), and an iron that meets them clangs off (strikeSolid, clangOff)
   if (strikeSolid(sim, from, p, events)) return; // harpoon-collide: the first solid along its path this frame
   if (ironDown(from ? from.y : Infinity, p)) {
     landHarpoon(w.harpoon, p, 'ground');
@@ -758,7 +754,7 @@ function closestOnSegment(a, b, c) {
 /**
  * The owner, 2026-11-30, about 21:25 PST: "the harpoon should be effected by collisions. if thrown at a wall it should stick
  * to the wall until pulled pack". A flying iron is tested along its whole path a frame (solidkit.js firstBoxHit, the one
- * kit's swept segment) against every solid (ironSolids), after the contest's cask, the log's boat and the Nautilus, and
+ * kit's swept segment) against every solid (ironSolids), after the contest's cask and the log's boat (the Nautilus is among the solids now, and an iron clangs off her: clangOff), and
  * before the ground and the sea (ironDown). In an upright solid it stands: its point STAND.embed past the face along its
  * flight, at its flight's angle, with the stick's thunk, until E hauls it home (standHaulFocus: "Haul"). While it stands no
  * second iron is thrown (there is one). It is hauled home by itself after STAND.max seconds, or as soon as the warden is
@@ -789,6 +785,7 @@ export function ironSolids(cfg, w) {
   const out = ironStatic.slice();
   tavernLeafBoxes(w && w.door ? w.door.angle || 0 : 0, out);
   cabinLeafBoxes(w && w.cabinDoor ? w.cabinDoor.angle || 0 : 0, out);
+  if (w && w.scare) out.push(...nautilusBoxes(cfg, w.scare)); // nautilus-solid: her hull while she is up
   return out;
 }
 
@@ -844,6 +841,7 @@ function strikeSolid(sim, from, p, events) {
   if (!from) return false;
   const hit = firstBoxHit(from, p, ironSolids(cfg, w));
   if (!hit) return false;
+  if (isNautilus(hit.box)) { clangOff(sim, from, p, hit, events); return true; } // nautilus-solid: steel plate; it never stands in her
   if (hit.box.kind === 'deckBody') { // the ship's ground: as the quay's (ironDown), hauled home at once
     landHarpoon(w.harpoon, hit.at, 'ground');
     startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
@@ -863,6 +861,121 @@ function standInSolid(sim, from, p, hit, events) {
   if (hit.box.kind === 'leaf') w.harpoon.stands.rotY = leafRotY(w, hit.box);
   events.push({ type: 'harpoonStick', x: at.x, y: at.y, z: at.z, kind: hit.box.kind });
   return at;
+}
+
+// ---- nautilus-solid: her hull is solid, and an iron clangs off it ---------------------------------------------------
+/**
+ * The owner, 2026-12-01: "the nautilis is solid and has colissions. the harboon should clang off of it and not penetrate and
+ * stick into it". While she is up (the rise, the hold and the sink: revealPose's `shown`), the Nautilus is seven boxes in her
+ * own frame (solidkit.js turnedBox), posed exactly as nautilus.js draws her (dockart.js revealPose at waves.scare's phase
+ * and phaseT, her place and heading, slide and pitch, scaled by revealScale): four along the spindle (the stern's taper, the
+ * straight middle, the bow's taper in two), the ram's proud spur, the wheelhouse and the lantern's cage. Each taper's box
+ * stands at the spindle's radius a set way along it (NAUTILUS_TAPER_AT), so it is neither a fat block past her point nor
+ * hollow at her shoulder. When she is gone there are none.
+ * Metres in her model frame (x along her, the nose +x; y up; z across), from REVEAL.spindle and nautilus.js (WH, LANTERN, RAM).
+ */
+const NS = REVEAL.spindle; const NR = REVEAL.halfH;
+const nautilusR = (s) => NR * (1 - s) * (1 + NS.taper * s); // the taper's radius a fraction s of the way from the shoulder to the point (nautilus.js spindleR)
+export const NAUTILUS_TAPER_AT = Object.freeze({ stern: 0.4, bow: 0.3, bowPoint: 0.7 });
+export const NAUTILUS_HULL = Object.freeze([
+  Object.freeze({ kind: 'nautilusHull', part: 'stern', x0: NS.stern, x1: NS.mid0, r: nautilusR(NAUTILUS_TAPER_AT.stern) }),
+  Object.freeze({ kind: 'nautilusHull', part: 'middle', x0: NS.mid0, x1: NS.mid1, r: NR }),
+  Object.freeze({ kind: 'nautilusHull', part: 'bow', x0: NS.mid1, x1: (NS.mid1 + NS.bow) / 2, r: nautilusR(NAUTILUS_TAPER_AT.bow) }),
+  Object.freeze({ kind: 'nautilusHull', part: 'bowPoint', x0: (NS.mid1 + NS.bow) / 2, x1: NS.bow, r: nautilusR(NAUTILUS_TAPER_AT.bowPoint) }),
+  Object.freeze({ kind: 'nautilusRam', part: 'ram', x0: NS.bow, x1: NS.ram, y0: -0.32, y1: 0.32, hz: 0.25 }), // the spur clear of the bow's point (nautilus.js RAM: 1.25 tall by 0.95 wide at its root, 0.62 m, to nothing at 11 m)
+  Object.freeze({ kind: 'nautilusTower', part: 'wheelhouse', x0: 1.75, x1: 4.65, y0: 1.5, y1: 2.46, hz: 0.62 }), // nautilus.js WH: x 3.2 either side 1.45, 0.62 across, its dome's top 2.46 m over her axis
+  Object.freeze({ kind: 'nautilusTower', part: 'lantern', x0: -1.87, x1: -0.93, y0: 1.8, y1: 3.24, hz: 0.47 }), // nautilus.js LANTERN: x -1.4, foot 1.86 m, the cage and cap at 1.3 times, 1.38 m tall and 0.47 m about
+]);
+const NAUTILUS_UP = Object.freeze(['rise', 'hold', 'sink']);
+const isNautilus = (box) => typeof box.kind === 'string' && box.kind.startsWith('nautilus');
+
+/** Her frame now, or null when she is not up: { o (her middle, slide counted), ex (her nose), ey (her up), ez (across), k (scale), pose }. As nautilus.js: turned atan2(-nz, nx) about y, pitched nose up about her own z. */
+export function nautilusFrame(cfg, sc) {
+  if (!sc || !sc.armed || sc.played || !NAUTILUS_UP.includes(sc.phase) || !cfg.scare) return null;
+  const S = cfg.scare; const P = revealPose(sc.phase, sc.phaseT || 0, S);
+  if (!P.shown) return null;
+  const nx = Number.isFinite(sc.nx) ? sc.nx : 1; const nz = Number.isFinite(sc.nz) ? sc.nz : 0;
+  const c = Math.cos(P.pitch); const s = Math.sin(P.pitch);
+  return {
+    o: { x: sc.x + nx * P.slide, y: SEA_Y + P.y, z: sc.z + nz * P.slide },
+    ex: { x: c * nx, y: s, z: c * nz }, ey: { x: -s * nx, y: c, z: -s * nz }, ez: { x: -nz, y: 0, z: nx },
+    k: revealScale(S), pose: P,
+  };
+}
+
+/** Her boxes now (turnedBox, kind 'nautilusHull' | 'nautilusRam' | 'nautilusTower', with `part`), or [] when she is not up. */
+export function nautilusBoxes(cfg, sc) {
+  const F = nautilusFrame(cfg, sc);
+  if (!F) return [];
+  const k = F.k;
+  return NAUTILUS_HULL.map((b) => {
+    const y0 = b.r != null ? -b.r : b.y0; const y1 = b.r != null ? b.r : b.y1; const hz = b.r != null ? b.r : b.hz;
+    return turnedBox(F.o, F.ex, F.ey, F.ez, b.x0 * k, b.x1 * k, y0 * k, y1 * k, -hz * k, hz * k, { kind: b.kind, part: b.part });
+  });
+}
+
+/** What a swimmer meets of her: each box's band at the sea's surface (NAUTILUS_SWIM, metres under and over SEA_Y) cut into world boxes every NAUTILUS_SWIM.step metres (solidkit.js turnedRun). [] when she is not up. */
+export const NAUTILUS_SWIM = Object.freeze({ under: 1.2, over: 0.5, step: 0.6 });
+export function nautilusSwimBoxes(cfg, w) {
+  const out = [];
+  for (const b of nautilusBoxes(cfg, w && w.scare)) turnedRun(b, SEA_Y - NAUTILUS_SWIM.under, SEA_Y + NAUTILUS_SWIM.over, NAUTILUS_SWIM.step, 'nautilus', out);
+  return out;
+}
+
+/** One frame: while the warden swims and she is up (or has just gone), his collision is rebuilt so it follows her hull, then drops it. */
+function stepNautilusSolid(sim) {
+  const w = sim.waves;
+  const up = !!nautilusFrame(sim.cfg, w.scare);
+  if (w.tier === 'sea' && (up || w.nautilusSolid)) sim.boxes = dockBoxes(sim.cfg, w);
+  w.nautilusSolid = up && w.tier === 'sea';
+}
+
+/**
+ * The clang. An iron that meets her boxes is never driven in: it leaves the struck face CLANG.gap metres proud of it, along
+ * the face's normal, with its velocity reflected off the face, damped: CLANG.e of its speed into the face comes back out
+ * of it, CLANG.keep of its speed along the face stays. It is pushed at least CLANG.off m/s outward across her, level, so it
+ * falls off her round side and never comes to rest on her back, and up at least CLANG.lift m/s, so it hops clear and is seen in the
+ * air; its speed is held to CLANG.min..CLANG.max m/s. From there it
+ * falls as dead iron (CLANG.g, real gravity, not the throw's floaty 4 m/s/s), tumbling end over end in the view
+ * (harpoonview.js, CLANG.spin turns a second), and the sea takes it as it takes any miss (ironDown): it lands there and the
+ * line hauls it home (cfg.weapons.harpoon.haulTime), the normal recall. The first contact sounds harpoonClang (dockcues.js:
+ * iron on steel plate) and throws CLANG.sparks sparks for CLANG.spark seconds at the point (harpoonview.js; no light); a later
+ * touch as it falls clicks softer (again: true). Past CLANG.most contacts the sea takes it where it is. A contact under the
+ * sea's surface is the sea's, not hers: the iron is in the water. Striking her counts for nothing else, as before (the old
+ * 'monster' hit only rang harpoonRing and hauled the line home: no notice, no line, no proof).
+ */
+export const CLANG = Object.freeze({ e: 0.2, keep: 0.4, off: 2.5, lift: 3.5, min: 1.5, max: 6, gap: 0.05, g: 9.8, spin: 1.25, sparks: 10, spark: 0.35, most: 6 });
+function clangOff(sim, from, p, hit, events) {
+  const { cfg, waves: w } = sim; const f = w.harpoon.flight; const n = hit.normal;
+  if (!f || hit.at.y < SEA_Y || (f.clangs || 0) >= CLANG.most) { // under the surface (or done ringing): the sea takes it, the normal recall
+    landHarpoon(w.harpoon, { x: hit.at.x, y: Math.max(hit.at.y, WATER_Y), z: hit.at.z }, 'ground');
+    startHaul(w.harpoon, cfg.weapons.harpoon.haulTime);
+    return;
+  }
+  const vin = Math.hypot(f.vx, f.vy, f.vz);
+  const vn = f.vx * n.x + f.vy * n.y + f.vz * n.z; // < 0: into the face
+  const tx = f.vx - vn * n.x; const ty = f.vy - vn * n.y; const tz = f.vz - vn * n.z;
+  const back = Math.abs(vn) * CLANG.e;
+  const v = { x: tx * CLANG.keep + n.x * back, y: ty * CLANG.keep + n.y * back, z: tz * CLANG.keep + n.z * back };
+  const F = nautilusFrame(cfg, w.scare);
+  if (F) { // outward across her, level: off her round side
+    const dx = hit.at.x - F.o.x; const dy = hit.at.y - F.o.y; const dz = hit.at.z - F.o.z; const along = dx * F.ex.x + dy * F.ex.y + dz * F.ex.z;
+    let rx = dx - along * F.ex.x; let rz = dz - along * F.ex.z; let rl = Math.hypot(rx, rz);
+    if (rl < 0.2) { const toward = (from.x - F.o.x) * F.ez.x + (from.z - F.o.z) * F.ez.z; const sg = toward >= 0 ? 1 : -1; rx = F.ez.x * sg; rz = F.ez.z * sg; rl = 1; } // dead on her spine: toward the thrower's side
+    rx /= rl; rz /= rl;
+    const out = v.x * rx + v.z * rz;
+    if (out < CLANG.off) { v.x += rx * (CLANG.off - out); v.z += rz * (CLANG.off - out); }
+  }
+  if (v.y < CLANG.lift) v.y = CLANG.lift; // it jumps off the plate: up at least CLANG.lift m/s, so it is seen in the air (about 0.7 s) before the sea takes it
+  let sp = Math.hypot(v.x, v.y, v.z);
+  if (sp > CLANG.max) { v.x *= CLANG.max / sp; v.y *= CLANG.max / sp; v.z *= CLANG.max / sp; sp = CLANG.max; }
+  if (sp < CLANG.min && sp > 1e-9) { v.x *= CLANG.min / sp; v.y *= CLANG.min / sp; v.z *= CLANG.min / sp; sp = CLANG.min; }
+  f.x = hit.at.x + n.x * CLANG.gap; f.y = hit.at.y + n.y * CLANG.gap; f.z = hit.at.z + n.z * CLANG.gap;
+  f.vx = v.x; f.vy = v.y; f.vz = v.z; f.g = CLANG.g;
+  f.clangs = (f.clangs || 0) + 1;
+  const again = f.clangs > 1;
+  if (!again) w.harpoon.clang = { x: hit.at.x, y: hit.at.y, z: hit.at.z, nx: n.x, ny: n.y, nz: n.z, time: sim.time || 0, vx: v.x, vy: v.y, vz: v.z };
+  events.push({ type: 'harpoonClang', x: hit.at.x, y: hit.at.y, z: hit.at.z, kind: hit.box.kind, part: hit.box.part, speedIn: vin, speedOut: sp, again });
 }
 
 /** True while the iron stands in a solid, not being hauled. */
@@ -1468,6 +1581,7 @@ export function stepDock(sim, dt, events, input) {
   }
   stepSwim(sim, dt, events); // dock-swim (it was stepDunk: set back on the quay)
   stepScare(sim, dt, events);
+  stepNautilusSolid(sim); // nautilus-solid: a swimmer's collision follows her hull while she is up, and lets it go when she is gone
   stepDawn(sim, dt);
   stepHints(sim, dt, events);
   // E (the dock round): what E would act on is set every frame, so the use prompt shows (pages.prompt reads

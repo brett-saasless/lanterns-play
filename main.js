@@ -10,6 +10,7 @@ import { CAVE_CONFIG } from './logic/caveconfig.js';
 import { COURT_CONFIG } from './logic/courtconfig.js';
 import { COURT } from './logic/courtmap.js';
 import { restoreCheckpoint } from './logic/trail.js';
+import { seatMazeStart } from './logic/mazestart.js'; // the title's Maze start: the maze's beginning, the arch just open, the court cleared
 import { COPY, CASTLE_COPY, DOCK_COPY, CONTROLS_COPY } from './logic/script.js';
 
 /**
@@ -42,6 +43,7 @@ import { DOCK_CONFIG } from './logic/dockconfig.js'; // sea-1-dock: the fifth ro
 import { arrive as dockArrive } from './logic/dock.js'; // sea-1-dock R6: seats the slung carbine (seatTitle) on a fresh deploy and on the yard's journey in, the way keepRules.keep.arrive seats the castle's carry
 import { NEXT, ENDS, PASSAGE, carryOf, seatCarry, passageOf, poseOf } from './logic/journey.js'; // issue #29: one continuous journey
 import { needsAutoReload, isGhostClick, useIcon } from './logic/touchmap.js';
+import { bowlButtons } from './logic/touchmap.js'; // the Rabbit's bowl's picture buttons on touch (claw-drop, 2026-12-01)
 import { carried } from './logic/weapon.js';
 import { sameWeaponSwap } from './logic/lantern.js'; // the castle's hand lantern: key 6 again puts it away
 import { CUTAWAY, cutawayBlack } from './logic/cutaway.js'; // the werewolf cutaway's dip to black
@@ -59,6 +61,7 @@ const SUBLINES = {
   court: COPY.subline,
   castle: CASTLE_COPY.subline,
   tunnel: CASTLE_COPY.tunnelSub, // the Tunnel start's own: the walk from the Caterpillar's gate
+  maze: 'Just inside the Rose Court\'s arch, the court cleared. The maze\'s new trees ahead.', // the Maze start's own (the maze wood prototype)
   dock: DOCK_COPY.subline,
 };
 const SETTINGS_KEY = 'lanternyard.settings';
@@ -175,7 +178,7 @@ async function boot() {
   warmRoutes(CONFIG); // the yard creatures' walk grids, built before the first wave (#21)
   let state = 'TITLE';
   let runRoom = 'yard'; // the room of the current run; Play again and Try again replay it
-  let runStart = null; // 'road': this castle run began at the road's foot (the title's Road start); Restart and Play again keep it
+  let runStart = null; // 'road': this castle run began at the road's foot (the title's Road start); 'maze': this Rose Court run began at the maze (the title's Maze start); Restart and Play again keep it
   let cardAfter = null; // what happens when the open story card is turned away
   let cardNeedsLock = false; // the card sits over play: turning it away needs the mouse captured
   let seenArch = false; // the arch card is shown once a run, not again after a death
@@ -406,6 +409,7 @@ async function boot() {
     const castleCarry = to === 'castle' ? keepRules.keep.arrivalFrom(sim) : null;
     runRoom = to;
     runStart = null;
+    if (to === 'court') world.setMazeWood(bootWood); // a journey in draws the wood the page was loaded with (the Maze start's is its own)
     enterRoom(to);
     handover.fade(hex, 1);
     if (to === 'castle') {
@@ -541,13 +545,19 @@ async function boot() {
     }
     if (fresh) {
       runRoom = room;
-      runStart = room === 'castle' && (start === 'road' || start === 'tunnel') ? start : null;
+      runStart = room === 'castle' && (start === 'road' || start === 'tunnel') ? start : room === 'court' && start === 'maze' ? 'maze' : null;
+      // The Maze start (the owner, 2026-12-01) is there to try the maze wood prototype: its switch is set
+      // before the room is entered. Any other Rose Court start draws the wood the page was loaded with.
+      if (room === 'court') world.setMazeWood(runStart === 'maze' || bootWood);
       enterRoom(room);
       touchUi.newGame(); // the look hint starts over (unless the player has swiped to look before)
+      // The Maze start: the Rose Court seated just inside its arch, right after it opened, every court
+      // figure dead and the court's beats done (logic/mazestart.js, through the court's own checkpoint).
+      if (runStart === 'maze') seatMazeStart(sim);
       // The Road start (the owner, 2026-11-17): the castle run, seated at the road's foot. The Tunnel
       // start (the owner, 2026-11-19): the same run, seated just through the Caterpillar's gate at the
       // start of the walk to the road, right after his death, with the kit the wood leaves.
-      if (runStart && keepRules && typeof keepRules.keep.enterRoad === 'function') keepRules.keep.enterRoad(sim, runStart === 'road' ? { out: true } : { start: true });
+      if (runStart && room === 'castle' && keepRules && typeof keepRules.keep.enterRoad === 'function') keepRules.keep.enterRoad(sim, runStart === 'road' ? { out: true } : { start: true });
       // sea-1-dock R6: a fresh dock deploy, no carry - seatTitle alone seats the slung carbine.
       if (room === 'dock') dockArrive(sim, null);
     } else if (checkpoint && !restoreAtCheckpoint()) {
@@ -556,7 +566,7 @@ async function boot() {
     }
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // Space must not re-press a button
     last = performance.now();
-    if (fresh && runRoom === 'court') {
+    if (fresh && runRoom === 'court' && runStart !== 'maze') { // the Maze start begins past the arrival card
       audio.resume();
       showCard('arrive', resumePlay, true); // the first story card, over the court
       return;
@@ -643,6 +653,22 @@ async function boot() {
     btn.addEventListener('focus', () => previewRoom(name));
   };
   for (const [name, btn] of Object.entries(roomBtns)) bindRoomBtn(name, btn);
+  // The Maze start (the owner, 2026-12-01): beside the Rose Court. index.html is pinned byte for byte, so
+  // the button is made here, its words by textContent only.
+  const bootWood = world.mazeWood; // the wood the page was loaded with (window.__mazeWood before load)
+  const mazeBtn = document.createElement('button');
+  mazeBtn.id = 'deploy-maze';
+  mazeBtn.disabled = true;
+  mazeBtn.textContent = 'Maze';
+  roomBtns.court.after(mazeBtn);
+  mazeBtn.addEventListener('click', () => { fullscreenOnTouch(); deploy(true, 'court', false, 'maze'); });
+  mazeBtn.addEventListener('mouseenter', () => previewRoom('court', 'maze'));
+  mazeBtn.addEventListener('focus', () => previewRoom('court', 'maze'));
+  roomBtns.maze = mazeBtn; // Enter on the focused Maze button starts it (the title's Enter handler)
+  // A short screen with a mouse (844x390, the gameplay critic): the title card is taller than the screen and the
+  // Deploy row fell off its foot. The card now scrolls within the screen (touch already did: index.html's touch rules).
+  const titleCard = document.querySelector('#title .card');
+  if (titleCard) { titleCard.style.maxHeight = '100%'; titleCard.style.overflowY = 'auto'; }
   document.getElementById('pausetitle').addEventListener('click', () => { if (!ghostClick()) backToTitle(); });
   document.getElementById('wontitlebtn').addEventListener('click', () => { if (!ghostClick()) backToTitle(); });
   document.getElementById('losttitlebtn').addEventListener('click', () => { if (!ghostClick()) backToTitle(); });
@@ -1143,6 +1169,7 @@ async function boot() {
       sceneSkippable: !!cut && cut.skippable !== false, // the bloom, the crater, the vault, the castle's strike: not the pyre or the triumph
       film: !!cut && cut.kind === 'cutaway', // the werewolf cutaway: SKIP alone over the film
       weaponCount: swapHeld(sim) ? 1 : carried(sim).length, // (the dock's contest and a thrown iron hold the hand: no swap button) // in hand, the holster (next on Q) and the rack (the castle's lantern, once taken)
+      bowl: bowlButtons(usePrompt && sim.waves ? sim.waves.focus : null), // the Rabbit's bowl: carrot, garlic and serve buttons in E's place
       useIcon: useIcon(usePrompt && sim.waves ? sim.waves.focus : null), // E's picture: a foot for the Knight's Walk leap, spectacles at anything to read, else a hand
       scene: !!cut || theEnd, // any cut scene: the look hint holds (and does not count) under it
       dt, // the look hint counts the seconds of play

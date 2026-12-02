@@ -26,15 +26,32 @@ export function needsAutoReload(w) {
 // SKIP stays on the screen (the stick and the look zone go with fire, so they hide too).
 export function visibleControls(ctx) {
   const on = ctx.state === 'PLAYING' && !ctx.film;
+  const bowl = on && ctx.hasUsePrompt && Array.isArray(ctx.bowl) ? ctx.bowl : [];
   return {
     fire: on,
     jump: on,
-    e: on && !!ctx.hasUsePrompt,
+    e: on && !!ctx.hasUsePrompt && bowl.length === 0, // at the Rabbit's bowl its own picture buttons stand in for E
+    carrot: bowl.includes('carrot'),
+    garlic: bowl.includes('garlic'),
+    serve: bowl.includes('serve'),
     swap: on && ctx.weaponCount > 1, // the castle's hand lantern is on this cycle once taken (no button of its own)
     pause: on,
     log: on && !!ctx.inLogRoom,
     skip: ctx.state === 'PLAYING' && !!ctx.sceneSkippable,
   };
+}
+
+// The Rabbit's bowl on touch (the owner, 2026-12-01: "on touch have a carrot icon and a garlic icon ... show a plate
+// or serving set icon to serve the bowl"): one picture button per choice trail.js bowlChoices offers now, in a
+// fixed left-to-right order (carrot, garlic, serve), each pressing E with its verb named. [] for any other focus
+// (and for a bowl with nothing to do, whose prompt is the plain E's).
+export const BOWL_BUTTONS = Object.freeze({ addCarrot: 'carrot', addGarlic: 'garlic', serve: 'serve' });
+const BOWL_ORDER = ['carrot', 'garlic', 'serve'];
+
+export function bowlButtons(focus) {
+  if (!focus || focus.kind !== 'bowl' || !focus.ready || !Array.isArray(focus.choices)) return [];
+  const names = focus.choices.filter((v) => Object.hasOwn(BOWL_BUTTONS, v)).map((v) => BOWL_BUTTONS[v]);
+  return BOWL_ORDER.filter((n) => names.includes(n));
 }
 
 // The picture on the touch use button (E) for what E would act on (a focus from trail.js / keep.js
