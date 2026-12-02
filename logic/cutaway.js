@@ -41,10 +41,42 @@ const smooth = (k) => { const c = clamp(k); return c * c * (3 - 2 * c); };
 export const CUTAWAY = f({
   beats: [
     { beat: 'dust', from: 0, to: 2.0 }, // the last of the dust hanging, the small rocks coming to rest
-    { beat: 'face', from: 2.0, to: 6.7 }, // up the bank and in to the werewolf-beefeater's face, and a hold on it
-    { beat: 'run', from: 6.7, to: 17.05 }, // the run to the castle, in at its doors, the guard shuts them
+    // up the bank and in to the werewolf-beefeater's face, a hold on it, and (from `away.from`) the
+    // away shot: he bounds down onto the switchback and sprints off up it, away from the lens
+    { beat: 'face', from: 2.0, to: 10.5 },
+    { beat: 'run', from: 10.5, to: 21.675 }, // the run to the castle, in at its doors, the guard shuts them
   ],
-  total: 17.05,
+  total: 21.675,
+  // the away shot (docs/werewolf-run/design-continuity.md; the owner, 2026-11-30: "the werewolf needs
+  // to be seen running away from the boulder scene for continutiy, restore the uphill run"): a hard
+  // cut at `from` (film seconds) on action. He is already in the air, `push` metres from where he
+  // stood, at stride phase `phase`, heading `turn` degrees north of west; he lands on the road's leg 3
+  // (the switchback behind him, z 78..82, climbing west), wheels left to due west in one flight (the
+  // stride phases `wheel`: the right paw's lift to the left's landing; he only turns in the air) and
+  // sprints off up the road, gathering over ease[0] s from ease[1] of the run's top speed. The first
+  // flight rises from `leap.drop` under the road's plane (the real bank at the take-off) in a hop
+  // `leap.arc` high, onto the road as the right paw plants (stride phase `leap.to`). The camera: low (`cam.low` over the road) on the road behind him at (cam.x,
+  // cam.z), trailing west at `trail` of his pace, aimed `aim` up him, its lens from fov[0] to fov[1].
+  // `turnDir`: the way his head turns at the end of the face beat, times BOULDER_DIR (-1: west, the
+  // way he then runs).
+  away: { from: 7.7, phase: 0.24, push: 0.946, turn: 50, wheel: [0.72, 1.02], ease: [1.2, 0.4], leap: { drop: 0.44, arc: 0.67, to: 0.52 }, cam: { x: 1.0, z: 80.8, low: 0.5, trail: 0.55, aim: 1.5, fov: [44, 32] }, turnDir: -1 },
+  // the speech bubble over the face's hold (design D7/D8): fades in at `in` (the crane has landed and the growl sounds),
+  // full for 2.5 s, out by `out`; the turn takes the last 0.3 s of the face beat. `cols`: where the lettering wraps.
+  bubble: { text: 'See you soon, Warden!', in: 4.4, out: 7.4, fade: 0.25, cols: 14 },
+  // the backdrop rock (the owner, 2026-11-29: "add a boulder of the lighter grey dolor behind his
+  // face during the closeup for contrast ... flush with the hill side", "the boulders purpose is to
+  // offset his fur color from the hillside"; 2026-11-30, the ray drape read as shards from above:
+  // rebuilt as a solid outcrop). One closed low-poly rock set into the slope where the settled
+  // close-up looks past his head (roadcreature.js backdropRock). `h`, `v`, `grid`: the close-up's
+  // lines of sight past his head (degrees about the line through his face), checked from `from`
+  // metres past the face (clear of him); its middle is where the line through the middle of his head
+  // outline meets the hill within `reach` metres; its outline his head outline (`keep`: an ellipse
+  // rh x rv degrees, centred cv up) `scale` times, laid on the slope's plane and clamped to `half`
+  // metres (across, along the slope), jagged over `seg` sides and pulled in `road` metres off the
+  // road. Its face stands proud[0]..proud[1] metres out of the earth in ledges over `rings`; its
+  // sides and base go down `sink`. A weathered mid-grey `hex` (the owner's C3a, 2026-11-30: darker,
+  // so it reads as rock at dusk, not snow), crack seams `seam` kept off his outline's band.
+  backdrop: { from: 3.4, h: [-22, 22], v: [-17, 20], grid: [16, 14], proud: [0.15, 0.55], sink: 0.6, reach: 14, road: 1.0, seg: 22, rings: [0.34, 0.66, 0.9], scale: 1.4, half: [3.0, 3.0], hex: 0x5f6366, seam: 0x2c2f31, keep: { rh: 12, rv: 15, cv: 2 } },
   fade: 0.3, // seconds of the dip to black at the end (and main.js's fade back in from it)
   lead: 0.8, // seconds the camera takes to leave the warden's eye for the dust shot
   eyeFov: 75, // the warden's own lens (world.js), where the film starts
@@ -60,15 +92,19 @@ export const CUTAWAY = f({
   // metres up the bank, looking down at the road; its face is `height`
   // over its feet and `ahead` in front of them. The camera cranes up to `near[0]` in front of the
   // face in `crane` seconds and pushes in to `near[1]`, on a long lens.
-  face: { along: 4, up: 0.5, height: 1.94, ahead: 1.09, near: [1.6, 1.25], crane: 2.4, rise: 1.8, look: 0.4, fov: 32, off: [0.1, -0.2], blink: [4.0, 0.22] },
-  // beat 3, the castle's real front. The run: from `from` metres south on the approach, at the
-  // drawbridge's foot (and `x0` off the middle), straight up the deck to the front wall's face (the
+  face: { along: 4, up: 0.5, height: 2.837, ahead: 1.09, near: [1.6, 1.25], crane: 2.4, rise: 1.8, look: 0.4, fov: 32, off: [0.1, -0.2], blink: [4.0, 0.22] },
+  // beat 3, the castle's real front. The run: from `from` metres south, in the gateway at the
+  // approach's top (and `x0` off the middle), on over the approach and the drawbridge, straight up the deck to the front wall's face (the
   // forecourt's south edge) in `reach` seconds, on the line between the two open leaves; in at the
   // doorway and on up the hall, bending off west by `inside` (its bend, then its end), behind the
-  // west jamb where the hold cannot see it. One loping stride every `stride` metres; `r` is its
-  // reach about its middle (arms and all), seen from above. `ease`: it gathers over its first
-  // ease[0] seconds from ease[1] of its top speed (the critic: it no longer sets off at full tilt).
-  run: { from: 35, x0: -0.12, reach: 3.6, ease: [0.4, 0.35], inside: [[-0.12, -6.8], [-3.4, -7.4]], stride: 2.6, r: 0.6 },
+  // west jamb where the hold cannot see it. One full sprinting cycle (two footfalls) every `stride` metres (6.8: docs/werewolf-run/design-v2.md V7, a
+  // footfall every 0.34 s at top speed on the re-proportioned legs; a call for the owner); `r` is its
+  // reach about its middle, seen from above. `ease`: it gathers over its first ease[0] seconds from
+  // ease[1] of its top speed; ease[1] 1: at top speed from the cut, the gather is the away shot's
+  // (ease[0] must not be 0). His stride carries on from the away shot's (RUN_LEAD, below).
+  // `plants`: the stride phases where a foot comes down (werewolfgait.js PAWS' windows: left, right),
+  // each a footfall (roadCreature) on the away shot and the castle front.
+  run: { from: 44.5, x0: -0.12, reach: 4.425, ease: [0.4, 1], inside: [[-0.12, -6.8], [-3.4, -7.4]], stride: 6.8, r: 0.6, plants: [0.02, 0.52] },
   // the doors (the owner, 2026-11-18: "the guard needs to manually close the door. the door is two
   // solid physical objects that swing close, nothing should pass thru the doors ... 1.6 second for
   // each door closing is fine they can be closed sequentially so the guard can make each closed
@@ -82,8 +118,8 @@ export const CUTAWAY = f({
   // most clearance (the claw cannot reach a second leaf any other way: from the street side it
   // would have to cross the first leaf or the jamb, from the hall side get round behind the leaf).
   leaves: [
-    { side: -1, open: (70 * Math.PI) / 180, at: [5.05, 6.65], hold: { al: 1.15, be: 1.05, ph: -0.4 } },
-    { side: 1, open: (55 * Math.PI) / 180, at: [7.55, 9.15], hold: { al: 0.15, be: 1.65, ph: 1.15 } },
+    { side: -1, open: (70 * Math.PI) / 180, at: [5.875, 7.475], hold: { al: 1.15, be: 1.05, ph: -0.4 } },
+    { side: 1, open: (55 * Math.PI) / 180, at: [8.375, 9.975], hold: { al: 0.15, be: 1.65, ph: 1.15 } },
   ],
   // a heavy leaf: it gathers, swings, comes to the stop at `settle` of its time and rebounds
   // `bounce` radians off it, then lies flush
@@ -93,7 +129,7 @@ export const CUTAWAY = f({
   // the bridge's far half) it steps to `wait` by the doorway, out of its line; after it is through
   // (`in`) it goes in `via` the doorway to the west leaf's hold; `step`, from the west leaf's end to
   // the east leaf's hold. A stride every `stride` metres; its hand height `hand`.
-  guard: { suit: 2, toWait: [1.6, 2.6], wait: { x: 1.2, z: 1.5 }, in: [3.45, 5.05], via: { x: 0.6, z: 1.3 }, step: [6.65, 7.55], stepVia: { x: 0.4, z: 1.0 }, stride: 2.0, hand: 1.6, wrist: 0.37, claw: 0.37 },
+  guard: { suit: 2, toWait: [2.425, 3.425], wait: { x: 1.2, z: 1.5 }, in: [4.275, 5.875], via: { x: 0.6, z: 1.3 }, step: [7.475, 8.375], stepVia: { x: 0.4, z: 1.0 }, stride: 2.0, hand: 1.6, wrist: 0.37, claw: 0.37 },
   // the run's camera (the owner: low, from the side, following it across the drawbridge and in):
   // low and tight on the creature from its west (`side`: the still suit, west of the door, stays
   // beside or behind the camera, never in the frame), `r` metres off, swinging (angle `arc` radians
@@ -101,9 +137,14 @@ export const CUTAWAY = f({
   // its side, looking east across the deck; the castle's face is behind or beside the frame. Then
   // it comes in to the still suit's east side and holds on the doors looking north-east: the doors
   // and the fighting suit in frame, the still suit out of it.
-  follow: { side: -1, r: 4.6, low: 0.8, aim: 1.2, lead: 0.6, fov: 34, arc: [0.6, 1.45], swing: [0.3, 2.6] },
-  // (its look stays on the creature until `look`, then settles on the doors)
-  hold: { x: -1.2, z: 4.9, low: 1.15, tx: 1.0, ty: 2.3, tz: 0.0, fov: 36, at: [2.4, 3.7], look: [2.5, 3.5] },
+  // Re-framed for the 3.06 m figure (design-continuity.md): `r` 6.4 off, from his west side
+  // (`arc` 1.1 rad off his nose) swinging to ahead of him (0.122) over `swing`, so it comes onto the
+  // deck between the piers and leads him down the forecourt's middle lane; it slows to a stop at z
+  // `stop` over its last `brake` metres (no clamp).
+  follow: { side: -1, r: 6.4, low: 0.9, aim: 1.5, lead: 0.6, fov: 38, arc: [1.1, 0.122], swing: [0.5, 2.6], stop: 2.4, brake: 1.5 },
+  // the hold on the doors: a hard cut to it at `cut` seconds into the run (a body wipe, he fills the
+  // lens), never an ease (the old ease put the lens behind the west pier and against the cover)
+  hold: { x: 1.7, z: 8.5, low: 1.15, tx: 1.0, ty: 1.6, tz: 0.0, fov: 24, cut: 3.75 },
   // the warm lift on the creature (the view's rim and key): 0 on the road beat, up as the crane
   // lands, `run` of it on the set
   light: { run: 0.6 },
@@ -168,6 +209,89 @@ export function guardBody(g, out) {
 
 const BEATS = CUTAWAY.beats;
 
+// ---- the away shot, worked out once from the data (pure arithmetic per frame after this) ----
+const AW = CUTAWAY.away;
+const RUN = CUTAWAY.run;
+/** The run's top speed (m/s): with its ease it reaches the wall's face at `reach`. */
+function runTop() {
+  const [ea, e0] = RUN.ease;
+  return (RUN.from - FACE_Z) / (ea * (e0 + (1 - e0) * 0.5) + RUN.reach - ea);
+}
+/** Metres covered `u` seconds into an eased start: gathering over ease[0] s from ease[1] of `top`. */
+function easedRun(u, ease, top) {
+  const [ea, e0] = ease;
+  const k = clamp(u / ea);
+  return u < ea ? top * (e0 * u + (1 - e0) * ea * (k * k * k - (k * k * k * k) / 2)) : top * (ea * (e0 + (1 - e0) * 0.5) + u - ea);
+}
+export const AWAY = (() => {
+  const top = runTop();
+  const len = BEATS[1].to - AW.from; // the shot runs to the face beat's end
+  const leg = RECTS[4]; // leg 3 of the switchback, behind his spot
+  const s0 = stationAt(0, (leg.minZ + leg.maxZ) / 2); // the station at x 0 on it: station = s0 - x
+  const grade = (heightAt(s0 + 1) - heightAt(s0 - 1)) / 2; // rise per metre toward -x
+  const B = ROAD.boulder; const F = CUTAWAY.face;
+  const sx = BOULDER_X - BOULDER_DIR * F.along; const sz = B.bankZ - F.up; // where he stood
+  const phi = (AW.turn * Math.PI) / 180; // his heading on the leap, north of west
+  const ax = -Math.cos(phi); const az = -Math.sin(phi);
+  const p0 = [sx + AW.push * ax, sz + AW.push * az];
+  const lead0 = AW.phase * RUN.stride; // the stride already run at the cut
+  const dA = AW.wheel[0] * RUN.stride - lead0; // the leap and the landing stride, to the right paw's lift
+  const dB = (AW.wheel[1] - AW.wheel[0]) * RUN.stride; // the wheel: one flight
+  const radius = dB / phi;
+  const pa = [p0[0] + dA * ax, p0[1] + dA * az];
+  const centre = [pa[0] - radius * Math.sin(phi), pa[1] + radius * Math.cos(phi)]; // on his left
+  const pb = [centre[0], centre[1] - radius]; // due west of the centre's south
+  const land = (AW.leap.to - AW.phase) * RUN.stride; // the first flight's length: from the cut to the right paw's landing
+  return Object.freeze({ top, len, s0, grade, phi, ax, az, sx, sz, p0: Object.freeze(p0), pa: Object.freeze(pa), pb: Object.freeze(pb), centre: Object.freeze(centre), radius, dA, dB, lead0, land, end: easedRun(len, AW.ease, top) + lead0 });
+})();
+/** Metres run at the cut to the castle front (the away shot's last): the run's stride carries on from it. */
+export const RUN_LEAD = AWAY.end;
+
+/** The speech bubble's opacity at film time t (0 to 1): faded in and out over `fade`, 0 outside the face beat. Pure. */
+export function bubbleAt(t) {
+  const B = CUTAWAY.bubble;
+  if (!(t >= BEATS[1].from && t < BEATS[1].to)) return 0;
+  return clamp((t - B.in) / B.fade) * clamp((B.out - t) / B.fade);
+}
+
+/**
+ * The backdrop rock face's rays: the settled close-up's camera (at the end of the push-in, the head at
+ * its largest) and its axes. Into out: { cx, cy, cz (the camera, nominal ground), face (its distance to
+ * the face), start (where a ray may begin to meet the rock: `from` past the face), f, r, u (forward,
+ * right, up unit vectors) }. The same every run (placed from his fixed spot on the bank).
+ */
+const _bd0 = {};
+export function backdropAt(out = {}) {
+  const D = CUTAWAY.backdrop;
+  const o = cutawayAt(AW.from - 0.35, { x: 0 }, _bd0);
+  const c = o.camera;
+  let fx = c.tx - c.px; let fy = c.ty - c.py; let fz = c.tz - c.pz;
+  const L = Math.hypot(fx, fy, fz); fx /= L; fy /= L; fz /= L;
+  // right: forward x world up; up: right x forward
+  let rx = -fz; let rz = fx; const rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+  out.cx = c.px; out.cy = c.py; out.cz = c.pz; out.face = L; out.start = L + D.from;
+  out.f = [fx, fy, fz]; out.r = [rx, 0, rz];
+  out.u = [-rz * fy, rz * fx - rx * fz, rx * fy]; // r x f (r has no y)
+  return out;
+}
+/** True when (x, z) is at least CUTAWAY.backdrop.road metres clear of every walkable rect of the road. */
+export function backdropOffRoad(x, z) {
+  const m = CUTAWAY.backdrop.road;
+  for (const r of RECTS) if (x > r.minX - m && x < r.maxX + m && z > r.minZ - m && z < r.maxZ + m) return false;
+  return true;
+}
+
+/** Ray (i, j) of the grid: its unit direction from the backdrop camera, into out [x, y, z]. */
+export function backdropRay(B, i, j, out = [0, 0, 0]) {
+  const D = CUTAWAY.backdrop; const rad = Math.PI / 180;
+  const th = Math.tan((D.h[0] + (D.h[1] - D.h[0]) * (i / (D.grid[0] - 1))) * rad);
+  const tv = Math.tan((D.v[0] + (D.v[1] - D.v[0]) * (j / (D.grid[1] - 1))) * rad);
+  for (let k = 0; k < 3; k++) out[k] = B.f[k] + th * B.r[k] + tv * B.u[k];
+  const l = Math.hypot(out[0], out[1], out[2]);
+  out[0] /= l; out[1] /= l; out[2] /= l;
+  return out;
+}
+
 /** The beat playing `t` seconds in: 'dust', 'face' or 'run' (clamped to the film). */
 export function beatAt(t) {
   for (let i = BEATS.length - 1; i >= 0; i--) if (t >= BEATS[i].from) return BEATS[i].beat;
@@ -196,9 +320,9 @@ function dustCam(k, L, c) {
  * scene.from: the warden's eye as it began). Into `out` (reused: nothing allocated after the first
  * call): { beat, front (the castle's real front is the shot), camera: { px, py, pz, tx, ty, tz, fov,
  * follow }, creature: { where ('bank' | 'front' | 'gone'), pose ('stand' | 'run'), x, y, z, heading,
- * stride, breathe }, door: [east, west] (the front door's leaves: 1 open, 0 shut), guard: { active
+ * stride, breathe, blink, turn (0 to 1: the head turn in the face beat's last 0.3 s) }, door: [east, west] (the front door's leaves: 1 open, 0 shut), guard: { active
  * (the film poses the fighting suit), suit, x, z, heading, move (0 standing, 1 walking), walked
- * (metres), reach (0 to 1: its claw on the leaves) }, rubble (0 falling to 1 at rest) }.
+ * (metres), reach (0 to 1: its claw on the leaves) }, rubble (0 falling to 1 at rest), bubble (the speech bubble's opacity) }.
  * On the bank, y is the nominal ground (the road's height plus the bank's); the view stands the
  * creature on its hill and moves the camera by the same (camera.follow says how much).
  */
@@ -206,7 +330,7 @@ export function cutawayAt(t, scene, out = {}) {
   const T = clamp(t, 0, CUTAWAY.total);
   if (!out.camera) {
     out.camera = { px: 0, py: 0, pz: 0, tx: 0, ty: 0, tz: 0, fov: CUTAWAY.eyeFov, follow: 0 };
-    out.creature = { where: 'bank', pose: 'stand', x: 0, y: 0, z: 0, heading: 0, stride: 0, breathe: 0 };
+    out.creature = { where: 'bank', pose: 'stand', x: 0, y: 0, z: 0, heading: 0, stride: 0, breathe: 0, turn: 0, dir: 1, slope: 0 };
     out.door = [1, 1];
     out.guard = { active: false, suit: CUTAWAY.guard.suit, x: 0, z: 0, heading: 0, move: 0, walked: 0, reach: 0, hand: { x: 0, y: 0, z: 0 }, contact: { leaf: -1, x: 0, y: 0, z: 0, nx: 0, nz: 1 } };
   }
@@ -234,6 +358,10 @@ export function cutawayAt(t, scene, out = {}) {
   cr.stride = 0;
   cr.breathe = T;
   cr.blink = 0;
+  cr.turn = 0;
+  cr.dir = BOULDER_DIR * AW.turnDir; // the way his head turns: the way he will run
+  cr.slope = 0;
+  out.bubble = bubbleAt(T);
   const fx = cr.x; const fy = cr.y + F.height; const fz = cr.z + F.ahead; // its face
 
   if (out.beat === 'dust') {
@@ -254,10 +382,11 @@ export function cutawayAt(t, scene, out = {}) {
     return out;
   }
 
+  if (out.beat === 'face' && T >= AW.from) return awayAt(T - AW.from, out);
   if (out.beat === 'face') {
     out.front = false;
     const u = T - BEATS[1].from;
-    const len = BEATS[1].to - BEATS[1].from;
+    const len = AW.from - BEATS[1].from; // to the cut to the away shot
     dustCam(1, L, c); // where the dust shot left it
     const ax = c.px; const ay = c.py; const az = c.pz; const atx = c.tx; const aty = c.ty; const atz = c.tz;
     const kxz = smooth(u / F.crane);
@@ -274,6 +403,7 @@ export function cutawayAt(t, scene, out = {}) {
     out.light = smooth((u - F.crane * 0.5) / (F.crane * 0.5));
     const bk = (u - F.blink[0]) / F.blink[1];
     cr.blink = bk > 0 && bk < 1 ? Math.sin(Math.PI * bk) : 0;
+    cr.turn = smooth((T - (AW.from - 0.3)) / 0.3); // the last 0.3 s: he turns his head the way he will run
     return out;
   }
 
@@ -281,12 +411,7 @@ export function cutawayAt(t, scene, out = {}) {
   out.front = true;
   const R = CUTAWAY.run;
   const u = T - BEATS[2].from;
-  // its top speed, so that with the gathering start it is at the wall's face at `reach`
-  const [ea, e0] = R.ease;
-  const gather = ea * (e0 + (1 - e0) * 0.5); // metres-per-top-speed covered while it gathers
-  const speed = (R.from - FACE_Z) / (gather + R.reach - ea);
-  const ek = clamp(u / ea);
-  const s = u < ea ? speed * (e0 * u + (1 - e0) * ea * (ek * ek * ek - (ek * ek * ek * ek) / 2)) : speed * (gather + u - ea); // metres run
+  const s = easedRun(u, R.ease, AWAY.top); // metres run: at the wall's face at `reach`
   const outside = R.from - FACE_Z; // metres to the wall's face
   const inLen = Math.hypot(R.inside[0][0] - R.x0, R.inside[0][1] - FACE_Z) + Math.hypot(R.inside[1][0] - R.inside[0][0], R.inside[1][1] - R.inside[0][1]); // about the curve's length
   cr.pose = 'run';
@@ -311,26 +436,69 @@ export function cutawayAt(t, scene, out = {}) {
     cr.x = R.inside[1][0]; cr.z = R.inside[1][1]; cr.heading = Math.PI / 2;
   }
   cr.y = 0; // the approach, the deck and the forecourt are the castle's floor
-  cr.stride = (s * 2 * Math.PI) / R.stride;
+  cr.stride = ((RUN_LEAD + s) * 2 * Math.PI) / R.stride; // carried on from the away shot: no second gather
 
-  // the camera: from its west, swinging round it from ahead to its side, low; then it stops and
-  // holds on the doors
+  // the camera: ahead of him and off his west side, swinging round to dead ahead, low, leading him
+  // down the deck and the forecourt's middle lane and slowing to a stop; then a hard cut to the hold
+  // on the doors
   const W = CUTAWAY.follow; const H = CUTAWAY.hold;
-  const rz = Math.max(cr.z, FACE_Z); const rx = R.x0; // it follows to the threshold
-  const arc = lerp(W.arc[0], W.arc[1], smooth((u - W.swing[0]) / (W.swing[1] - W.swing[0])));
-  const fpx = rx + W.side * W.r * Math.sin(arc); const fpz = Math.max(rz - W.r * Math.cos(arc), H.z); const fpy = W.low; // never in past the hold's line (the forecourt's cover)
-  const ftx = rx; const ftz = rz - W.lead; const fty = W.aim;
-  const k = smooth((u - H.at[0]) / (H.at[1] - H.at[0]));
-  c.px = lerp(fpx, H.x, k); c.py = lerp(fpy, H.low, k); c.pz = lerp(fpz, H.z, k);
-  const kl = smooth((u - H.look[0]) / (H.look[1] - H.look[0]));
-  c.tx = lerp(ftx, H.tx, kl); c.ty = lerp(fty, H.ty, kl * k); c.tz = lerp(ftz, H.tz, kl); // the look rises to the doors' head only as the camera comes in (the front's upper wall stays out of frame)
-  c.fov = lerp(W.fov, H.fov, k);
+  if (u >= H.cut) {
+    c.px = H.x; c.py = H.low; c.pz = H.z; c.tx = H.tx; c.ty = H.ty; c.tz = H.tz; c.fov = H.fov;
+  } else {
+    const rz = Math.max(cr.z, FACE_Z); const rx = R.x0; // it follows to the threshold
+    const arc = lerp(W.arc[0], W.arc[1], smooth((u - W.swing[0]) / (W.swing[1] - W.swing[0])));
+    c.px = rx + W.side * W.r * Math.sin(arc); c.py = W.low;
+    c.pz = W.stop + brake(rz - W.r * Math.cos(arc) - W.stop, W.brake);
+    c.tx = rx; c.ty = W.aim; c.tz = rz - W.lead;
+    c.fov = W.fov;
+  }
   c.follow = 0;
 
   // the doors: each leaf shut in its turn, the fighting suit's hand on it
   for (let i = 0; i < 2; i++) out.door[i] = leafAngle(i, u);
   stageGuard(u, out.door, g);
   out.light = CUTAWAY.light.run;
+  return out;
+}
+
+/** A soft stop: q itself beyond b, eased to 0 over the last 2b (the lens slows, never hits a clamp). */
+function brake(q, b) {
+  if (q >= b) return q;
+  if (q <= -b) return 0;
+  return ((q + b) * (q + b)) / (4 * b);
+}
+
+/**
+ * The away shot, u seconds in: he bounds down off the bank onto leg 3 and sprints off up the road,
+ * the camera low on the road behind him. Into out (the face beat's, with where 'away').
+ */
+function awayAt(u, out) {
+  const c = out.camera; const cr = out.creature; const A = AWAY;
+  out.front = false;
+  out.bubble = 0;
+  out.light = 1; // the warm lift on him stays as the close-up left it
+  const d = easedRun(u, AW.ease, A.top); // metres from the take-off point
+  cr.where = 'away'; cr.pose = 'run'; cr.blink = 0; cr.turn = 0;
+  let phi;
+  if (d <= A.dA) {
+    phi = A.phi; cr.x = A.p0[0] + d * A.ax; cr.z = A.p0[1] + d * A.az;
+  } else if (d <= A.dA + A.dB) {
+    phi = A.phi - (d - A.dA) / A.radius; // turning left, in the air
+    cr.x = A.centre[0] + A.radius * Math.sin(phi); cr.z = A.centre[1] - A.radius * Math.cos(phi);
+  } else {
+    phi = 0; cr.x = A.pb[0] - (d - A.dA - A.dB); cr.z = A.pb[1];
+  }
+  cr.heading = Math.PI / 2 - phi;
+  const k = d / A.land; // the first flight: up off the bank onto the road's plane
+  const leap = k < 1 ? -AW.leap.drop + (AW.leap.drop + AW.leap.arc) * k - AW.leap.arc * k * k : 0;
+  cr.y = heightAt(A.s0 - cr.x) + leap;
+  cr.slope = A.grade * Math.cos(phi);
+  cr.stride = ((d + A.lead0) * 2 * Math.PI) / RUN.stride;
+  const C = AW.cam;
+  c.px = C.x - C.trail * (A.p0[0] - cr.x); c.pz = C.z; c.py = heightAt(A.s0 - c.px) + C.low;
+  c.tx = cr.x; c.ty = cr.y + C.aim; c.tz = cr.z;
+  c.fov = lerp(C.fov[0], C.fov[1], smooth(u / A.len));
+  c.follow = 0;
   return out;
 }
 
@@ -538,9 +706,18 @@ export function startCutaway(sim, events) {
 
 /**
  * One frame of the cutaway (keep.js stepKeepScene, the castle's scene freeze), or false when it is
- * not the scene playing. Only a skip ends it early. The run's footfalls (roadCreature, the old
- * glimpse's cue) go once as the run begins. On its end: sceneEnd { kind, skipped } and the latch spent.
+ * not the scene playing. Only a skip ends it early. His footfalls (roadCreature) go one to each foot
+ * as it comes down, on the away shot and the castle front (`near`: 1 close to the lens, less as he
+ * pulls away). On its end: sceneEnd { kind, skipped } and the latch spent.
  */
+const STEP0 = {}; const STEP1 = {}; // scratch: the film either side of the frame
+/** The stride phase (0 to 1) of a film moment, or -1 while he is not running in shot. */
+function runPhase(o) {
+  const cr = o.creature;
+  if (cr.pose !== 'run' || (cr.where !== 'away' && cr.where !== 'front')) return -1;
+  const p = cr.stride / (2 * Math.PI);
+  return p - Math.floor(p);
+}
 export function stepCutaway(sim, input, dt, events) {
   const w = sim.waves;
   const s = w && w.scene;
@@ -550,8 +727,20 @@ export function stepCutaway(sim, input, dt, events) {
   s.left = s.total - s.t;
   const run = BEATS[2].from;
   const pl = sim.player;
-  if (was < run && s.t >= run) events.push({ type: 'roadCreature', x: pl.x, y: (pl.y || 0) + 1, z: pl.z });
   const skipped = !!(input && input.skip);
+  if (!skipped && s.t > was) {
+    // a footfall as each foot comes down: the stride phase crosses a plant between the frames
+    const a = runPhase(cutawayAt(was, s, STEP0)); const o = cutawayAt(s.t, s, STEP1); const b = runPhase(o);
+    if (a >= 0 && b >= 0) {
+      for (const at of RUN.plants) {
+        if ((a < at && b >= at) || (b < a && (a < at || b >= at))) {
+          const c = o.camera; const cr = o.creature;
+          const near = clamp(7 / Math.max(1e-3, Math.hypot(c.px - cr.x, c.pz - cr.z)), 0.25, 1);
+          events.push({ type: 'roadCreature', x: pl.x, y: (pl.y || 0) + 1, z: pl.z, near });
+        }
+      }
+    }
+  }
   if (!skipped) {
     // the sound of the film (centred: it is the film's, not a place's): the growl as the close-up
     // lands, a heavy thud as each leaf shuts, the bar dropped across them

@@ -50,9 +50,10 @@ export function createTouchInput() {
     if (roleOf(id)) return;
     addLook(px, py);
   }
-  function press(name) {
+  // verb: a named E (the Rabbit's bowl buttons: 'addCarrot', 'addGarlic', 'serve'); a plain E is true.
+  function press(name, verb) {
     if (name === 'jump') jump = true;
-    else if (name === 'interact') interact = true;
+    else if (name === 'interact') interact = typeof verb === 'string' ? verb : true;
     else if (name === 'swap') swap = true;
     else if (name === 'skip') skip = true;
   }

@@ -258,7 +258,7 @@ function drawShrub(ctx, rand) {
   }
 }
 /** The atlas tile of each spray: [u, v] offsets of its quarter (v up, as the texture is flipped). */
-const TILE = { oak: [0, 0.5], maple: [0.5, 0.5], pine: [0, 0], shrub: [0.5, 0] };
+export const TILE = { oak: [0, 0.5], maple: [0.5, 0.5], pine: [0, 0], shrub: [0.5, 0] };
 function leafAtlas(rand) {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
@@ -355,7 +355,7 @@ function sculptedWood({ radialSegs = 12, heightSegs = 8, topRadius = 0.62, botto
   return geo;
 }
 
-function foliageCard(segs) {
+export function foliageCard(segs) {
   const angles = [0, Math.PI / 3, -Math.PI / 3];
   const tilts = [0.18, -0.22, 0.24];
   const parts = angles.map((rotY, idx) => {
@@ -447,14 +447,14 @@ function grassGeo(segments) {
 
 // ---- 3. the sample's wind (section 5): one shared clock; each instance's sway from its species ----
 
-const WIND = { uTime: { value: 0 }, uWind: { value: 0.15 }, uBase: { value: TUNNEL.floor } };
+export const WIND = { uTime: { value: 0 }, uWind: { value: 0.15 }, uBase: { value: TUNNEL.floor } };
 // (the far fade, a dither on every material from 60 to 110 m off the walk, is gone: the trees are
 // always drawn, the far ones as the maze's, and only the small dressing is left out past HIDE)
 // The road's land lift (roadview.js groundLift, barkLift: an extra light on the land and the dead wood
 // alone, already scaled down by the wood's share of the light where the eye is): the walk takes the
 // same, so its last stretch is lit as the road it turns into. 'ground' on the ground and the grass,
 // 'bark' on the trees, the bushes and the boulders. Zero in the wood's level (the court's frame).
-const LIFT = { ground: { value: new THREE.Color(0, 0, 0) }, bark: { value: new THREE.Color(0, 0, 0) } };
+export const LIFT = { ground: { value: new THREE.Color(0, 0, 0) }, bark: { value: new THREE.Color(0, 0, 0) } };
 /**
  * The land's lift (`lift`: 'ground' | 'bark') on any of the walk's materials. frag(shader): more of
  * the fragment shader (the static mesh's).
@@ -732,7 +732,7 @@ float tunnelHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.
 // ---- the kit: textures, geometry, materials and blueprints, made once per tier ----------------------
 
 const KITS = new Map();
-function kitFor(tier) {
+export function kitFor(tier) {
   if (KITS.has(tier.name)) return KITS.get(tier.name);
   const rand = S.rng(0x2026);
   const bark = barkSet(rand, '#4a3a2b', 'rgba(18, 12, 7, 0.88)', 'rgba(98, 82, 64, 0.62)', 1.25, false, tier.maps);
@@ -821,7 +821,7 @@ const DEAD_LEAF = new THREE.Color(0x6b5a40); // dry leaf, the road's earth in it
 const DEAD_BARK = new THREE.Color(0xb3aa9c); // under the bark texture: the road's weathered silver-grey (roadview 0x5a5249 untextured)
 const DRY = new THREE.Color(1.55, 0.95, 0.85); // over the grass's green: the road's dead grass
 /** The sample's band-2 greying (keep half the chroma, x 0.86, toward the wood's grey by 0.12), in place. */
-function grey(c) {
+export function grey(c) {
   const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11;
   c.setRGB(l + (c.r - l) * 0.5, l + (c.g - l) * 0.5, l + (c.b - l) * 0.5).multiplyScalar(0.86).lerp(WOOD_GREY, 0.12);
   return c;

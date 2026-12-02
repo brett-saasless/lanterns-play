@@ -14,8 +14,8 @@ import { hurtPlayer, steer, blockersFor } from './enemy.js';
 import { moveCircle, circleBlocked } from './collide.js';
 import { lineOfSight } from './hitscan.js';
 import { MAZE, stageAt } from './courtmap.js';
-import { addEntry } from './journal.js';
-import { greet, greeting, stepSpeaker, warn, warnings, taunt, deathLine } from './talk.js';
+import { addEntry, speak } from './journal.js';
+import { greet, greeting, stepSpeaker, warn, warnings, taunt, deathLine, hush } from './talk.js';
 
 // Timings and distances the design leaves unnamed. Read from the creature's config block when
 // it carries them (cfg.rabbit.lungeSpeed and so on), else these starting values.
@@ -53,6 +53,19 @@ const TUNE = Object.freeze({
     linger: 0.5, // seconds it hangs at the warden after a bite
     perchEvery: 1.6, // seconds between choosing a new place to drift to
     climbRate: 3, // metres per second up or down
+    // bat-pass2 (the owner, 2026-12-01: "bat wont swoop you when in shaft"; "yes you can win from the shaft"): the sun
+    // shaft's pool is a refuge. No tell, swoop or bite at a warden standing in it; once he steps out it may come
+    // again only after refugeBeat seconds out of it (and its own swoop interval), so stepping out is not instant death.
+    refugeBeat: 0.75,
+    // While he waits in the pool the Bat circles it, weaving across the light's edge so the fight goes on: round the
+    // shaft at circleSpeed, its distance from the shaft's centre swinging between weaveIn and weaveOut over
+    // weavePeriod seconds. It is lit (shaftRadius + radius, 3.1 m) for about 40 percent of each weave, on the near
+    // side of every circuit, and never stays dark longer than one weave.
+    circleSpeed: 2.5, // m/s round the pool: a circuit in about 8 s, calm enough to track and shoot
+    weaveIn: 2.2, // m from the shaft's centre: well inside the light
+    weaveOut: 4.4, // m: out in the dark beyond its edge
+    weavePeriod: 4,
+    keepOff: 1.8, // m: while circling it passes round the warden at least this far from his feet
   }),
   caterpillar: Object.freeze({
     whipRecover: 0.6,
@@ -72,7 +85,9 @@ export function initHybrid(e, cfg, rng) {
   e.speedNow = 0;
   if (e.type === 'rabbit') {
     e.intangible = true; // shots and stakes pass where he was
-    e.fed = false;
+    e.fed = false; // served the salad (garlic and carrot): he eats it and dies
+    e.bowl = { garlic: 0, carrot: 0 }; // what the warden has put in his bowl, one of each at most (trail.js)
+    e.meal = null; // served with one thing in it: 'garlic' or 'carrot' (stepSupper); null otherwise
     e.eating = 0; // seconds of eating left
     e.tut = 0;
     e.warned = 0; // warnings given, 0 to 5; a lunge only after the fifth
@@ -93,6 +108,9 @@ export function initHybrid(e, cfg, rng) {
     e.perchIn = 0;
     e.cooldown = cfg.bat.swoopInterval / 2;
     e.lanterns = MAZE.bat.lanterns.map(() => ({ down: 0, spent: false }));
+    e.outOfShaft = 99; // seconds since the warden last stood in the shaft's pool (the refuge's beat), held at 99
+    e.circleA = null; // its angle round the pool while he shelters there (null: not circling)
+    e.weave = 0;
   } else if (e.type === 'caterpillar') {
     e.intangible = true; // no shot finds him through the smoke
     e.doused = false;
@@ -193,6 +211,10 @@ function stepRabbit(e, sim, dt, events, c) {
   e.tut = Math.max(0, e.tut - dt);
   e.intangible = true;
 
+  if (e.meal) {
+    stepSupper(e, sim, dt, events, c);
+    return;
+  }
   if (e.fed) {
     if (e.state !== 'eat') {
       e.state = 'eat';
@@ -278,6 +300,87 @@ function stepRabbit(e, sim, dt, events, c) {
   }
   if (near && e.cooldown <= 0) tell(e, events, c.lungeTell, 'lunge');
 }
+
+/** He says `key` now, over anything queued (journal.speak; the line stays up for its length). */
+function exclaim(sim, key, events) {
+  hush(sim);
+  speak(sim, 'rabbit', key, events);
+}
+
+/**
+ * The bowl served with one thing in it (the owner, 2026-11-30); trail.js serveBowl sets e.meal
+ * and says the first line. garlic: rage (rageTell, glaring, his warnings all spent) -> tell ->
+ * pounce. carrot: dine (eatTime, the carrot goes from the bowl as it ends) -> replete
+ * (dessertBeat) -> the dessert line -> rage (dessertTell) -> tell -> pounce. The pounce goes
+ * past his leash at pounceSpeed until he reaches the warden, and that strike kills (the warden
+ * dies by the usual lose path: hurtPlayer -> dead -> sim.js dying -> lost -> the checkpoint).
+ */
+function stepSupper(e, sim, dt, events, c) {
+  const pl = sim.player;
+  const chair = MAZE.rabbit.chair;
+  e.warned = Math.max(e.warned, warnings('rabbit')); // no more warnings: the eyes burn their hottest
+  if (e.state === 'serve') {
+    if (e.meal === 'carrot') {
+      e.state = 'dine';
+      e.eating = c.eatTime;
+      events.push({ type: 'eats', id: e.id, meal: 'carrot' });
+    } else {
+      e.state = 'rage';
+      e.timer = Math.max(0, num(c.rageTell, 1.8) - c.lungeTell);
+    }
+  }
+  if (e.state === 'dine') {
+    glide(e, chair.x, chair.z, tune(c, 'rabbit', 'returnSpeed'), dt);
+    e.speedNow = 0;
+    e.eating -= dt;
+    if (e.eating <= 0) {
+      e.eating = 0;
+      e.bowl.carrot = 0; // eaten: the bowl stays, empty
+      e.state = 'replete';
+      e.timer = num(c.dessertBeat, 1.2);
+    }
+    return;
+  }
+  if (e.state === 'replete') {
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      exclaim(sim, 'rabbitDessert', events);
+      e.state = 'rage';
+      e.timer = Math.max(0, num(c.dessertTell, 2.4) - c.lungeTell);
+    }
+    return;
+  }
+  if (e.state === 'rage') {
+    e.speedNow = 0;
+    e.heading = facing(e, pl.x, pl.z);
+    e.timer -= dt;
+    if (e.timer <= 0) tell(e, events, c.lungeTell, 'lunge');
+    return;
+  }
+  if (e.state === 'tell') {
+    e.heading = facing(e, pl.x, pl.z);
+    if (tellDone(e, dt)) {
+      e.state = 'lunge'; // the view draws his lunge (beasts.js reads /lunge/)
+      e.timer = 0;
+    }
+    return;
+  }
+  if (e.state === 'lunge') {
+    if (pl.dead) { e.speedNow = 0; return; }
+    glide(e, pl.x, pl.z, num(c.pounceSpeed, 8), dt);
+    e.timer += dt;
+    if (Math.hypot(pl.x - e.x, pl.z - e.z) <= tune(c, 'rabbit', 'lungeHit')) {
+      pl.grace = 0; // nothing saves the warden now
+      strike(e, sim, events, 'lunge', pl.health, true);
+      e.state = 'supped';
+      e.speedNow = 0;
+    }
+    return;
+  }
+  e.speedNow = 0; // supped: he stays where he struck
+}
+
+const num = (v, d) => (Number.isFinite(v) ? v : d);
 
 // ---- the Hatter-at-Arms -----------------------------------------------------------------
 // still -> cover (at point e.cover) -> aim -> throw (a volley of pins) -> move (to another
@@ -471,10 +574,18 @@ function perchNear(e, sim, rng, c) {
   return { x: e.x, z: e.z };
 }
 
+/**
+ * True when (x, z) is in the sun shaft's pool widened by `pad`: the one footprint the drawn pool (engine/sunshaft.js,
+ * beamRing(0, shaftRadius)), the Bat's light (pad = its radius) and the warden's refuge (pad 0: his feet in the pool) share.
+ */
+export function inShaft(x, z, c, pad = 0) {
+  const sh = MAZE.bat.shaft;
+  return Math.hypot(x - sh.x, z - sh.z) <= c.shaftRadius + pad;
+}
+
 /** True when light touches the Bat: a lantern's pool on the ground or the sun shaft. */
 function batLit(e, c) {
-  const sh = MAZE.bat.shaft;
-  if (Math.hypot(e.x - sh.x, e.z - sh.z) <= c.shaftRadius + c.radius) return true;
+  if (inShaft(e.x, e.z, c, c.radius)) return true;
   return MAZE.bat.lanterns.some((l, i) => e.lanterns[i].down > 0 && Math.hypot(e.x - l.x, e.z - l.z) <= c.lanternRadius + c.radius);
 }
 
@@ -498,6 +609,37 @@ function lanterns(e, sim, dt, events, c) {
   });
 }
 
+/**
+ * Where the Bat flies while the warden shelters in the shaft (the stalemate guard): round the pool at circleSpeed, its
+ * distance from the centre weaving between weaveIn and weaveOut, kept over the glade's open floor (it flies, so the
+ * walls' trees are what it must not sit inside).
+ */
+function circlePoint(e, pl, c, dt) {
+  const sh = MAZE.bat.shaft;
+  const mid = (tune(c, 'bat', 'weaveIn') + tune(c, 'bat', 'weaveOut')) / 2;
+  const amp = (tune(c, 'bat', 'weaveOut') - tune(c, 'bat', 'weaveIn')) / 2;
+  if (e.circleA == null) {
+    e.circleA = Math.atan2(e.z - sh.z, e.x - sh.x); // from where it is now
+    e.weave = 0;
+  }
+  e.weave += dt;
+  const r = mid + amp * Math.cos((e.weave * 2 * Math.PI) / tune(c, 'bat', 'weavePeriod')); // starts at the far end of its weave, then comes in
+  e.circleA += (tune(c, 'bat', 'circleSpeed') / mid) * dt;
+  let x = sh.x + Math.cos(e.circleA) * r;
+  let z = sh.z + Math.sin(e.circleA) * r;
+  // it passes round him, not through him: never nearer his feet than keepOff
+  const keep = tune(c, 'bat', 'keepOff');
+  const d = Math.hypot(x - pl.x, z - pl.z);
+  if (d < keep) { x = pl.x + ((x - pl.x) / (d || 1)) * keep; z = pl.z + ((z - pl.z) / (d || 1)) * keep; }
+  const g = MAZE.glades[e.gate - 1];
+  const inset = (8 - 2.7) / 2 + c.radius; // the walls' half thickness in band 3 (logic/sunshaft.js lairFloor) and its own radius
+  const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
+  return {
+    x: clampTo(x, g.minX + inset, g.maxX - inset),
+    z: clampTo(z, g.minZ + inset, g.maxZ - inset),
+  };
+}
+
 function setSolid(e, lit, events) {
   if (lit === e.solid) return;
   e.solid = lit;
@@ -514,7 +656,20 @@ function stepBat(e, sim, dt, events, c, rng) {
 
   if (e.state !== 'still') {
     const inBand = !pl.dead && stageAt(pl.x, pl.z) === e.gate;
+    // the refuge: his feet in the shaft's pool; the beat counts from the moment he steps out
+    const sheltered = inBand && inShaft(pl.x, pl.z, c);
+    e.outOfShaft = sheltered ? 0 : Math.min(99, (e.outOfShaft == null ? 99 : e.outOfShaft) + dt);
+    const mayStrike = !sheltered && e.outOfShaft >= tune(c, 'bat', 'refugeBeat');
+    if (!sheltered) e.circleA = null; // the next shelter starts its circling from wherever the Bat is then
     e.cooldown = Math.max(0, e.cooldown - dt);
+    if (sheltered && (e.state === 'tell' || e.state === 'swoop')) {
+      // he reached the light: the tell is dropped and the swoop broken off, no bite
+      e.state = 'drift';
+      e.tell = 0;
+      e.timer = 0;
+      e.perchIn = 0;
+      events.push({ type: 'refuge', id: e.id });
+    }
     if (e.state === 'tell') {
       e.speedNow = 0;
       e.heading = facing(e, pl.x, pl.z);
@@ -551,6 +706,9 @@ function stepBat(e, sim, dt, events, c, rng) {
       e.perchIn -= dt;
       if (!inBand) {
         e.perch = { x: MAZE.bat.home.x, z: MAZE.bat.home.z };
+      } else if (sheltered) {
+        e.perch = circlePoint(e, pl, c, dt); // the stalemate guard: round the pool, in and out of its light
+        e.perchIn = 0;
       } else if (e.perchIn <= 0) {
         e.perch = perchNear(e, sim, rng, c);
         e.perchIn = tune(c, 'bat', 'perchEvery');
@@ -558,7 +716,7 @@ function stepBat(e, sim, dt, events, c, rng) {
       glide(e, e.perch.x, e.perch.z, tune(c, 'bat', 'driftSpeed'), dt);
       toward(hover);
       if (inBand) e.heading = facing(e, pl.x, pl.z);
-      if (inBand && e.cooldown <= 0) tell(e, events, c.swoopTell, 'swoop');
+      if (inBand && mayStrike && e.cooldown <= 0) tell(e, events, c.swoopTell, 'swoop');
     }
   }
   setSolid(e, batLit(e, c), events);

@@ -6,12 +6,14 @@
 // sim.waves.talk, one record per speaker, kept across checkpoints like sim.waves.renfield:
 // { at, greeted, logged, next, nextIn, last, dead }.
 
-import { LINES } from './script.js';
-import { speak, addEntry } from './journal.js';
+import { LINES, DOCK_LINES } from './script.js';
+import { speak, addEntry, lineTimeOf } from './journal.js';
 
 // Line timing the design states (A spoken line: 4 s or 0.06 s per character, whichever is
-// longer, at most 10 s). Read from cfg (lineTime, linePerChar, lineMax) when it carries them.
-const TUNE = Object.freeze({ lineTime: 4, linePerChar: 0.06, lineMax: 10 });
+// longer), with fix round 2's reading pace for a line of more than 20 words (1.5 s plus 0.3 s a
+// word, if longer still; journal.js READING), at most 16 s. Read from cfg (lineTime, linePerChar,
+// lineLead, linePerWord, longWords, lineMax) when it carries them.
+const TUNE = Object.freeze({ lineTime: 4, linePerChar: 0.06, lineLead: 1.5, linePerWord: 0.3, longWords: 20, lineMax: 16 });
 
 const keys = (stem, n) => Object.freeze(Array.from({ length: n }, (_, i) => `${stem}${i + 1}`));
 
@@ -69,13 +71,44 @@ export const CASTLE_SPEAKERS = Object.freeze({
   hareRiddle: Object.freeze({ who: 'hare', talk: Object.freeze(['hareRiddle']), entry: 'hare', entryAt: 1 }),
 });
 
+/**
+ * The dock's one speaker on this stepper (Elijah): two greeting lines, then his six-verse riddle
+ * in order, the last repeating (talkTo); the whole riddle is written into the log once the last
+ * verse has been said (entryAt 6). Ned Land and Captain Peleg's lines are mostly conditional on
+ * game state (a throw's result, a wrong proof, signing on), not a Speak ladder, so dock.js calls
+ * journal.speak for them directly; it is still correct to greet and talk to them (an empty list
+ * here would be a defect that talkTo silently tolerates), so this table stays Elijah alone.
+ */
+export const DOCK_SPEAKERS = Object.freeze({
+  elijah: Object.freeze({
+    who: 'elijah',
+    greet: Object.freeze(['elijahGreet1', 'elijahGreet2']),
+    talk: keys('elijah', 6),
+    entry: 'dockRiddle',
+    entryAt: 6,
+  }),
+});
+
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** The speaker record for id from either table, or undefined. */
 function speakerOf(id) {
   if (own(SPEAKERS, id)) return SPEAKERS[id];
   if (own(CASTLE_SPEAKERS, id)) return CASTLE_SPEAKERS[id];
+  if (own(DOCK_SPEAKERS, id)) return DOCK_SPEAKERS[id];
   return undefined;
+}
+
+/** Every script.js key the dock's one talk.js speaker (Elijah) can say or write, for the dock's approved-text test. */
+export function dockTalkKeys() {
+  const lines = new Set();
+  const entries = new Set();
+  for (const s of Object.values(DOCK_SPEAKERS)) {
+    for (const list of [s.greet, s.talk, s.warn, s.taunts]) if (list) list.forEach((k) => lines.add(k));
+    if (s.death) lines.add(s.death);
+    if (s.entry) entries.add(s.entry);
+  }
+  return { lines: [...lines], entries: [...entries] };
 }
 
 /** The plot gardeners' shared log entry, written once both plots have been heard. */
@@ -112,15 +145,16 @@ export function plotSpeaker(holds) {
 
 const tune = (cfg, k) => (cfg && cfg[k] != null ? cfg[k] : TUNE[k]);
 
-/** Seconds a line of `text` stays up: lineTime, or linePerChar a character if longer, at most lineMax. */
+/** Seconds a line of `text` stays up: journal.js lineTimeOf (the one formula), with TUNE for whatever cfg does not carry. */
 export function lineSeconds(text, cfg) {
-  const n = typeof text === 'string' ? text.length : 0;
-  return Math.min(tune(cfg, 'lineMax'), Math.max(tune(cfg, 'lineTime'), n * tune(cfg, 'linePerChar')));
+  const k = ['lineTime', 'linePerChar', 'lineLead', 'linePerWord', 'longWords', 'lineMax'];
+  return lineTimeOf(text, Object.fromEntries(k.map((x) => [x, tune(cfg, x)])));
 }
 
 /** Seconds the line with script key `key` stays up (lineTime for an unknown key). */
 export function keySeconds(key, cfg) {
-  const l = Object.prototype.hasOwnProperty.call(LINES, key) ? LINES[key] : null;
+  const l = Object.prototype.hasOwnProperty.call(LINES, key) ? LINES[key]
+    : Object.prototype.hasOwnProperty.call(DOCK_LINES, key) ? DOCK_LINES[key] : null;
   return lineSeconds(l ? l.text : '', cfg);
 }
 

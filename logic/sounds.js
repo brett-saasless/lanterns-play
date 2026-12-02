@@ -128,6 +128,7 @@ export const CATALOGUE = f({
   strike: e('monster', 'source', 'strike', 0.6),
   pinThrow: e('monster', 'source', 'strike', 0.5),
   solid: e('monster', 'source', 'tell', 0.35),
+  refuge: e('monster', 'source', 'tell', 0.25), // bat-pass2: the warden reached the sun shaft; the Bat balks, its swoop broken off
   smokeTick: e('monster', 'source', 'tell', 0.3),
   eats: e('monster', 'source', 'tell', 0.3),
   grin: e('monster', 'source', 'strike', 0.9),
@@ -232,6 +233,39 @@ export const CATALOGUE = f({
   // their scenes' starts and ends are sceneStart and sceneEnd above, in each room's own voice.
   craterBlast: e('world', 'centre', 'world', 0.8), // the yard's last foe slams into the concrete
   vaultBreak: e('world', 'centre', 'world', 0.8), // the Cantor's last blast strikes the vault, and it comes down
+  breach: e('world', 'centre', 'world', 0.8), // sea-1-dock R1, R2: config.js wayout:'breach' instead - the stack blown open
+
+  // sea-1-dock (docs/features/sea-1-dock/02-design.md): the dock's own events.
+  signedOn: e('world', 'centre', 'world', 0.4),
+  kitStowed: e('warden', 'centre', 'self', 0.3),
+  contestRound: e('world', 'source', 'world', 0.2),
+  proof: e('warden', 'centre', 'self', 0.35),
+  clipping: e('warden', 'centre', 'self', 0.3),
+  monsterKnown: e('world', 'centre', 'world', 0.3),
+  glassUp: e('world', 'source', 'world', 0.2),
+  nailed: e('world', 'centre', 'world', 0.5),
+  harpoonThrow: e('warden', 'centre', 'self', 0.5),
+  harpoonStick: e('world', 'source', 'world', 0.4),
+  harpoonClang: e('world', 'source', 'world', 0.6), // nautilus-solid: an iron glancing off the Nautilus's steel hull (dockcues.js), placed at the hit. It replaces harpoonRing, which only the old 'monster' hit sounded
+  harpoonHaul: e('world', 'source', 'world', 0.25),
+  dunk: e('warden', 'centre', 'self', 0.6),
+  // The Nautilus (R8; sea-3 log-nautilus, the owner: "impressive more so than the jumpscare"): a slow reveal, so no
+  // scare beat and no sting. nautilusStir: a low groan through the piles and a long swell (the invitation while it waits
+  // for his look, and again under the hint). nautilusRise: a low swell and groan that builds under the 5 s rise. It was
+  // `scare`, a short low thump at the burst; bossCall stays the catalogue's one true scare.
+  nautilusStir: e('world', 'centre', 'world', 0.5),
+  nautilusRise: e('world', 'centre', 'world', 0.7),
+  // sea-3 nautilus-now (the owner: "make loud splashing sounds to get teh users attention"): the boil, 8 s of heavy splashing
+  // and churning at the spot, placed there (ev.x, ev.z) so he can turn toward it. The loudest thing on the dock: its level
+  // is the ladder's ceiling for anything but the one scare (LADDER.self), and engine/dockcues.js lifts its recipe by the
+  // distance law at the spot (ev.d) so it arrives at the listener at that level, over breach (0.8) and nautilusRise (0.7).
+  nautilusBoil: e('world', 'source', 'world', 1.0),
+  castOff: e('world', 'centre', 'world', 0.5),
+  contestWon: e('world', 'centre', 'world', 0.45),
+  // The contest feedback round (the owner's CF3a, 2026-11-30): a contest iron's landing, the warden's or Ned's. Centred, so
+  // the far cask's thunk is heard as plainly as the near one's: barrelHit a solid wooden thunk, barrelMiss a splash.
+  barrelHit: e('world', 'centre', 'world', 0.5),
+  barrelMiss: e('world', 'centre', 'world', 0.45),
 });
 
 // ---- the sound-only event list --------------------------------------------------------------

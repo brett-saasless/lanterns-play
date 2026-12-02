@@ -22,6 +22,34 @@ function deepFreeze(o) {
 
 const HALF = 22;
 
+/**
+ * Fist (the owner, 2026-11-30: "in the weapons menu there should be just fist ... fist would be for all levels"):
+ * the bare hands, carried as a slot in every room (weapon.js carryFist), so whatever is held can be put away.
+ * Key 7 or Q draws it. In the fighting rooms fire throws a short, weak punch through the halberd's own path
+ * (sim.js heave and swing): a 0.1 s draw-back, then everything within `reach` of the warden's centre (to the
+ * creature's edge) and `arc` degrees of the look takes `damage` and is pushed back `push`; the next punch
+ * waits `fireInterval` from the press. Beside the halberd (90 at 2.4 m every 1.5 s) and the salt gun (34 a
+ * shot five times a second) it is the weakest blow in the game. The dock's own copy is harmless (dockconfig.js):
+ * the punch is thrown and seen, but no one there is struck. No ammunition: explicit zeros, as the halberd's.
+ */
+export const FIST = Object.freeze({
+  name: 'fist',
+  fist: true, // sim.js: the punch event (not the halberd's swing); hud.js: no ammunition, the plate says Fist
+  melee: true, // fired by sim.js heave and swing, never tryFire
+  damage: 5, // minimal (the owner, 2026-11-30: "doing minimal damage"): 15% of the carbine's 34 a shot; a wick (60) takes twelve, a court guard (300) sixty
+  reach: 1.2, // metres from the warden's centre to a creature's edge (a wick reaches 1.6)
+  arc: 30, // half-arc, degrees either side of the look
+  windup: 0.1, // the draw-back before it lands
+  push: 0.2, // metres a creature it lands on is driven back
+  magazine: 0,
+  startReserve: 0,
+  maxReserve: 0,
+  fireInterval: 0.5, // between punches (counted from the press): two a second at most
+  dryInterval: 0,
+  reloadTime: 0,
+  autoReloadDelay: 0,
+});
+
 const R = (minX, maxX, minZ, maxZ) => ({ minX, maxX, minZ, maxZ });
 
 /**
@@ -64,6 +92,14 @@ export const CONFIG = deepFreeze({
   room: 'yard',
   encounter: 'waves', // sim.js picks the encounter stepper from this: waves.js
 
+  // The yard's way out (wayout.js wayoutKind). yard-split (the owner, 2026-11-30): 'split', the
+  // last foe breaks in two - one half blows the crater (down to the cave), the other the east
+  // wall's stack (through to the quay) - and both ways stay open. Kept selectable, never deleted
+  // (the owner: "save the foe only blowing open a hole to the quay, we will resuse that later"):
+  // 'breach' alone (ec2c255, sea-1-dock R1, R2) and 'crater' alone (7ab9a76, pre-sea), each held to
+  // exactly what it did by tests/yardending.test.js. Config only: no menu chooses it.
+  wayout: 'split',
+
   arena: { half: HALF, wallHeight: WALL_H, wallThickness: WALL_T },
 
   player: {
@@ -105,6 +141,12 @@ export const CONFIG = deepFreeze({
       { shape: 'ellipse', x: 2, z: 11, rx: 1.2, rz: 0.96, material: 'puddle' },
     ],
   },
+
+  // The salt gun is cfg.weapon (unnamed in the yard); weapons holds only the bare hands (FIST, above), so
+  // specOf still finds the gun as cfg.weapon. swapTime: a swap to or from the hands takes this long, the
+  // viewmodel's lower-and-raise (as the court's).
+  weapons: { fist: FIST },
+  swapTime: 0.4,
 
   weapon: {
     damage: 34,
@@ -183,7 +225,13 @@ export const CONFIG = deepFreeze({
     box(0, -HALF - WALL_T / 2, 2 * HALF + 2 * WALL_T, WALL_T, WALL_H, 'wall'),
     box(0, HALF + WALL_T / 2, 2 * HALF + 2 * WALL_T, WALL_T, WALL_H, 'wall'),
     box(-HALF - WALL_T / 2, 0, WALL_T, 2 * HALF, WALL_H, 'wall'),
-    box(HALF + WALL_T / 2, 0, WALL_T, 2 * HALF, WALL_H, 'wall'),
+    // the east wall (sea-1-dock R1, R2): its middle 8 m is the stack (two steel containers, old
+    // wooden crates and casks, on the same footprint as the wall it replaces, as solid), the
+    // rest unchanged. Three boxes tile the same span the one wall box did (z -22 to 22), so the
+    // crater path's own collision checks see no difference.
+    box(HALF + WALL_T / 2, 13, WALL_T, 18, WALL_H, 'wall'), // north of the stack, z 4 to 22
+    box(HALF + WALL_T / 2, -13, WALL_T, 18, WALL_H, 'wall'), // south of the stack, z -22 to -4
+    box(HALF + WALL_T / 2, 0, WALL_T, 8, WALL_H, 'stack'), // the stack itself, z -4 to 4
     // cover
     box(-8, -6, 2, 2, 2.6, 'crate'),
     box(8, -6, 2.4, 2, 1.3, 'crate'),
@@ -222,6 +270,15 @@ export const CONFIG = deepFreeze({
     { x: -18, z: 18, kind: 'ammo' },
     { x: -18, z: -18, kind: 'health' },
     { x: 18, z: 18, kind: 'health' },
+  ],
+
+  // sea-1-dock (R1, R2): what the stack's box (kind 'stack', above) is swapped for once the
+  // blast strikes (wayout.js breachBoxes) - debris either side of a 3 m lane (WAYOUT.breach.lane)
+  // through the middle of its 8 m footprint (z -4 to 4), so the gap is walkable and the rest of
+  // the stack's rubble still blocks.
+  breachDebris: [
+    box(HALF + WALL_T / 2, -2.75, WALL_T, 2.5, WALL_H, 'debris'), // z -4 to -1.5
+    box(HALF + WALL_T / 2, 2.75, WALL_T, 2.5, WALL_H, 'debris'), // z 1.5 to 4
   ],
 });
 

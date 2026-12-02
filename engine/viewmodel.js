@@ -11,9 +11,11 @@ import { createHalberd } from './halberd.js';
 import { createTinCup } from './tincup.js';
 import { createBraid } from './braid.js';
 import { createHandLamp } from './handlamp.js'; // the castle's hand lantern (logic/lantern.js)
-import { drawnTool } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
+import { createHarpoonTool } from './harpoonview.js'; // sea-2 R11: Melville's iron, the seventh tool
+import { createFistTool } from './fistview.js'; // the bare hands, every room's (logic/config.js FIST), the eighth
+import { drawnTool, handShown } from './hud.js'; // the pure rule for which tool is drawn (R22), kept where Node can test it
 
-const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern']; // the tools with a model of their own; anything else is the carbine
+const TOOLS = ['bore', 'crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon', 'fist']; // the tools with a model of their own; anything else is the carbine
 
 function flashTexture() {
   const c = document.createElement('canvas');
@@ -133,6 +135,15 @@ export function createViewmodel(aspect, worldCamera) {
   let walkPhase = 0;
   let sprintBlend = 0;
   let reduced = false;
+  // sea-1-dock-art D9: on a view under 400 px tall the seat drops and shrinks (about 0.85 scale)
+  // so the harpoon and the carbine in hand clear the weapon plate's rectangle. The touch smoke
+  // measures the clearance at 667x320 and 844x390; this is the mechanism, tuned to clear by a
+  // margin - the owner's eye and the smoke's own measurement are the final word on the exact drop.
+  const SHORT_VIEW_PX = 400;
+  const SHORT_SCALE = 0.85;
+  const SHORT_DROP = 0.1; // metres, added to the seat's own y (further from the weapon plate above)
+  let seatScale = 1;
+  let seatDrop = 0;
 
   const bore = createBore(worldCamera);
   bore.group.visible = false;
@@ -154,8 +165,15 @@ export function createViewmodel(aspect, worldCamera) {
   const lantern = createHandLamp();
   lantern.group.visible = false;
   rig.add(lantern.group);
-  const tools = { bore, crossbow, halberd, cup, garlic, lantern };
+  const harpoon = createHarpoonTool(worldCamera);
+  harpoon.group.visible = false;
+  rig.add(harpoon.group);
+  const fist = createFistTool(worldCamera);
+  fist.group.visible = false;
+  rig.add(fist.group);
+  const tools = { bore, crossbow, halberd, cup, garlic, lantern, harpoon, fist };
   let weaponName = 'carbine';
+  let home = 'carbine'; // the room's own tool (setWeapon): what an unnamed weapon in hand is drawn as (the yard's carbine)
   let lighting = 'yard'; // which light group the tools are seen by: yard, cave or court
   let specs = null; // the room's weapons table (court only) and its swap time
   let swapTime = 0.4;
@@ -164,7 +182,7 @@ export function createViewmodel(aspect, worldCamera) {
 
   function onEvent(ev) {
     if (ev.type === 'swap') {
-      startSwap(ev.weapon);
+      startSwap(ev.weapon || home); // (the yard's carbine is unnamed: a swap back from the hands names nothing)
       return;
     }
     if (swapTo) return; // a swap is lowering the old tool: its events (they carry no weapon name) belong to neither
@@ -201,6 +219,7 @@ export function createViewmodel(aspect, worldCamera) {
   function setWeapon(name, weaponCfg, room = name === 'bore' ? 'cave' : 'yard') {
     lighting = room;
     weaponName = TOOLS.includes(name) ? name : 'carbine';
+    home = weaponName;
     applyWeapon(weaponName, weaponCfg);
     cancel();
     flash.visible = false;
@@ -215,14 +234,14 @@ export function createViewmodel(aspect, worldCamera) {
     const isBore = name === 'bore';
     gun.visible = !tools[name];
     for (const [k, t] of Object.entries(tools)) t.group.visible = k === name;
-    yardLights.visible = lighting === 'yard';
+    yardLights.visible = lighting === 'yard' || lighting === 'dock';
     caveLights.visible = lighting === 'cave';
     courtLights.visible = lighting === 'court';
     castleLights.visible = lighting === 'castle';
     if (tools[name]) tools[name].setConfig(weaponCfg || (specs && specs[name]));
     // The salt gun's pilot light is the cave's; in daylight it would only add a light to the world.
     bore.setActive(isBore && lighting === 'cave');
-    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern']) tools[k].setActive(k === name);
+    for (const k of ['crossbow', 'halberd', 'cup', 'garlic', 'lantern', 'harpoon', 'fist']) tools[k].setActive(k === name);
   }
 
   /** The court's weapons table and swap time, so a `swap` event can seat either tool. */
@@ -232,7 +251,7 @@ export function createViewmodel(aspect, worldCamera) {
   }
 
   function startSwap(name) {
-    if (!tools[name]) return;
+    if (!tools[name] && name !== 'carbine') return;
     if (name === weaponName && !swapTo) return;
     swapTo = name;
     swapLeft = swapTime;
@@ -259,8 +278,15 @@ export function createViewmodel(aspect, worldCamera) {
    * pickup, a restore or Try again the model and the plate agree.
    */
   function update(dt, player, weapon, sim) {
-    const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : null;
-    if (held && (lighting === 'court' || lighting === 'castle')) {
+    // sea-1-dock R6: slung (dock.js seatTitle/arrive) - no carbine viewmodel shows in hand; but the harpoon put in hand
+    // while the carbine is still slung (the contest, Queequeg's own before signing on) shows (hud.js handShown).
+    // R6 item 2: nor while the glass is up - both hands are on the telescope, not the weapon.
+    rig.visible = handShown(sim, weapon);
+    if (!rig.visible) return;
+    rig.scale.setScalar(seatScale); // D9: the short-viewport seat shrink, every tool alike
+    // (every room since the bare hands: an unnamed weapon, the yard's carbine, is drawn as the room's own tool)
+    const held = weapon && weapon.name ? (TOOLS.includes(weapon.name) ? weapon.name : 'carbine') : weapon ? home : null;
+    if (held) {
       const d = drawnTool(held, weaponName, swapLeft, swapTo);
       swapTo = d.swapTo;
       if (d.apply) {
@@ -284,7 +310,16 @@ export function createViewmodel(aspect, worldCamera) {
     if (tools[weaponName]) {
       // The rig carries the walk; the tool poses itself (kick, pump, draw, reload) inside it.
       const { bx, by } = walkBob(dt, player);
-      rig.position.set(base.x + bx + sprintBlend * 0.04, base.y + by - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - swapDip - climbDip(dt, player), base.z);
+      if (weaponName === 'fist') {
+        // fist-sway: the bare hands carry their own walk (fistswing.js: tied to ground covered, not the clock), and the
+        // guns' sprint pose (turned 29 degrees away, 8 cm down) would carry them out of the view; on a short view the
+        // seat drops 3 cm, not the guns' 10, so the cuffs stay in frame
+        rig.position.set(base.x, base.y + (player.grounded ? 0 : -0.02) - swapDip - climbDip(dt, player) - seatDrop * 0.3, base.z);
+        rig.rotation.set(0, 0, 0);
+        if (!swapping) tools[weaponName].update(dt, player, weapon, sim);
+        return;
+      }
+      rig.position.set(base.x + bx + sprintBlend * 0.04, base.y + by - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - swapDip - climbDip(dt, player) - seatDrop, base.z);
       rig.rotation.set(-sprintBlend * 0.25, sprintBlend * 0.5, sprintBlend * 0.15);
       if (!swapping) tools[weaponName].update(dt, player, weapon, sim);
       return;
@@ -315,7 +350,7 @@ export function createViewmodel(aspect, worldCamera) {
 
     rig.position.set(
       base.x + bx + sprintBlend * 0.04,
-      base.y + by - dip - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - climbDip(dt, player),
+      base.y + by - dip - swapDip - sprintBlend * 0.08 + (player.grounded ? 0 : -0.02) - climbDip(dt, player) - seatDrop, // (swapDip: to and from the bare hands)
       base.z + kick * 0.04,
     );
     rig.rotation.set(kick * 0.035 - sprintBlend * 0.25, sprintBlend * 0.5, -roll + sprintBlend * 0.15);
@@ -325,6 +360,60 @@ export function createViewmodel(aspect, worldCamera) {
   return {
     scene, camera, onEvent, update, cancel, setWeapon,
     get weapon() { return weaponName; },
+    /**
+     * sea-2 R2: the drawn tool's projected rectangle in CSS pixels { x, y, w, h } (plain numbers), or
+     * null when the hand is empty. The touch smoke measures its gap to the weapon plate (D9).
+     */
+    bounds() {
+      if (!rig.visible) return null;
+      const root = tools[weaponName] ? tools[weaponName].group : gun;
+      if (!root.visible) return null;
+      scene.updateMatrixWorld(true);
+      // (harpoon-hand) the drawn triangles' edges themselves, not the box's corners: a long tool (the harpoon's pole runs out
+      // of the frame) has box corners far off its line and behind the eye, which project to nonsense. Only shown meshes
+      // count; each edge is cut at the near plane, projected and clipped to the view, so the rectangle is what is on screen.
+      const W = typeof innerWidth === 'number' ? innerWidth : 1; const H = typeof innerHeight === 'number' ? innerHeight : 1;
+      const a = new THREE.Vector3(); const b = new THREE.Vector3(); const q = new THREE.Vector3();
+      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+      const near = -camera.near;
+      const shown = (o) => { for (let n = o; n && n !== scene; n = n.parent) if (!n.visible) return false; return true; };
+      const toScreen = (p) => { q.copy(p).applyMatrix4(camera.projectionMatrix); return [(q.x * 0.5 + 0.5) * W, (1 - (q.y * 0.5 + 0.5)) * H]; };
+      const edge = (pa, pb) => { // pa, pb in view space
+        let A = pa; let B = pb;
+        if (A.z > near && B.z > near) return;
+        if (A.z > near || B.z > near) { const k = (near - A.z) / (B.z - A.z); const c = A.clone().lerp(B, k); if (A.z > near) A = c; else B = c; }
+        const [ax, ay] = toScreen(A); const [bx, by] = toScreen(B);
+        let t0 = 0; let t1 = 1; const dx = bx - ax; const dy = by - ay; // Liang-Barsky against the view's rectangle
+        for (const [pp, qq] of [[-dx, ax], [dx, W - ax], [-dy, ay], [dy, H - ay]]) {
+          if (pp === 0) { if (qq < 0) return; continue; }
+          const r = qq / pp; if (pp < 0) { if (r > t1) return; if (r > t0) t0 = r; } else { if (r < t0) return; if (r < t1) t1 = r; }
+        }
+        for (const t of [t0, t1]) { const px = ax + dx * t; const py = ay + dy * t; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+      };
+      camera.updateMatrixWorld();
+      const view = new THREE.Matrix4();
+      root.traverse((m) => {
+        if (!m.isMesh || !m.geometry || !m.geometry.attributes.position || !shown(m)) return;
+        const pos = m.geometry.attributes.position; const idx = m.geometry.index;
+        view.multiplyMatrices(camera.matrixWorldInverse, m.matrixWorld);
+        const n = idx ? idx.count : pos.count;
+        const at = (i, out) => out.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(view);
+        const c = new THREE.Vector3();
+        for (let i = 0; i + 2 < n; i += 3) { at(i, a); at(i + 1, b); at(i + 2, c); edge(a, b); edge(b, c); edge(c, a); }
+      });
+      if (!(x1 > x0 && y1 > y0)) return null;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    },
+    /**
+     * (harpoon-hand) the tool in hand and whether it is drawn now: { tool, shown } (plain values). shown is false while the
+     * rig is hidden (the slung carbine, the glass up), and for the harpoon while its iron is out of the hand.
+     */
+    hand() {
+      const t = tools[weaponName];
+      let shown = !!rig.visible && !!(t ? t.group.visible : gun.visible);
+      if (shown && t && t.hand) shown = !!t.hand().visible;
+      return { tool: weaponName, shown };
+    },
     setSpecs,
     /**
      * Builds the programs for tools by name (each shown for one draw into a pixel, under the room's lights,
@@ -356,6 +445,13 @@ export function createViewmodel(aspect, worldCamera) {
       return ok;
     },
     setReducedFlash(v) { reduced = v; for (const t of Object.values(tools)) t.setReducedFlash(v); },
-    resize(aspect) { camera.aspect = aspect; camera.updateProjectionMatrix(); },
+    /** height (optional, CSS px): under SHORT_VIEW_PX (400) the seat drops and shrinks (D9). */
+    resize(aspect, height) {
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      const short = Number.isFinite(height) && height < SHORT_VIEW_PX;
+      seatScale = short ? SHORT_SCALE : 1;
+      seatDrop = short ? SHORT_DROP : 0;
+    },
   };
 }

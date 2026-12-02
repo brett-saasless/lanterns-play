@@ -19,6 +19,12 @@
 // pose follows three.js: a hinge turned by rotY maps (x, z) to (x cos + z sin, -x sin + z cos).
 
 import { DOORS, ZONES } from './keepmap.js';
+// The dock round: the leaf maths itself (the eased angle, the swing's pace, a point of the leaf, its boxes) lives in the one
+// collision kit now, where the Spouter-Inn's door reads it too. This file keeps the castle's numbers and its doors, and
+// calls the kit with them: what it returns is what it always returned (tests/doorleaves.test.js holds the lists to their hash).
+import { leafAngle as kitLeafAngle, swingStep, leafPoint, leafBox, leafRun } from './solidkit.js';
+
+export { leafPoint };
 
 const f = (o) => {
   Object.values(o).forEach((v) => { if (v && typeof v === 'object' && !Object.isFrozen(v)) f(v); });
@@ -63,14 +69,12 @@ const floorOf = (d) => Math.max(...d.zones.map((id) => ZONES.find((z) => z.id ==
 
 /** The eased swing: progress 0 (shut) to 1 (open) to the leaf's angle off the wall. */
 export function leafAngle(progress) {
-  const t = Math.max(0, Math.min(1, progress));
-  return t * t * (3 - 2 * t) * LEAF.open;
+  return kitLeafAngle(progress, LEAF.open);
 }
 
 /** Progress after dt seconds toward goal (0 or 1), at the leaves' own pace each way. */
 export function swingToward(progress, goal, dt) {
-  if (goal > progress) return Math.min(goal, progress + dt / LEAF.opening);
-  return Math.max(goal, progress - dt / LEAF.closing);
+  return swingStep(progress, goal, dt, LEAF.opening, LEAF.closing);
 }
 
 /**
@@ -103,22 +107,6 @@ export function leafPose(d, side, progress) {
   return { hx: F.c + (side === 0 ? -F.half : F.half), hz: F.hz, y: F.y, mirror: side === 0 ? 1 : -1, rotY: sign * leafAngle(progress), angle: leafAngle(progress) };
 }
 
-/** A point of the leaf's own frame (u along, v through) at the pose, in the world's top view. */
-export function leafPoint(pose, u, v) {
-  const x = pose.mirror * u;
-  const c = Math.cos(pose.rotY); const s = Math.sin(pose.rotY);
-  return { x: pose.hx + x * c + v * s, z: pose.hz - x * s + v * c };
-}
-
-const aabbOf = (pose, u0, u1, v0, v1, y0, y1, extra) => {
-  let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
-  for (const u of [u0, u1]) for (const v of [v0, v1]) {
-    const p = leafPoint(pose, u, v);
-    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
-  }
-  return { ...extra, x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, w: maxX - minX, d: maxZ - minZ, h: y1 - y0,
-    minX, maxX, minY: y0, maxY: y1, minZ, maxZ };
-};
 
 /**
  * Leaf `side` of door d at swing progress as collision boxes (keep.js keepBoxes): the leaf, straps
@@ -128,13 +116,10 @@ const aabbOf = (pose, u0, u1, v0, v1, y0, y1, extra) => {
 export function leafBoxes(d, side, progress, out = []) {
   const F = leafFrameOf(d);
   const pose = leafPose(d, side, progress);
-  const t = LEAF.strap / 2;
-  const lean = Math.min(Math.abs(Math.cos(pose.angle)), Math.abs(Math.sin(pose.angle)));
-  const n = Math.max(1, Math.ceil((F.length * lean) / LEAF.slack));
   const extra = { kind: 'leaf', id: d.id, side };
-  for (let k = 0; k < n; k++) out.push(aabbOf(pose, (k * F.length) / n, ((k + 1) * F.length) / n, -t, t, F.y, F.y + F.leafH, extra));
+  leafRun(pose, F.length, LEAF.strap / 2, LEAF.slack, F.y, F.y + F.leafH, extra, out); // the one kit's run of boxes along the leaf
   const R = LEAF.ring;
-  out.push(aabbOf(pose, F.half - R.from, F.half - R.to, -R.d / 2, R.d / 2, F.y, F.y + F.leafH, extra));
+  out.push(leafBox(pose, F.half - R.from, F.half - R.to, -R.d / 2, R.d / 2, F.y, F.y + F.leafH, extra));
   return out;
 }
 

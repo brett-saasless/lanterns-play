@@ -26,10 +26,14 @@ export function needsAutoReload(w) {
 // SKIP stays on the screen (the stick and the look zone go with fire, so they hide too).
 export function visibleControls(ctx) {
   const on = ctx.state === 'PLAYING' && !ctx.film;
+  const bowl = on && ctx.hasUsePrompt && Array.isArray(ctx.bowl) ? ctx.bowl : [];
   return {
     fire: on,
     jump: on,
-    e: on && !!ctx.hasUsePrompt,
+    e: on && !!ctx.hasUsePrompt && bowl.length === 0, // at the Rabbit's bowl its own picture buttons stand in for E
+    carrot: bowl.includes('carrot'),
+    garlic: bowl.includes('garlic'),
+    serve: bowl.includes('serve'),
     swap: on && ctx.weaponCount > 1, // the castle's hand lantern is on this cycle once taken (no button of its own)
     pause: on,
     log: on && !!ctx.inLogRoom,
@@ -37,10 +41,29 @@ export function visibleControls(ctx) {
   };
 }
 
+// The Rabbit's bowl on touch (the owner, 2026-12-01: "on touch have a carrot icon and a garlic icon ... show a plate
+// or serving set icon to serve the bowl"): one picture button per choice trail.js bowlChoices offers now, in a
+// fixed left-to-right order (carrot, garlic, serve), each pressing E with its verb named. [] for any other focus
+// (and for a bowl with nothing to do, whose prompt is the plain E's).
+export const BOWL_BUTTONS = Object.freeze({ addCarrot: 'carrot', addGarlic: 'garlic', serve: 'serve' });
+const BOWL_ORDER = ['carrot', 'garlic', 'serve'];
+
+export function bowlButtons(focus) {
+  if (!focus || focus.kind !== 'bowl' || !focus.ready || !Array.isArray(focus.choices)) return [];
+  const names = focus.choices.filter((v) => Object.hasOwn(BOWL_BUTTONS, v)).map((v) => BOWL_BUTTONS[v]);
+  return BOWL_ORDER.filter((n) => names.includes(n));
+}
+
 // The picture on the touch use button (E) for what E would act on (a focus from trail.js / keep.js
-// focusOf, or null): a foot for the Knight's Walk leap, a hand for everything else. The prompt's
-// words are not changed by it. The button itself shows only with a prompt (visibleControls e).
-export const USE_ICONS = Object.freeze({ leap: 'foot' });
+// / dock.js focusOf, or null), by its verb: a foot for the Knight's Walk leap, spectacles for anything to
+// read (the owner, 2026-11-30: "the hand icon needs to change from a hand to eyglasses when you need to read
+// something") - every focus whose E reads: the court's notes, cup note, hat card and menu, the castle's pike tags,
+// garlic scratch, board plate and curtain note, the dock's clippings - a speech bubble for anyone to speak to (the owner, 2026-11-30: "when speaking to a character the
+// button should change from a hand icon to a speech icon") - every talking focus is the verb 'speak': the court's
+// Renfield, White Rabbit, hunter and plot gardeners, the castle's March Hare, the dock's Elijah, Ned, Peleg and the
+// Chandler - and a hand for everything else. The
+// prompt's words are not changed by it. The button itself shows only with a prompt (visibleControls e).
+export const USE_ICONS = Object.freeze({ leap: 'foot', read: 'glasses', speak: 'speech' });
 
 export function useIcon(focus) {
   const verb = focus && focus.verb;

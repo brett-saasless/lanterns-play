@@ -16,27 +16,54 @@
 // kept with no heading) keeps the old mouth: PASSAGE.through seconds inside it, PASSAGE.back
 // faster undone. Pure: state lives in sim.waves.passage, created when the level is won (sim.js
 // openPassage), so a run that is not won has none.
+//
+// Two ways on (yard-split, the owner, 2026-11-30: "this will give the users two paths for now to
+// take the game and we will unify them later as planned"): the split yard keeps both its crater
+// (the rubble path down, to the cave) and its breach (the gap in the east wall, level, to the
+// quay). The warden picks by walking into one; whichever carries them through says where the
+// journey goes on (passageOf's `to`, WAY_TO), and walking into one never closes the other.
 
 import { rewriteEntrance } from './trail.js';
-import { siteFor, wayoutKind, wayoutMouth, latch } from './wayout.js';
+import { siteFor, wayoutKind, keptKind, wayoutMouth, secondMouth, keepSplit, latch, WAYOUT, breachBoxes } from './wayout.js';
 import { RUBBLE, FOLLOW, pathFor, laneU, seatAllOnPath, followFade } from './rubble.js';
 import { ceilingAt } from './cavemap.js';
 
 const clamp = (k, a = 0, b = 1) => Math.max(a, Math.min(b, k));
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 
-/** The room each room's way on leads to. */
-export const NEXT = Object.freeze({ yard: 'cave', cave: 'court', court: 'castle' });
+/**
+ * The room each room's way on leads to (sea-1-dock R1, R2: the yard now leads to the dock, the
+ * dock to the cave, the owner's stated order for the whole episode).
+ */
+export const NEXT = Object.freeze({ yard: 'dock', dock: 'cave', cave: 'court', court: 'castle' });
+
+/**
+ * A room in here ends on its own closing card and the return to the title rather than handing
+ * over through NEXT: main.js never calls openPassage for it. sea-1-dock (R1, R2): the dock, for
+ * now - a later chapter replaces this entry with the dock's own way on to the cave.
+ */
+export const ENDS = Object.freeze({ dock: 'castOff' });
+
+/**
+ * Where each kind of way out leads (yard-split): the crater down to the cave (7ab9a76's way, the
+ * site's root), the breach through to the quay (the harbour build's), the vault up to the court.
+ * A room's NEXT is its chain for the title's level order (headrooms.js); the way actually walked
+ * through decides the hand-over (passageOf's `to`).
+ */
+export const WAY_TO = Object.freeze({ crater: 'cave', breach: 'dock', vault: 'court' });
 
 /**
  * The mouth of each passage: its radius and which way it goes (down into the dark, up into the
- * light). Where it opens is the site the win's cut scene picked and kept (wayout.js, the owner's
- * 23:0x and 23:3x PST: anywhere open, never on top of the warden); x and z here are only the
- * shipped places, for a run with no kept site (mouthOf).
+ * light, or level through a gap in a wall). Where it opens is the site the win's cut scene picked
+ * and kept (wayout.js, the owner's 23:0x and 23:3x PST: anywhere open, never on top of the
+ * warden); x and z here are only the shipped places, for a run with no kept site (mouthOf).
+ * breach (sea-1-dock R1, R2): the yard's fixed site when config.js selects it instead of the
+ * crater (MOUTHS.yard stays as shipped, for the crater).
  */
 export const MOUTHS = Object.freeze({
   yard: Object.freeze({ x: 0, z: -4.5, r: 2.0, way: 'down' }),
   cave: Object.freeze({ x: 2, z: -82, r: 1.8, way: 'up' }),
+  breach: Object.freeze({ x: 22, z: 0, r: WAYOUT.breach.r, way: 'level' }),
 });
 
 export const PASSAGE = Object.freeze({
@@ -56,7 +83,7 @@ const PATHS = new WeakMap(); // wayout -> its path (derived, never stored in the
 /** The rubble path of the room's kept way out once it is open (rubble.js pathFor), or null. */
 export function pathOf(sim) {
   const o = sim && sim.waves && sim.waves.wayout;
-  if (!o || !o.open || !MOUTHS[sim.cfg.room] || o.kind !== wayoutKind(sim.cfg.room)) return null;
+  if (!o || !o.open || !MOUTHS[sim.cfg.room] || o.kind !== keptKind(sim.cfg.room, sim.cfg)) return null;
   const room = sim.cfg.room;
   let c = PATHS.get(o);
   if (!c || c.room !== room || c.x !== o.x || c.z !== o.z || c.dx !== o.dx || c.dz !== o.dz || c.vault !== o.vault) {
@@ -95,12 +122,23 @@ export function openPassage(sim) {
   const p = createPassage(room);
   if (!p) return null;
   const w = sim.waves;
-  const kind = wayoutKind(room);
-  if (kind && !w.wayout) {
+  const kind = wayoutKind(room, sim.cfg);
+  if (kind === 'split' && !w.wayout) {
+    keepSplit(sim, true); // yard-split: both ways, open at once (the crater's searched site, the breach's fixed one)
+    seatPickups(sim);
+  } else if (kind === 'split') {
+    w.wayout.open = true;
+    if (w.wayoutB) w.wayoutB.open = true;
+  } else if (kind && !w.wayout) {
     const pl = sim.player;
-    const s = siteFor(room, sim.cfg, sim.seed, { x: pl.x, z: pl.z }, sim.boxes || sim.cfg.boxes);
+    // sea-1-dock R1, R2: the breach's site is fixed, never searched (wayout.js breachSite's own
+    // logic, mirrored here since siteFor has no notion of it).
+    const s = kind === 'breach'
+      ? { x: MOUTHS.breach.x, z: MOUTHS.breach.z, r: MOUTHS.breach.r }
+      : siteFor(room, sim.cfg, sim.seed, { x: pl.x, z: pl.z }, sim.boxes || sim.cfg.boxes);
     w.wayout = { kind, x: s.x, z: s.z, r: s.r, dx: s.dx, dz: s.dz, open: true };
     if (kind === 'vault') w.wayout.vault = ceilingAt(s.x, s.z);
+    if (kind === 'breach') sim.boxes = breachBoxes(sim.cfg);
     seatPickups(sim);
   } else if (w.wayout) w.wayout.open = true;
   w.passage = p;
@@ -124,6 +162,14 @@ export function stepPassage(sim, dt, input = null) {
   const p = sim && sim.waves && sim.waves.passage;
   if (!p || p.done || !(dt > 0)) return;
   const pl = sim.player;
+  // yard-split: the breach's gap, beside the crater's path: PASSAGE.through seconds inside it
+  // carries the warden through to the quay (its own clock, p.tb, so the crater's is untouched)
+  const gap = secondMouth(sim, p.room);
+  if (gap && !sim.waves.scene) {
+    const inGap = Math.hypot(pl.x - gap.x, pl.z - gap.z) <= gap.r;
+    p.tb = inGap ? Math.min(PASSAGE.through, (p.tb || 0) + dt) : Math.max(0, (p.tb || 0) - dt * PASSAGE.back);
+    if (p.tb >= PASSAGE.through) { p.done = true; p.via = 'breach'; return; }
+  }
   const path = pathOf(sim);
   if (path) {
     const u = laneU(path, pl.x, pl.z);
@@ -152,6 +198,7 @@ export function startFollow(sim, input = null) {
     from: { x: pl.x, y: pl.y, z: pl.z, yaw: pl.yaw, pitch: pl.pitch },
   };
   w.passage.t = 0;
+  w.passage.tb = 0; // yard-split: on the crater's path now, not in the gap
   return w.scene;
 }
 
@@ -186,16 +233,23 @@ export function stepFollow(sim, input, dt) {
 export function passageOf(sim) {
   const p = sim && sim.waves && sim.waves.passage;
   if (!p) return null;
+  // yard-split: in (or through) the breach's gap, the passage is the gap's: level, to the quay
+  const gap = secondMouth(sim, p.room);
+  if (gap && (p.via === 'breach' || (!p.done && (p.tb || 0) > 0))) {
+    return { k: clamp((p.tb || 0) / PASSAGE.through), way: 'level', mouth: gap, done: p.done, path: null, cover: null, to: WAY_TO.breach };
+  }
   const m = mouthOf(sim, p.room);
+  const kept = sim.waves.wayout;
+  const to = WAY_TO[(kept && kept.kind) || keptKind(p.room, sim.cfg)] || NEXT[p.room] || null;
   const path = pathOf(sim);
-  if (!path) return { k: clamp(p.t / PASSAGE.through), way: m.way, mouth: m, done: p.done, path: null, cover: null };
+  if (!path) return { k: clamp(p.t / PASSAGE.through), way: m.way, mouth: m, done: p.done, path: null, cover: null, to };
   const sc = sim.waves.scene;
   const follow = sc && (sc.kind === 'descent' || sc.kind === 'ascent') ? sc.t : null;
   const near = clamp((p.u || 0) / PASSAGE.trigger);
   const k = p.done ? 1 : follow != null ? followFade(follow) : 0;
   return {
     k, way: m.way, mouth: m, done: p.done, path, u: p.u || 0, near, follow,
-    cover: p.done ? 1 : Math.max(k, PASSAGE.near * near * near),
+    cover: p.done ? 1 : Math.max(k, PASSAGE.near * near * near), to,
   };
 }
 

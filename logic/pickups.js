@@ -120,7 +120,10 @@ export function stepPickups(sim, dt, events) {
   }
 
   // Never a softlock: at 0 / 0 with no reachable ammo, put a crate on the nearest pad
-  // (in the cave: the nearest pad of the current chamber).
+  // (in the cave: the nearest pad of the current chamber). A room with no pads at all (the
+  // dock: its harpoon is explicit zero mag and reserve by design, never ammunition to rescue)
+  // has nowhere to put one, so the mechanic never fires there.
+  if (!cfg.pads.length) { sim.softlockFor = 0; return; }
   const chamber = currentChamber(sim);
   const held = sim.weapon;
   const watching = !!w && (held === w || held.name === 'crossbow');
