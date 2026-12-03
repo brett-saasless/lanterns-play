@@ -131,6 +131,8 @@ export const CATALOGUE = f({
   refuge: e('monster', 'source', 'tell', 0.25), // bat-pass2: the warden reached the sun shaft; the Bat balks, its swoop broken off
   smokeTick: e('monster', 'source', 'tell', 0.3),
   eats: e('monster', 'source', 'tell', 0.3),
+  // quay-fixes R23 (the owner's G3): the Rabbit screams as his supper pounce starts, once, at his place
+  rabbitScream: e('monster', 'source', 'strike', 0.8),
   grin: e('monster', 'source', 'strike', 0.9),
   // The world: the plumbing, the court waking, words, nudges, stakes and pins at rest, the
   // pit, lanterns, the pipe, checkpoints.
@@ -154,6 +156,8 @@ export const CATALOGUE = f({
   // the cup thrown (the stream in a smaller key).
   read: e('warden', 'centre', 'self', 0.3),
   notice: e('warden', 'centre', 'self', 0.1),
+  // quay-fixes R11: a plain dock hint written to the log (the notice line flashes "New in your log")
+  logNew: e('warden', 'centre', 'self', 0.1),
   swing: e('warden', 'centre', 'self', 0.8),
   splashThrow: e('warden', 'centre', 'self', 0.5),
   // Creatures: a called figure waking (a clank and a bark, or a riffle of card and a yelp, at

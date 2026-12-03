@@ -38,6 +38,7 @@ import { buildPequod, whaleboat, boatPaint, BOAT, BOAT_WASH } from './pequod.js'
 import { buildTavern } from './tavern.js';
 import { buildCabin } from './cabin.js';
 import { buildChandlery } from './chandlery.js';
+import { buildChalkMark } from './chalkmark.js'; // quay-fixes R7: Ned's contest mark, chalked on the pier's planks
 import { buildClippings } from './clippings.js';
 import { buildLadders } from './dockladders.js'; // dock-swim: the ladders out of the water, and the splash
 import { LADDERS } from '../logic/dockmap.js';
@@ -814,6 +815,7 @@ export function buildDock(scene, cfg, { tier = dockTier({ override: 'desktop' })
     settTiles.push(tile);
   }
   cutMesh(cut.boards, M.plank, 'dock:boards');
+  { const mark = buildChalkMark(THREE); if (mark) group.add(mark); } // quay-fixes R7: one quad, one texture, no solid (named with the boards: hidden with the land)
   cutMesh(cut.timber, M.timber, 'dock:timber-cut');
   cutMesh(cut.bone, M.bone, 'dock:bone-cut');
   cutMesh(cut.brick, M.brick, 'dock:brick', false);

@@ -213,9 +213,14 @@ export const COURT_CONFIG = deepFreeze({
     // kills; carrot alone, he thanks the warden, eats, waits a beat, says his second line and
     // kills. Both end the same way: he glares (the last lungeTell of it his usual wind-up), then
     // pounces at pounceSpeed, past his leash, and the pounce always kills.
-    rageTell: 1.8, // the angry line to the pounce
-    dessertBeat: 1.2, // the last of the carrot to the dessert line
-    dessertTell: 2.4, // the dessert line to the pounce
+    // quay-fixes R21, R22 (the owner's G1): his wind-up waits for his line's full time on screen
+    // (journal.js lineTimeOf) plus readBeat (hybrids.js supperPause); rageTell (1.8) and
+    // dessertTell (2.4) are gone. The dessert line waits for the thanks line's full time plus
+    // thanksGap, and at least dessertBeat after the carrot is eaten.
+    readBeat: 1.0, // seconds after his line has stood its full time, before his wind-up
+    dessertBeat: 1.2, // the last of the carrot to the dessert line, at least
+    thanksGap: 0.3, // the thanks line gone to the dessert line, at least
+    headY: 1.6, // m above his feet to his face, read off the drawn head (beasts.js UT: hip 0.75, neck 0.82 up, stooped): the stare's target (R25)
     pounceSpeed: 8, // m per s across the table: a running warden (5.5) cannot outrun it
     radius: 0.45,
     hitRadius: 0.6,

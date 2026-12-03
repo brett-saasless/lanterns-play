@@ -3,7 +3,10 @@
 import { CONFIG } from '../logic/config.js';
 import { hostilesLeft } from '../logic/sim.js';
 import { specOf } from '../logic/weapon.js';
-import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, DOCK_NOTICES, LABELS } from '../logic/script.js';
+import { PLACES, CASTLE_PLACES, WALK_PLACE, NOTICES, DOCK_NOTICES, LABELS, DOCK_NOTICE_TEMPLATES, DOCK_FLASHES } from '../logic/script.js';
+import { tallyOf } from '../logic/dock.js'; // quay-fixes R13: the tally plate
+import { heldNotice } from '../logic/prompt.js'; // quay-fixes R16: the collar line
+import { supperStare } from '../logic/hybrids.js'; // quay-fixes R3 (security A2): the snapshot's stare, as scalars
 import { inTunnel } from '../logic/tunnelwalk.js';
 import { COURT_CONFIG } from '../logic/courtconfig.js';
 import { STAGES } from '../logic/keep.js';
@@ -91,6 +94,27 @@ export function snapshotOf(sim, draw) {
     scene: !!waves.scene,
     enemies: sim.enemies.map((e) => ({ type: e.type, hp: e.hp })),
     draw: { calls: draw ? draw.calls : 0, triangles: draw ? draw.triangles : 0 },
+    ...quaySnapshot(sim, draw),
+  };
+}
+
+/**
+ * quay-fixes R2, R3 (security A2): what the smoke reads of the quay and the Rabbit's supper, every field a scalar copied
+ * here, nothing reachable from the sim: the dock's tally plate (tallyOf's plain object, copied), the notice line's key and
+ * clock, the Rabbit's stare as { id, x, y, z }, and his supper's state with the screams the engine has counted (security A4:
+ * draw.screams, counted in main.js beside draw.calls, never in the sim).
+ */
+function quaySnapshot(sim, draw) {
+  const w = sim.waves || {};
+  const t = sim.cfg && sim.cfg.encounter === 'dock' ? tallyOf(w) : null;
+  const e = sim.cfg && sim.cfg.encounter === 'trail' ? supperStare(sim) : null;
+  const r = sim.cfg && sim.cfg.encounter === 'trail' ? sim.enemies.find((x) => x.type === 'rabbit' && !x.dead) : null;
+  const n = w.notice;
+  return {
+    tally: t ? { kind: t.kind, round: t.round == null ? null : t.round, of: t.of == null ? null : t.of, ned: t.ned, you: t.you } : null,
+    notice: n && typeof n === 'object' ? { key: typeof n.key === 'string' ? n.key : null, left: Number(n.left) || 0 } : null,
+    stare: e ? { id: e.id, x: e.x, y: e.y, z: e.z } : null,
+    supper: { state: r ? String(r.state) : null, meal: r && typeof r.meal === 'string' ? r.meal : null, stareT: r && Number.isFinite(r.stareT) ? r.stareT : null, screams: draw && Number.isFinite(draw.screams) ? draw.screams : 0 },
   };
 }
 
@@ -185,7 +209,68 @@ html:not(.touch) #speech .said { display: block; max-width: 44ch; }
 @media (max-height: 480px) {
   html.touch #hud:has(#speech.on) #prompt { top: auto; bottom: calc(112px + var(--sab)); }
 }
+/* quay-fixes R9, R5 (the owner's pick a; Conflicts 1: index.html is pinned, so the rules come here). Injected styles: they
+   apply only while the page CSP keeps allowing inline <style> (no default-src or style-src in index.html); the dock pass
+   measures the Deploy buttons' rectangle inside 844 by 390 with touch off, which is the proof they apply. At a short height
+   without touch the title takes touch's two-column layout, Deploy buttons first: the name, words, controls and settings on
+   the left, "Deploy to" and the room buttons at the top of the right column, the card no taller than the screen. */
+@media (max-height: 480px) {
+  html:not(.touch) #title .card { width: min(860px, calc(100vw - 16px)); max-height: calc(100% - 16px); box-sizing: border-box; overflow-y: auto; padding: 14px 24px;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-content: start; }
+  html:not(.touch) #title h1 { grid-column: 1; grid-row: 1; font-size: 40px; margin: 0 0 8px; }
+  html:not(.touch) #title .sub { grid-column: 1; grid-row: 2; font-size: 15px; margin: 0 0 8px; }
+  html:not(.touch) #title .controls { grid-column: 1; grid-row: 3; font-size: 12px; gap: 0 16px; margin: 0 0 8px; }
+  html:not(.touch) #title .controls dt { font-size: 11px; padding-top: 0; }
+  html:not(.touch) #title .settings { grid-column: 1; grid-row: 4; gap: 4px 16px; margin: 0; }
+  html:not(.touch) #title .deploylabel { grid-column: 2; grid-row: 1; align-self: start; margin: 4px 0 0; }
+  html:not(.touch) #title .btns { grid-column: 2; grid-row: 1 / span 4; align-self: start; margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
+  html:not(.touch) #title .btns button { width: 100%; font-size: 14px; letter-spacing: 0.1em; padding: 0 16px; min-height: 40px; }
+  html:not(.touch) #title .hint { grid-column: 1 / -1; grid-row: 5; font-size: 13px; margin: 6px 0 0; }
+}
+@media (max-height: 350px) {
+  html:not(.touch) #title .btns { gap: 4px; }
+  html:not(.touch) #title .btns button { min-height: 32px; }
+}
+/* quay-fixes R13: the contest's tally plate, in the wave plate's place (the dock hides the wave plate), one line, chalk on
+   the ground with the two scores in glass; the lasting end line is the same plate with its left rule in amber. On touch it
+   sits 8 px in inside the safe area, the health plate under it. Injected, like the rules above. */
+#tally { position: absolute; top: 24px; left: 24px; display: none; white-space: nowrap; font-size: 16px; letter-spacing: 0.08em; color: var(--chalk); }
+#tally.on { display: block; }
+#tally.end { border-left-color: var(--amber); }
+#tally .v { color: var(--glass); }
+@media (max-height: 480px) {
+  html.touch #tally { top: calc(8px + var(--sat)); left: calc(8px + var(--sal)); font-size: 12px; padding: 4px 10px; }
+}
+/* quay-fixes R19 (the owner's pick a): on a short screen without touch the speech plate moves to the top band, right of
+   the tally plate's place, so the speaker's head (at the crosshair's height) stays clear. Injected, like the rules above. */
+@media (max-height: 480px) {
+  html:not(.touch) #speech { top: 8px; bottom: auto; left: 268px; max-width: min(44ch, calc(100vw - 268px - 8px)); }
+}
+/* quay-fixes R11: a plain hint written to the log pulses the touch log button: two beats of its own border, chalk to glass, over 4 s. */
+@keyframes quaylogpulse { 0%, 100% { border-color: var(--chalk); } 50% { border-color: var(--glass); } }
+#touch [data-touch=log].pulse { animation: quaylogpulse 2s ease-in-out 2; }
 `;
+
+/** Whether the page is in touch mode (the html element's class, as index.html's rules read it). */
+function isTouch() {
+  try { return !!(typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('touch')); } catch { return false; }
+}
+
+/** quay-fixes R13: the tally plate, made once in #hud (a stub DOM with no createElement or appendChild gets a dummy, as el.notice). */
+function makeTally(hud) {
+  const dummy = { classList: { add() {}, remove() {}, contains() { return false; } }, textContent: '' };
+  try {
+    const existing = typeof document !== 'undefined' && document.getElementById ? document.getElementById('tally') : null;
+    if (existing) return existing;
+    if (!hud || typeof document === 'undefined' || !document.createElement) return dummy;
+    const node = document.createElement('div');
+    if (!node || !node.classList) return dummy;
+    node.id = 'tally'; node.className = 'plate label';
+    if (node.setAttribute) node.setAttribute('aria-live', 'polite');
+    hud.appendChild(node);
+    return node;
+  } catch { return dummy; }
+}
 
 /** Adds PLATE_CSS to the page once (a page with no head, as in the tests' stub, is left alone). */
 export function installPlateStyle(doc = typeof document !== 'undefined' ? document : null) {
@@ -209,6 +294,8 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     notice: $('notice-line') || { classList: { add() {}, remove() {} }, textContent: '' }, // the notice line (R10)
     dmg: $('dmg'), lowhp: $('lowhp'), dirarc: $('dirarc'), fade: $('fade'),
   };
+  // quay-fixes R13 (Conflicts 1: index.html is pinned): the tally plate is made here, text set with textContent only (A5)
+  el.tally = makeTally(el.hud);
   const screens = { title: $('title'), paused: $('paused'), won: $('won'), lost: $('lost') };
   const hostBox = el.hostiles.parentElement; // the hostile count's label, hidden in the court
 
@@ -278,6 +365,7 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     if (last[key] !== text) { last[key] = text; node.textContent = text; }
   };
   let noticeOn = false; // kept outside `last`, which setRoom clears
+  let heldOn = false; // quay-fixes R16: the collar line is on the notice line
   const timers = { hit: 0, fire: 0, dmg: 0, dmgPeak: 0, arc: 0, toast: 0, banner: 0, notice: 0 };
 
   /** interactText (optional): the interact prompt from pages.prompt(sim); it wins the prompt line. */
@@ -395,6 +483,39 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     // under them, had run out unseen before they went. It is shown its whole time once the plate has gone.
     if (!speechUp()) timers.notice = Math.max(0, timers.notice - dt);
     if (timers.notice === 0 && noticeOn) { noticeOn = false; el.notice.classList.remove('on'); }
+    // quay-fixes R16: the collar line holds the notice line while the glass is up, whenever no timed notice is up (a hint's
+    // 4 s flash may take it; it then returns)
+    const held = room === 'dock' ? heldNotice(sim, isTouch()) : '';
+    if (!noticeOn && held) {
+      if (!heldOn || el.notice.textContent !== held) el.notice.textContent = held;
+      el.notice.classList.add('on'); heldOn = true;
+    } else if (heldOn && (!held || noticeOn)) {
+      heldOn = false;
+      if (!noticeOn) el.notice.classList.remove('on');
+    }
+    renderTally(room === 'dock' ? tallyOf(sim.waves) : null);
+  }
+
+  /** quay-fixes R13: the tally plate from tallyOf, text only; rebuilt only when what it says changes. */
+  function renderTally(t) {
+    const sig = t ? `${t.kind}:${t.round}:${t.ned}:${t.you}` : '';
+    if (last.tally === sig) return;
+    last.tally = sig;
+    const node = el.tally;
+    if (!t) { node.classList.remove('on'); node.classList.remove('end'); return; }
+    if (t.kind === 'end') {
+      const line = DOCK_NOTICE_TEMPLATES.contestEnd(t.ned, t.you);
+      if (node.replaceChildren) node.replaceChildren(line); else node.textContent = line; // a text node: never markup
+      node.classList.add('end');
+    } else {
+      // "Round 2 of 3: Ned 1, You 0" (DOCK_NOTICE_TEMPLATES.tally), the two scores in glass
+      const text = DOCK_NOTICE_TEMPLATES.tally(t.round, t.of, '\u0000', '\u0001');
+      const [a, rest] = text.split('\u0000'); const [b, c] = rest.split('\u0001');
+      const v = (n) => { const s = document.createElement('span'); s.className = 'v'; s.textContent = String(n); return s; };
+      if (node.replaceChildren) node.replaceChildren(a, v(t.ned), b, v(t.you), c); else node.textContent = DOCK_NOTICE_TEMPLATES.tally(t.round, t.of, t.ned, t.you);
+      node.classList.remove('end');
+    }
+    node.classList.add('on');
   }
 
   /**
@@ -472,6 +593,8 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
         break;
       case 'allClear': if (copy.quiet) banner(copy.quiet, '', 1.2); break;
       case 'died': el.fade.classList.add('on'); break;
+      // quay-fixes R11: a plain dock hint written to the log: the notice line says so for its 4 s (on touch, naming the log button)
+      case 'logNew': notice(isTouch() ? DOCK_FLASHES.logNewTouch : DOCK_FLASHES.logNew); break;
       default:
     }
   }
@@ -537,6 +660,8 @@ export function createHud(settings, onSettingsChange, lookKey = () => 'sensitivi
     el.notice.classList.remove('on');
     el.notice.textContent = '';
     noticeOn = false;
+    heldOn = false;
+    el.tally.classList.remove('on');
     el.hitmark.classList.remove('on');
     el.fade.classList.remove('on');
     el.dmg.style.opacity = '0';

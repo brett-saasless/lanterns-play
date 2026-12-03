@@ -16,6 +16,7 @@ import {
   TAVERN_LEAF, tavernLeafBoxes, tavernDoorHolds,
   DECK_Y, POOP_ONLY, CABIN_LEAF, cabinLeafBoxes, cabinDoorHolds, nearestOpenWater, POOP_BREAK_Z, POOP_Y, CHANDLER,
 } from './dockmap.js';
+import { TAVERN_FIDDLER, TAVERN_FURNITURE } from './dockmap.js'; // quay-fixes R18: the inn's bystanders, where they sit
 import { leafAngle } from './solidkit.js';
 import { swingStep } from './solidkit.js';
 import { aabb, firstBoxHit } from './solidkit.js'; // harpoon-collide: the one kit's swept segment, and its boxes
@@ -111,7 +112,9 @@ export function createDock(cfg, rng = () => 0.5) {
     notice: null,
     line: null,
     lineAfter: null, // a line waiting for the one on the plate to have its time: { who, key, after } (Ned's "Fair throw" after his challenge)
-    boatFarSeen: false,
+    boatFarCool: 0, // quay-fixes R10: seconds before the boat's "too far" notice may come again on focus (it was boatFarSeen, never read); E always answers
+    markCool: 0, // quay-fixes R7: seconds before markStand may come again (the dunkCool pattern: at most once a second)
+    contestEnd: null, // quay-fixes R13: { ned, you } from a lost contest's end until the warden speaks to Ned again or leaves the pier's top
     crew: null, // (post-merge, the owner: "ned and qeequeg shoudl ocom on board the ship when the user does - but never get off the ship") once the warden first stands aboard after the contest is won: { ned, queequeg } (crew.js createCrewman), aboard for good
     doubloonSeen: false, // (post-merge) the doubloon's notice has been shown: the first time the glass comes up and the coin is first seen
     dunkCool: 0,
@@ -336,7 +339,20 @@ export function focusOf(sim) {
   // Ned: looked at, from the pier's top (he stands beside the mark; it was anywhere within 7 m of the mark, whichever way the warden faced), and not mid-round, when Speak does nothing
   if (w.stage < 1 && !w.contest.active && open && zone === 'pier') consider({ kind: 'ned', verb: 'speak' }, PLACES.nedStand.x, PLACES.nedStand.z, DOCK_SPEAK_REACH);
   // (the knot board fix round, KB2a: "fix 'E TAKE' showing at the empty peg") the peg of the knot the warden holds stands empty: nothing there to take
-  if (best) return best.kind === 'knot' && best.name === w.proofs.knot ? null : best;
+  // quay-fixes R17: once the right knot (the bowline) is held every peg is inert: aimed at the board nothing is offered (as
+  // at the held knot's own empty peg), and interact refuses a knot focus; a wrong knot held can still be swapped as before
+  if (best) return best.kind === 'knot' && (best.name === w.proofs.knot || rightness(w.proofs, cfg).knot === true) ? null : best;
+  // quay-fixes R18: the bystanders answer Speak with one line each, considered only when nothing to take, read or haul and no
+  // main speaker is in focus: the inn's sailors, its fiddler and its barkeep (with the chandler's 20 degree cone, so the spike
+  // beside him keeps its tickets), and Queequeg from the pier's top before he is won.
+  if (open && zone === 'tavern') {
+    for (const p of TAVERN_FURNITURE) if (p.kind === 'bench') consider({ kind: 'sailor', verb: 'speak' }, p.x, p.z, BYSTANDER_REACH);
+    consider({ kind: 'fiddler', verb: 'speak' }, TAVERN_FIDDLER.x, TAVERN_FIDDLER.z, BYSTANDER_REACH);
+    const dx = TAVERN_BARKEEP.x - pl.x; const dz = TAVERN_BARKEEP.z - pl.z; const d = Math.hypot(dx, dz);
+    if (d < 0.25 || (dx * fx + dz * fz) / d >= CHANDLER_CONE) consider({ kind: 'barkeep', verb: 'speak' }, TAVERN_BARKEEP.x, TAVERN_BARKEEP.z, CHANDLER_REACH);
+  }
+  if (open && zone === 'pier' && w.stage < 1 && !w.mate) consider({ kind: 'queequeg', verb: 'speak' }, PLACES.queequegWait.x, PLACES.queequegWait.z, BYSTANDER_REACH);
+  if (best) return best;
   if (!w.proofs.log && within(pl, PLACES.logBoat.x, PLACES.logBoat.z, ic.reach + 2)) {
     return { kind: 'boatFar', verb: null, x: PLACES.logBoat.x, z: PLACES.logBoat.z };
   }
@@ -392,7 +408,7 @@ function pelegAnswers(p, cfg) {
   if (r.lay != null) out.push(r.lay ? 'pelegLayOk' : LAY_TICKETS.indexOf(p.lay) < LAY_TICKETS.indexOf(cfg.proofs.lay) ? 'pelegLayFat' : 'pelegLayThin');
   if (r.log) out.push('pelegLogOk');
   const miss = proofsMissing(p, cfg);
-  if (!miss.length) out.push('peleg3'); // all three right: owned one by one, then "Sign there"
+  if (!miss.length) out.push('peleg3', 'pelegMast'); // all three right: owned one by one, then "Sign there", then (quay-fixes R15) the gold on the mainmast
   else out.push(`pelegWant${miss.length === 3 ? 'All' : miss.map((m) => m[0].toUpperCase() + m.slice(1)).join('')}`);
   return out;
 }
@@ -549,12 +565,16 @@ export function interact(sim, focus, events) {
   if (focus.kind === 'peleg') { speakPeleg(sim, events); return; }
   if (focus.kind === 'ladder') { w.ladderAuto = { id: focus.id, left: LADDER_AUTO_S }; return; } // dock-swim: E climbs it (dockMove drives the climb)
   if (focus.kind === 'chandler') { speakChandler(sim, events); return; }
+  if (BYSTANDER_LINES[focus.kind]) { speak(sim, focus.kind, BYSTANDER_LINES[focus.kind], events); return; } // quay-fixes R18
+  if (focus.kind === 'boatFar') { noticeKey(sim, boatFarKey(w), events); return; } // quay-fixes R10: E always answers
   if (focus.kind === 'ned') {
     if (w.contest.active) return; // a round is already live: fire throws, Speak does nothing mid-round
+    w.contestEnd = null; // quay-fixes R13: a fresh "Round 1 of 3" replaces the lasting end line
     startContestAt(sim, events);
     return;
   }
   if (focus.kind === 'knot') {
+    if (rightness(w.proofs, cfg).knot === true) return; // quay-fixes R17: belt and braces for a queued press: the bowline held, the pegs are inert
     takeKnot(w.proofs, focus.name);
     const label = DOCK_KNOT_NAMES[Math.max(0, KNOTS.indexOf(focus.name))];
     noticeText(sim, DOCK_NOTICE_TEMPLATES.knot(label), events);
@@ -590,9 +610,8 @@ export function interact(sim, focus, events) {
   if (focus.kind === 'glass') {
     if (focus.verb === 'raiseGlass') {
       raiseGlass(w.glass); events.push({ type: 'glassUp' });
-      // (post-merge, the brief's item 3) the approved doubloon notice was in the table but never emitted: it is said the
-      // first time the glass comes up, when the coin's three peaks first show against the field (02-design.md, R9)
-      if (!w.doubloonSeen) { w.doubloonSeen = true; noticeKey(sim, 'doubloonFound', events); }
+      // (quay-fixes R15: the doubloon notice is said on the warden's first approach to the mast after signing on, stepDoubloon;
+      // it was said here, the first time the glass came up, which a first-timer never reached)
       return;
     }
     if (focus.verb === 'lowerGlass') { lowerGlass(w.glass); return; }
@@ -618,7 +637,11 @@ export function fireHarpoon(sim, events) {
   if (w.contestPhase === 'nedThrowing') return false; // (contest-ned) Ned's turn comes first: fire is refused until his iron has landed
   if (w.swim || wetAt(pl.x, pl.z, pl.y)) return false; // dock-swim: in the water or on a ladder's rungs both hands are busy: fire does nothing
   if (ironStanding(w)) return false; // harpoon-collide: there is one iron, and it stands in a solid; the prompt reads "Haul"
-  if (w.harpoon.held === 'contest' && !within(pl, PLACES.contestMark.x, PLACES.contestMark.z, MARK_RADIUS)) return false; // off the mark: the round pauses
+  if (w.harpoon.held === 'contest' && !within(pl, PLACES.contestMark.x, PLACES.contestMark.z, MARK_RADIUS)) { // off the mark: the round pauses
+    // quay-fixes R7: say why, at most once a second (markCool, the dunkCool pattern); never in Ned's turn (refused above)
+    if (!(w.markCool > 0)) { noticeKey(sim, 'markStand', events); w.markCool = 1.0; }
+    return false;
+  }
   const figures = pelegEtAl(sim);
   const a = aimHarpoon(pl, figures, cfg);
   if (!a.can) return false;
@@ -658,8 +681,7 @@ function stepHeldIron(sim, dt) {
 
 function pelegEtAl(sim) {
   const w = sim.waves;
-  const list = [PLACES.gangwayFoot, PLACES.pelegSeat];
-  if (w.contest.active) list.push({ x: PLACES.contestMark.x, z: PLACES.contestMark.z });
+  const list = [PLACES.gangwayFoot, PLACES.pelegSeat]; // (quay-fixes R7: the empty mark is no longer a figure that stays the arm; it is drawn flat on the planks)
   if (w.mate) list.push({ x: w.mate.x, z: w.mate.z });
   list.push(CHANDLER, TAVERN_BARKEEP); // harpoon-collide: the two men who stand in the collision as boxes; the iron never strikes them, so the arm is stayed
   return list;
@@ -1196,6 +1218,12 @@ function holdInHarbour(pl, dt) {
   if (pl.z < B.minZ) pl.z += back(B.minZ - pl.z);
 }
 
+/**
+ * quay-fixes R14: in the water the Climb prompt holds through 60 degrees either side of a ladder (the cosine 0.5; it was the
+ * standard interact.cone, 0.8, 37 degrees). Its own constant, not a SWIM field: tests/dock-swim.test.js pins SWIM's fields.
+ */
+export const SWIM_LADDER_CONE = 0.5;
+
 /** The ladder E would climb: one whose foot is within reach and before him (the cone), while he is in the water at its foot (not already on its rungs). */
 function ladderFocus(sim) {
   const { cfg, player: pl } = sim;
@@ -1205,7 +1233,7 @@ function ladderFocus(sim) {
   for (const L of LADDERS) {
     const x = L.axis === 'x' ? L.rungs : L.along; const z = L.axis === 'z' ? L.rungs : L.along;
     const dx = x - pl.x; const dz = z - pl.z; const d = Math.hypot(dx, dz);
-    if (d > ic.reach || (d > 0.25 && (dx * fx + dz * fz) / d < ic.cone) || d >= bestD) continue;
+    if (d > ic.reach || (d > 0.25 && (dx * fx + dz * fz) / d < SWIM_LADDER_CONE) || d >= bestD) continue; // (quay-fixes R14: the water's own, wider cone)
     bestD = d; best = { kind: 'ladder', verb: 'climb', id: L.id, x, z };
   }
   return best;
@@ -1490,6 +1518,11 @@ function stepScare(sim, dt, events) {
 
 const PROOF_HINTS = ['plainDockKnot', 'plainDockLay'];
 
+/** quay-fixes R11: a plain dock hint written to the log also says so on screen: { type: 'logNew' } (the HUD's 4 s flash and the log's tag). */
+function hintEntry(sim, key, events) {
+  if (addEntry(sim, key, events)) events.push({ type: 'logNew', key });
+}
+
 function stepHints(sim, dt, events) {
   const { cfg, waves: w } = sim;
   if (!allRight(w.proofs, cfg)) {
@@ -1499,15 +1532,15 @@ function stepHints(sim, dt, events) {
       const r = rightness(w.proofs, cfg);
       const key = r.knot !== true ? 'plainDockKnot' : r.lay !== true ? 'plainDockLay'
         : w.harpoon.held !== 'own' ? 'plainDockLogNoHarpoon' : 'plainDockLog';
-      addEntry(sim, key, events);
+      hintEntry(sim, key, events);
     }
   }
   if (w.glass.up && !w.glass.nailed) {
     w.hints.glassIdle += dt;
     const rungs = cfg.hints.glass;
-    if (w.hints.glassRung < 1 && w.hints.glassIdle >= rungs[0]) { w.hints.glassRung = 1; addEntry(sim, 'plainDockGlass1', events); }
-    if (w.hints.glassRung < 2 && w.hints.glassIdle >= rungs[1]) { w.hints.glassRung = 2; addEntry(sim, 'plainDockGlass2', events); }
-    if (w.hints.glassRung < 3 && w.hints.glassIdle >= rungs[2]) { w.hints.glassRung = 3; addEntry(sim, 'plainDockGlass3', events); }
+    if (w.hints.glassRung < 1 && w.hints.glassIdle >= rungs[0]) { w.hints.glassRung = 1; hintEntry(sim, 'plainDockGlass1', events); }
+    if (w.hints.glassRung < 2 && w.hints.glassIdle >= rungs[1]) { w.hints.glassRung = 2; hintEntry(sim, 'plainDockGlass2', events); }
+    if (w.hints.glassRung < 3 && w.hints.glassIdle >= rungs[2]) { w.hints.glassRung = 3; hintEntry(sim, 'plainDockGlass3', events); }
   } else {
     w.hints.glassIdle = 0;
   }
@@ -1568,6 +1601,8 @@ export function stepDock(sim, dt, events, input) {
     const q = w.lineAfter; w.lineAfter = null; if (!w.line) { speak(sim, q.who, q.key, events); if (q.then && q.then.length) w.lineAfter = { who: q.who, key: q.then[0], after: q.key, then: q.then.slice(1) }; } // (a run of lines, Peleg's answers, each after the last)
   }
   stepSpeaker(sim, 'elijah', dt, events);
+  w.markCool = Math.max(0, (w.markCool || 0) - dt); // quay-fixes R7
+  w.boatFarCool = Math.max(0, (w.boatFarCool || 0) - dt); // quay-fixes R10
   stepTavernHush(sim, dt);
   stepDoor(sim, dt, events);
   stepNedTurn(sim, dt, events);
@@ -1584,11 +1619,20 @@ export function stepDock(sim, dt, events, input) {
   stepNautilusSolid(sim); // nautilus-solid: a swimmer's collision follows her hull while she is up, and lets it go when she is gone
   stepDawn(sim, dt);
   stepHints(sim, dt, events);
+  stepContestEnd(sim); // quay-fixes R13
+  stepDoubloon(sim, events); // quay-fixes R15
   // E (the dock round): what E would act on is set every frame, so the use prompt shows (pages.prompt reads
   // waves.focus), and a fresh press - input.interact, one-shot from the E key or the touch hand - acts on it; then the
   // focus is read again so the prompt follows what the press changed. As keep.js's stepKeep and trail.js's stepTrail.
+  const was = w.focus ? w.focus.kind : null;
   w.focus = focusOf(sim);
+  // quay-fixes R10: the boat says it is too far on the frame she becomes the focus, at most once every 8 s (an E press says it
+  // anyway). On focus only from the landing under the pier, where she is moored: from the pier's planks over her, only E asks.
+  if (w.focus && w.focus.kind === 'boatFar' && was !== 'boatFar' && w.under === 'underPier' && !(input && input.interact) && !(w.boatFarCool > 0)) {
+    noticeKey(sim, boatFarKey(w), events); w.boatFarCool = BOAT_FAR_COOL;
+  }
   if (input && input.interact) {
+    if (w.focus && w.focus.kind === 'boatFar') w.boatFarCool = BOAT_FAR_COOL;
     interact(sim, w.focus, events);
     w.focus = focusOf(sim);
   }
@@ -1637,6 +1681,57 @@ function stepCrew(sim, dt) {
   const q = w.crew.queequeg; w.mate.x = q.x; w.mate.z = q.z; w.mate.speed = q.speed; w.mate.state = 'aboard'; w.mate.lookAt = null;
 }
 
+/** quay-fixes R10: seconds between two "too far" notices on focus alone. */
+const BOAT_FAR_COOL = 8;
+/** quay-fixes R10: the boat's notice key: before the harpoon is won, boatFar; after (harpoon.held 'own'), boatFarThrow. */
+function boatFarKey(w) {
+  return w.harpoon && w.harpoon.held === 'own' ? 'boatFarThrow' : 'boatFar';
+}
+
+/** quay-fixes R18: the bystanders' one line each (script.js DOCK_LINES), by focus kind; the speaker is the kind. */
+const BYSTANDER_LINES = Object.freeze({ sailor: 'sailorAsk', fiddler: 'fiddlerQuiet', barkeep: 'barkeepSpike', queequeg: 'queequegNed' });
+/** quay-fixes R18: metres within which a sailor, the fiddler or Queequeg is spoken to (the barkeep: CHANDLER_REACH and its cone). */
+const BYSTANDER_REACH = 2.3; // (the interact reach: from the contest mark, 3 m off, Queequeg is not offered over Ned)
+
+/**
+ * quay-fixes R13, the rule the brief asks to be stated: the lasting end line (waves.contestEnd) is set when a contest ends
+ * unwon, and cleared when a contest starts (speaking to Ned) and on the first frame the warden is no longer on the pier's top:
+ * zoneAt is not 'pier', or he is under the planking (waves.under), or in the water or on a ladder's rungs (waves.swim).
+ */
+function stepContestEnd(sim) {
+  const { player: pl, waves: w } = sim;
+  if (!w.contestEnd) return;
+  if (zoneAt(pl.x, pl.z) !== 'pier' || w.under || w.swim || wetAt(pl.x, pl.z, pl.y)) w.contestEnd = null;
+}
+
+/**
+ * quay-fixes R10, R13 (pure, read by the HUD each render as text only): the tally plate while the contest is live,
+ * { kind: 'round', round, of, ned, you } (round 1 to 3); from a lost contest's end until it is cleared, { kind: 'end',
+ * ned, you }; else null.
+ */
+export function tallyOf(waves) {
+  if (!waves || !waves.contest) return null;
+  const c = waves.contest;
+  if (c.active) {
+    const t = tally(c);
+    return { kind: 'round', round: Math.min(3, (c.round || 0) + 1), of: 3, ned: t.ned, you: t.warden };
+  }
+  if (waves.contestEnd) return { kind: 'end', ned: waves.contestEnd.ned, you: waves.contestEnd.you };
+  return null;
+}
+
+/**
+ * quay-fixes R15: the doubloon notice, once (doubloonSeen), on the first frame at stage 2 or later on which the warden is
+ * within the glass's reach of the mast (the reach focusOf offers the glass from). It was said when the glass first came up.
+ */
+function stepDoubloon(sim, events) {
+  const { cfg, player: pl, waves: w } = sim;
+  if (w.doubloonSeen || w.stage < 2) return;
+  if (!within(pl, PLACES.mast.x, PLACES.mast.z, cfg.interact.reach + 1)) return;
+  w.doubloonSeen = true;
+  noticeKey(sim, 'doubloonFound', events);
+}
+
 function targetForMissing(which) {
   if (which === 'knot') return PLACES.knotBoard;
   if (which === 'lay') return PLACES.layTicketSpike;
@@ -1674,6 +1769,8 @@ function onHaulDone(sim, events) {
         w.mate = createMate(PLACES.queequegWait);
       } else {
         speak(sim, 'ned', 'ned3', events);
+        const t = tally(w.contest);
+        w.contestEnd = { ned: t.ned, you: t.warden }; // quay-fixes R13: the lasting end line, with the real score
       }
     } else {
       startNedRound(sim, events);

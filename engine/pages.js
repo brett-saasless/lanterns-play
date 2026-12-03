@@ -70,6 +70,7 @@ export function pageAt(pages, frac) {
 }
 
 const TICK_MS = 2000; // a new log entry is marked by the tick for this long
+const LOG_NEW_MS = 4000; // quay-fixes R11: a plain dock hint written to the log lights the log's tag this long (the notice's 4 s)
 const GHOST_MS = 2500; // the two empty outlines after E on the bowl with nothing to put in
 
 // Which story card's found document sits beside which log entry (its log half).
@@ -362,6 +363,12 @@ export function createPages(opts = {}) {
   /** The events pages.js reacts to: a new entry (the tick) and a refused bowl (two outlines). */
   function onEvent(ev) {
     if (ev.type === 'logEntry') tickUntil = now() + TICK_MS;
+    else if (ev.type === 'logNew') { // quay-fixes R11 (Conflicts 5): the warden's-log tag and its pencil tick light for the notice's 4 s
+      el.logged.textContent = COPY.logged;
+      el.logged.classList.add('on');
+      loggedUntil = now() + LOG_NEW_MS;
+      tickUntil = loggedUntil;
+    }
     else if (ev.type === 'itemUse' && ev.refused) ghostUntil = now() + GHOST_MS;
   }
 

@@ -14,7 +14,8 @@ import { hurtPlayer, steer, blockersFor } from './enemy.js';
 import { moveCircle, circleBlocked } from './collide.js';
 import { lineOfSight } from './hitscan.js';
 import { MAZE, stageAt } from './courtmap.js';
-import { addEntry, speak } from './journal.js';
+import { addEntry, speak, lineTimeOf } from './journal.js';
+import { LINES } from './script.js';
 import { greet, greeting, stepSpeaker, warn, warnings, taunt, deathLine, hush } from './talk.js';
 
 // Timings and distances the design leaves unnamed. Read from the creature's config block when
@@ -88,6 +89,7 @@ export function initHybrid(e, cfg, rng) {
     e.fed = false; // served the salad (garlic and carrot): he eats it and dies
     e.bowl = { garlic: 0, carrot: 0 }; // what the warden has put in his bowl, one of each at most (trail.js)
     e.meal = null; // served with one thing in it: 'garlic' or 'carrot' (stepSupper); null otherwise
+    e.stareT = null; // quay-fixes R25: seconds since his supper rage began (staring.js), null until then
     e.eating = 0; // seconds of eating left
     e.tut = 0;
     e.warned = 0; // warnings given, 0 to 5; a lunge only after the fifth
@@ -309,11 +311,15 @@ function exclaim(sim, key, events) {
 
 /**
  * The bowl served with one thing in it (the owner, 2026-11-30); trail.js serveBowl sets e.meal
- * and says the first line. garlic: rage (rageTell, glaring, his warnings all spent) -> tell ->
- * pounce. carrot: dine (eatTime, the carrot goes from the bowl as it ends) -> replete
- * (dessertBeat) -> the dessert line -> rage (dessertTell) -> tell -> pounce. The pounce goes
- * past his leash at pounceSpeed until he reaches the warden, and that strike kills (the warden
- * dies by the usual lose path: hurtPlayer -> dead -> sim.js dying -> lost -> the checkpoint).
+ * and says the first line. garlic: rage (supperPause of his garlic line: the line's full time
+ * plus readBeat, glaring, his warnings all spent) -> tell (lungeTell) -> pounce. carrot: dine
+ * (eatTime, the carrot goes from the bowl as it ends) -> replete (until the thanks line has had
+ * its full time plus thanksGap, and at least dessertBeat) -> the dessert line -> rage
+ * (supperPause of the dessert line) -> tell -> pounce. quay-fixes R21, R22 (the owner's G1).
+ * The pounce goes past his leash at pounceSpeed until he reaches the warden, and that strike
+ * kills (the warden dies by the usual lose path: hurtPlayer -> dead -> sim.js dying -> lost ->
+ * the checkpoint). From the rage on the warden is held and faced to him (supperStare, G2), and
+ * he screams as the pounce starts (rabbitScream, G3).
  */
 function stepSupper(e, sim, dt, events, c) {
   const pl = sim.player;
@@ -325,8 +331,7 @@ function stepSupper(e, sim, dt, events, c) {
       e.eating = c.eatTime;
       events.push({ type: 'eats', id: e.id, meal: 'carrot' });
     } else {
-      e.state = 'rage';
-      e.timer = Math.max(0, num(c.rageTell, 1.8) - c.lungeTell);
+      rage(e, supperPause('rabbitGarlic', c, sim.cfg));
     }
   }
   if (e.state === 'dine') {
@@ -337,7 +342,9 @@ function stepSupper(e, sim, dt, events, c) {
       e.eating = 0;
       e.bowl.carrot = 0; // eaten: the bowl stays, empty
       e.state = 'replete';
-      e.timer = num(c.dessertBeat, 1.2);
+      // quay-fixes R22: the dessert line never cuts the thanks line short (it stands 4.44 s from
+      // serving; eatTime is 3 s), so the beat runs until the thanks line has gone, plus thanksGap.
+      e.timer = Math.max(num(c.dessertBeat, 1.2), lineTimeOf(lineText('rabbitThanks'), sim.cfg) + num(c.thanksGap, 0.3) - num(c.eatTime, 3));
     }
     return;
   }
@@ -345,11 +352,11 @@ function stepSupper(e, sim, dt, events, c) {
     e.timer -= dt;
     if (e.timer <= 0) {
       exclaim(sim, 'rabbitDessert', events);
-      e.state = 'rage';
-      e.timer = Math.max(0, num(c.dessertTell, 2.4) - c.lungeTell);
+      rage(e, supperPause('rabbitDessert', c, sim.cfg));
     }
     return;
   }
+  if (e.stareT != null) e.stareT += dt; // the stare's own clock (staring.js): seconds since the rage began
   if (e.state === 'rage') {
     e.speedNow = 0;
     e.heading = facing(e, pl.x, pl.z);
@@ -362,6 +369,8 @@ function stepSupper(e, sim, dt, events, c) {
     if (tellDone(e, dt)) {
       e.state = 'lunge'; // the view draws his lunge (beasts.js reads /lunge/)
       e.timer = 0;
+      // quay-fixes R23 (G3): he screams as the pounce starts, once, at his place (courtcues.js)
+      events.push({ type: 'rabbitScream', id: e.id, x: e.x, z: e.z });
     }
     return;
   }
@@ -381,6 +390,41 @@ function stepSupper(e, sim, dt, events, c) {
 }
 
 const num = (v, d) => (Number.isFinite(v) ? v : d);
+
+/** Into the rage: `secs` of glaring before his wind-up; the stare's clock starts now. */
+function rage(e, secs) {
+  e.state = 'rage';
+  e.timer = secs;
+  e.stareT = 0;
+}
+
+const lineText = (key) => (LINES[key] ? LINES[key].text : '');
+
+/**
+ * quay-fixes R21 (the owner's G1): seconds from his line `key` starting to his wind-up: the
+ * line's full time on screen (journal.js lineTimeOf, so a change to the words keeps it readable)
+ * plus readBeat. `c` is the Rabbit's block, `cfg` the room's (which carries the reading pace).
+ */
+export function supperPause(key, c, cfg) {
+  return lineTimeOf(lineText(key), cfg) + num(c && c.readBeat, 1.0);
+}
+
+/** The states in which his supper attack is certain: the warden is held and faced to him. */
+const STARE_STATES = new Set(['rage', 'tell', 'lunge', 'supped']);
+
+/**
+ * quay-fixes R24, R25 (the owner's G2): the Rabbit while he is served one thing (meal set) and
+ * his state is rage, tell, lunge or supped; else null. Derived each frame from his own state
+ * (never stored), so it cannot leak into another room or survive a restore, which seats him
+ * with meal null. The salad and the ordinary trespass lunge never set meal (R29).
+ */
+export function supperStare(sim) {
+  if (!sim || !Array.isArray(sim.enemies)) return null;
+  for (const e of sim.enemies) {
+    if (e.type === 'rabbit' && !e.dead && e.meal && STARE_STATES.has(e.state)) return e;
+  }
+  return null;
+}
 
 // ---- the Hatter-at-Arms -----------------------------------------------------------------
 // still -> cover (at point e.cover) -> aim -> throw (a volley of pins) -> move (to another

@@ -401,6 +401,24 @@ export function createCourtCues(kit) {
       burst('bandpass', 1500, 5, t + 0.12, 0.02, L * 0.6, null, 0.002);
       tone('sine', 240, 90, t, 0.4, L * 0.35, 0.01);
     },
+    // quay-fixes R23 (the owner's G3): the Rabbit screams as his supper pounce starts. A sawtooth
+    // shriek rising from about 900 Hz to 2.4 kHz in 0.08 s, a second sawtooth voice detuned from
+    // its peak falling to 700 Hz over 0.5 s, and a bandpass noise rasp near 3 kHz over them; placed
+    // at him (source), at the court's level for it (sounds.js rabbitScream), through the master
+    // like every cue, so mute silences it. 7 nodes (the 8-node cue budget).
+    rabbitScream(t) {
+      const L = lv('rabbitScream');
+      const k = vary();
+      tone('sawtooth', 900 * k, 2400 * k, t, 0.1, L * 0.7, 0.004);
+      tone('sawtooth', 2430 * k, 700 * k, t + 0.08, 0.5, L * 0.6, 0.006);
+      burst('bandpass', 3000 * k, 2.2, t + 0.02, 0.55, L * 0.55, 2100 * k, 0.01);
+    },
+    // quay-fixes R11: a plain dock hint went into the log: the notice line's two pencil dots.
+    logNew(t) {
+      const L = lv('logNew');
+      tone('sine', 1560, 1560, t, 0.07, L, 0.004);
+      tone('sine', 2080, 2080, t + 0.07, 0.09, L * 0.7, 0.004);
+    },
     // The Rabbit takes the salad, with great neatness: fork on china, then small exact bites.
     eats(t) {
       const L = lv('eats');

@@ -16,6 +16,8 @@ import { climbs, climbFloor, climbSurface, climbMove, onLadder, fallHurt, frameS
 import { createWaves, stepWaves, hostilesLeft } from './waves.js';
 import { createChambers, stepChambers, chamberBoxes } from './chambers.js';
 import { createTrail, stepTrail, trailBoxes, startTrail, stepScene, bowlAlt } from './trail.js';
+import { supperStare } from './hybrids.js'; // quay-fixes R24, R25: the Rabbit's stare (the court's `stare` hook)
+import { stareInput, stareStep } from './staring.js';
 import { floorAt, MAZE } from './courtmap.js';
 import { createKeep, stepKeep, keepBoxes, startKeep, keepFloor, keepGround, stepKeepScene, pauseKeep, keepSurface } from './keep.js';
 import { createDock, stepDock, dockBoxes, dockFloor, dockGround, stepDockScene, fireHarpoon, dockMove, dockGait, dockSurface } from './dock.js'; // sea-1-dock: a fifth room
@@ -60,7 +62,9 @@ const ENCOUNTERS = {
   waves: { create: createWaves, step: stepWaves, boxes: (cfg) => cfg.boxes, floor: climbFloor, surface: climbSurface, scene: stepWayoutScene },
   chambers: { create: createChambers, step: stepChambers, boxes: chamberBoxes, scene: stepWayoutScene },
   // alt(sim): the second choice Q makes where the room offers one (the Rabbit's bowl), else null.
-  trail: { create: createTrail, step: stepTrail, boxes: trailBoxes, start: startTrail, alt: bowlAlt },
+  // stare(sim) (quay-fixes R24, R25): the creature the warden is held and faced to, else null
+  // (the Rabbit from his supper rage to the strike); derived each frame, never stored.
+  trail: { create: createTrail, step: stepTrail, boxes: trailBoxes, start: startTrail, alt: bowlAlt, stare: supperStare },
   keep: {
     create: createKeep, step: stepKeep, boxes: keepBoxes, start: startKeep,
     floor: keepFloor, ground: keepGround, scene: stepKeepScene, pause: pauseKeep, surface: keepSurface,
@@ -614,7 +618,14 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
   // At the dock's telescope (R9): the feet stop and the look stays put while the glass is up;
   // moveX is read instead by dock.js's own stepDock to walk the collar round the mast.
   const atGlass = cfg.encounter === 'dock' && sim.waves.glass && sim.waves.glass.up;
-  movePlayer(sim, atGlass ? { ...input, moveX: 0, moveZ: 0, lookDX: 0, lookDY: 0, jump: false } : input, dt, events);
+  // The Rabbit's stare (quay-fixes R24, G2): from his supper rage the feet and the look do
+  // nothing (keys, stick, mouse and swipe all arrive as moveX/moveZ/lookDX/lookDY). Security A3:
+  // stareInput neutralises only the copy handed to movePlayer; fire, interact and swap still
+  // reach the swap, the weapon and the room's own step below, unchanged, by design (R26).
+  const stareHook = encounterOf(cfg).stare;
+  const staredAt = stareHook ? stareHook(sim) : null;
+  const moveInput = staredAt ? stareInput(input) : atGlass ? { ...input, moveX: 0, moveZ: 0, lookDX: 0, lookDY: 0, jump: false } : input;
+  movePlayer(sim, moveInput, dt, events);
   if (pl.grace > 0) pl.grace = Math.max(0, pl.grace - dt);
 
   // The bare hands are always carried (weapon.js carryFist): a restore, a carry or a room's own hand-over
@@ -674,6 +685,13 @@ export function stepSim(sim, input = IDLE_INPUT, dt = 1 / 60) {
   stepBolts(sim, dt, events);
   if (cfg.encounter === 'chambers') stepHazards(sim, dt, events, sim.rng, cfg);
   stepPickups(sim, dt, events);
+  // R25: the view turns onto his face, after he has moved this frame, so it follows him exactly
+  // (and on the frame he strikes, before the dying beat freezes it there).
+  const stared = staredAt || (stareHook ? stareHook(sim) : null);
+  if (stared) {
+    const c = cfg[stared.type] || {};
+    stareStep(pl, { x: stared.x, y: (stared.y || 0) + (Number.isFinite(c.headY) ? c.headY : 1.6), z: stared.z }, stared.stareT || 0, dt, cfg.player);
+  }
 
   if (pl.dead) {
     cancelReload(w);

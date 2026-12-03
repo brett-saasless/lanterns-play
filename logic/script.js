@@ -60,7 +60,9 @@ export const NAMES = f({
  * The dock's three speaker names (approved 2026-11-21). Kept apart from NAMES:
  * tests/journal.test.js pins script.NAMES to the shipped seven exactly.
  */
-export const DOCK_NAMES = f({ elijah: 'Elijah', ned: 'Ned Land', peleg: 'Captain Peleg', chandler: 'The Chandler' }); // (the knot board round, for the owner's review: the ship chandler beside his board)
+export const DOCK_NAMES = f({ elijah: 'Elijah', ned: 'Ned Land', peleg: 'Captain Peleg', chandler: 'The Chandler',
+  // quay-fixes R18 (new copy for the owner's OK): the bystanders who now answer Speak with one line
+  sailor: 'A Sailor', fiddler: 'The Fiddler', barkeep: 'The Barkeep', queequeg: 'Queequeg' }); // (the knot board round, for the owner's review: the ship chandler beside his board)
 
 /** Renfield's lines, by key (the decisions record's text, unchanged). */
 export const LINES = f({
@@ -152,8 +154,9 @@ export const DOCK_LINES = f({
   // the knot board round (the owner, 2026-11-30: "ther is no sign, clue or shopkeeper"), for the owner's review: Elijah's pointer names the
   // board and where it stands. It ended "Look where rope is sold."
   elijah2: { who: 'elijah', text: 'First, the loop that will not slip and will not jam. It has held drowning men. Look on the chandler\'s board, by the Spouter-Inn\'s door.' },
-  elijah3: { who: 'elijah', text: 'Second, your share. The harpooneer takes the fat lay and the miser offers the thin one. Yours lies between.' },
-  elijah4: { who: 'elijah', text: 'Third, a book that has been where ye are going. It lies in a boat that goes nowhere, under the boards ye stand on.' },
+  // quay-fixes R12 and R8 (the owner's pick): each ends with where to look ("The Spouter-Inn's barman...", "Ned Land at the pier's end...")
+  elijah3: { who: 'elijah', text: 'Second, your share. The harpooneer takes the fat lay and the miser offers the thin one. Yours lies between. The Spouter-Inn\'s barman keeps them on his spike.' },
+  elijah4: { who: 'elijah', text: 'Third, a book that has been where ye are going. It lies in a boat that goes nowhere, under the boards ye stand on. Ned Land at the pier\'s end throws for a harpoon.' },
   elijah5: { who: 'elijah', text: 'Once ye have signed, there is gold wants nailing. A tower, a flame, a cock that crows. Find all three at once.' },
   elijah6: { who: 'elijah', text: 'Mind what follows her. A ship that sails without sails and burns without fire. Morning to ye, shipmates. Morning.' },
   ned1: { who: 'ned', text: 'Three barrels, three irons. Beat me and he ships with you, not me.' },
@@ -167,6 +170,9 @@ export const DOCK_LINES = f({
   pelegLayFat: { who: 'peleg', text: 'The ninetieth? That is a harpooneer\'s lay. Put it back.' },
   pelegLayThin: { who: 'peleg', text: 'The seven hundred and seventy-seventh. That is Bildad\'s joke. Put it back.' },
   peleg3: { who: 'peleg', text: 'Bowline, three hundredth lay, and a log with salt in it. Sign there. Thy kit goes in the chest.' },
+  // quay-fixes R15 (the owner's pick), its own line after peleg3 on the same plate (dock.js lineAfter): peleg3 is a
+  // short-line sample in tests/plate.test.js, and the two together would page on the phone's plate (Conflicts 2)
+  pelegMast: { who: 'peleg', text: 'There is gold on the mainmast, and a glass beside it.' },
   // the knot board fix round (the owner, 14:40 PST: "teh captain never acknowledges that i have it"), for the owner's review: Peleg owns each right proof
   // in a word, and names on his plate what he still wants (peleg2 left his want to a notice and is no longer said)
   pelegKnotOk: { who: 'peleg', text: 'A bowline. Good.' },
@@ -184,6 +190,11 @@ export const DOCK_LINES = f({
   // He points at the board and at the bowline's work without naming it. (No "lad": the dock never names the warden's sex, tests/dock.test.js.)
   chandler1: { who: 'chandler', text: 'Peleg\'ll want a knot that holds a man and never jams. Take your pick off my board, green hand.' },
   chandler2: { who: 'chandler', text: 'Every knot on that board has its trade. Only one ties a loop you could lower a drowning man in, and untie after.' },
+  // quay-fixes R18: one line each for the bystanders (dock.js focusOf: Speak, only when nothing else is in focus).
+  sailorAsk: { who: 'sailor', text: 'Ask the chandler.' }, // (quay-fixes, the owner's pick)
+  queequegNed: { who: 'queequeg', text: 'Ned throws for me.' }, // (quay-fixes, the owner's pick) before he is won
+  barkeepSpike: { who: 'barkeep', text: 'Lays are on the spike.' }, // (quay-fixes, new copy for the owner's OK)
+  fiddlerQuiet: { who: 'fiddler', text: 'I play. I do not talk.' }, // (quay-fixes, new copy for the owner's OK)
 });
 
 /**
@@ -356,7 +367,11 @@ export const DOCK_NOTICES = f({
   // (the bare hands, 2026-11-30, for the owner's OK: won, the harpoon goes on the warden's back and the hands come up; it was
   // "Queequeg's harpoon. Fire throws it. The line brings it home.")
   dockHarpoon: 'Queequeg\'s harpoon, on your back. Q draws it (on touch, the pistol button). Fire throws it.',
-  boatFar: 'A whaleboat on its painter. Too far to reach by hand.',
+  // quay-fixes R10 (the owner's pick): said as the boat comes into focus (at most once every 8 s) and on every E at her;
+  // it was 'A whaleboat on its painter. Too far to reach by hand.' (never shown). After the harpoon is won, boatFarThrow.
+  boatFar: 'Too far to reach by hand. A harpoon would fetch it.',
+  boatFarThrow: 'Too far to reach by hand. Throw the harpoon.', // (quay-fixes, the owner's pick)
+  markStand: 'Stand at the mark to throw.', // (quay-fixes R7, the owner's pick) a contest throw tried off the mark
   dockLog: 'A whaling log. The last page is still wet.',
   riddleLogged: 'Elijah\'s riddle, added to your log.',
   stowed: 'Kit stowed in the sea chest.',
@@ -372,9 +387,26 @@ export const DOCK_NOTICES = f({
  */
 export const DOCK_NOTICE_TEMPLATES = f({
   score: (ned, warden) => `Ned Land (${ned}). You (${warden}).`,
+  // quay-fixes R13: the tally plate while the contest is live (the owner's pick: "Round 2 of 3: Ned 1, You 0")
+  tally: (round, of, ned, you) => `Round ${round} of ${of}: Ned ${ned}, You ${you}`,
+  // ...and the lasting line a lost contest ends on (dock.js tallyOf). Ned ahead: the owner's pick, with the real score.
+  // Not ahead (level, or the warden ahead but short of three; Conflicts 3): new copy for the owner's OK (quay-fixes).
+  contestEnd: (ned, you) => (ned > you ? `Ned wins ${ned}–${you}. Speak to him to try again.` : `No win at ${you} of 3. Speak to him to try again.`),
   knot: (name) => `${name}, tied in tarred line.`,
   lay: (name) => `A lay ticket. The ${name} lay.`,
   clipping: (count) => `A newspaper clipping. ${count} of four.`,
+});
+
+/**
+ * quay-fixes R11: the notice line's words when a plain dock hint is written to the log (the logNew event; the HUD shows it
+ * for 4 s and lights the log's tag). On touch the line names the log button, as dockHarpoon names the pistol button.
+ * quay-fixes R16: the line held under the prompt while the glass is up and the coin not yet nailed (prompt.js heldNotice).
+ */
+export const DOCK_FLASHES = f({
+  logNew: 'New in your log (Tab)', // (quay-fixes, the owner's pick)
+  logNewTouch: 'New in your log (the log button)', // (quay-fixes, new copy for the owner's OK)
+  collar: 'A / D turn the collar', // (quay-fixes, the owner's pick)
+  collarTouch: 'The stick turns the collar', // (quay-fixes, new copy for the owner's OK)
 });
 
 /** Ammunition plate labels for the two new weapons, from their approved names (Conflicts 5). */

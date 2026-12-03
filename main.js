@@ -10,6 +10,7 @@ import { CAVE_CONFIG } from './logic/caveconfig.js';
 import { COURT_CONFIG } from './logic/courtconfig.js';
 import { COURT } from './logic/courtmap.js';
 import { restoreCheckpoint } from './logic/trail.js';
+import { supperStare } from './logic/hybrids.js'; // quay-fixes R25 (Conflicts 4): a death under the Rabbit's stare keeps its roll and drops its pitch dip
 import { seatMazeStart } from './logic/mazestart.js'; // the title's Maze start: the maze's beginning, the arch just open, the court cleared
 import { COPY, CASTLE_COPY, DOCK_COPY, CONTROLS_COPY } from './logic/script.js';
 
@@ -135,7 +136,10 @@ async function boot() {
   }
   const { renderer, scene, camera } = world;
   renderer.info.autoReset = false; // one frame is two render calls (world, then viewmodel): reset by hand
-  const drawStats = { calls: 0, triangles: 0 }; // the last frame's draw calls and triangles
+  // the last frame's draw calls and triangles; and (quay-fixes R3, security A4) the Rabbit's screams
+  // this page load, counted here in the engine beside draw.calls, never in the sim, so no restore
+  // rule is needed; the snapshot reads it as a number (supper.screams).
+  const drawStats = { calls: 0, triangles: 0, screams: 0 };
   const actors = createActors(scene);
   const vm = createViewmodel(camera.aspect, camera);
   vm.resize(camera.aspect, window.innerHeight); // D9: seat the short-viewport drop/shrink from the first frame
@@ -868,9 +872,23 @@ async function boot() {
     vm.resize(camera.aspect, window.innerHeight);
   });
 
+  /** quay-fixes R11: the touch log button's border beats twice, chalk to glass, over 4 s (PLATE_CSS's .pulse; touchui.js builds the button). */
+  let pulseTimer = null;
+  function pulseLogButton() {
+    const b = document.querySelector('#touch > [data-touch="log"]');
+    if (!b) return;
+    b.classList.remove('pulse');
+    void b.offsetWidth; // restart the beat
+    b.classList.add('pulse');
+    clearTimeout(pulseTimer);
+    pulseTimer = setTimeout(() => b.classList.remove('pulse'), 4000);
+  }
+
   function fanOut(events) {
     for (const ev of events) {
       if (ev.type === 'hurt') jolt = 1;
+      if (ev.type === 'rabbitScream') drawStats.screams += 1; // A4: counted in the engine
+      if (ev.type === 'logNew' && controls.touchMode()) pulseLogButton(); // quay-fixes R11: on touch the log button pulses
       actors.onEvent(ev);
       vm.onEvent(ev);
       hud.onEvent(ev, sim, settings.reducedFlash);
@@ -972,7 +990,17 @@ async function boot() {
       pl.y + sim.cfg.player.eyeHeight - fall * 1.25 + lift + quakeY + (Math.random() - 0.5) * 0.05 * jolt,
       pl.z,
     );
-    camera.rotation.set(pl.pitch - 0.03 * jolt - fall * 0.5, pl.yaw, fall * 0.6);
+    // quay-fixes R25 (Conflicts 4): a death under the Rabbit's stare keeps the fall's roll, which
+    // turns about the line of sight and leaves him centred, and drops its pitch dip; every other
+    // death is unchanged. The eye still sinks as the warden falls, so the pitch is taken from the
+    // sinking eye to his face (the same bearing staring.js holds while the warden stands).
+    const starer = dying && sim.cfg.encounter === 'trail' ? supperStare(sim) : null;
+    let pitchNow = pl.pitch - 0.03 * jolt - fall * 0.5;
+    if (starer) {
+      const headY = (starer.y || 0) + ((sim.cfg.rabbit && sim.cfg.rabbit.headY) || 1.6);
+      pitchNow = Math.atan2(headY - camera.position.y, Math.max(0.05, Math.hypot(starer.x - pl.x, starer.z - pl.z)));
+    }
+    camera.rotation.set(pitchNow, pl.yaw, fall * 0.6);
     // art critique C4: the glass view used to leave the camera facing the mast, with the field
     // unchanged from glass down, so the sightline puzzle had nothing to sight. While raised, the
     // collar's own bearing (sim.waves.glass.collar, degrees, the same frame as cfg.glass.marks'
